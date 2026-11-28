@@ -219,6 +219,7 @@ await scenario('answering moves to the next question by itself: focus on the new
 
 await scenario('the page scrolls only when the card is not fully on screen, and never when it already is', async (page) => {
   await open(page);
+  await page.locator('#lot-map .lm-img:not([hidden])').waitFor();
   await page.locator('#q-body').evaluate((body) => body.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await page.waitForFunction(() => {
     const body = document.getElementById('q-body').getBoundingClientRect();

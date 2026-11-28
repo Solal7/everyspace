@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './support/browser.mjs';
+import { browserName, launchBrowser } from './support/browser.mjs';
 
 // ======================================================================= shared mock harness (copied into each test file)
 // Nothing here may reach a real Supabase project: every request to *.supabase.co is answered by `Backend`, and anything it does not know is aborted and recorded.
@@ -327,18 +327,25 @@ try {
     check(page.url() === url0, 'in-page links do not change the address');
     // copy button, and fallback when the clipboard is refused
     await goTab(page, 'places');
-    // Observe the native write's result without requiring permission to read the system clipboard.
-    await page.evaluate(() => {
-      const clipboard = navigator.clipboard;
-      const write = clipboard.writeText.bind(clipboard);
-      clipboard.writeText = async (text) => {
-        await write(text);
-        window.__copiedCalendarLink = text;
-      };
-    });
+    const canGrantClipboard = browserName === 'chromium';
+    if (canGrantClipboard) {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+    } else {
+      // Observe a successful native write in engines without clipboard permission grants.
+      await page.evaluate(() => {
+        const clipboard = navigator.clipboard;
+        const write = clipboard.writeText.bind(clipboard);
+        clipboard.writeText = async (text) => {
+          await write(text);
+          window.__copiedCalendarLink = text;
+        };
+      });
+    }
     await page.locator('details.more > summary').first().click(); // the link sits in the collapsed "Calendar connection" section
     await page.locator('[data-act=copy]').first().click(); await page.waitForSelector('.toast');
-    const copied = await page.evaluate(() => window.__copiedCalendarLink ?? '');
+    const copied = canGrantClipboard
+      ? await page.evaluate(() => navigator.clipboard.readText())
+      : await page.evaluate(() => window.__copiedCalendarLink ?? '');
     check(/\/functions\/v1\/calendar-feed\/a{64}\.ics$/.test(copied) && /link copied/i.test(await page.locator('.toast').innerText()), 'Copy puts the Everyspace calendar link on the clipboard');
     await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true }); });
     await page.locator('[data-act=copy]').first().click(); await page.waitForFunction(() => /select the link/i.test(document.querySelector('.toast')?.textContent ?? ''));
