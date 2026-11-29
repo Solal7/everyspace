@@ -41,9 +41,9 @@ const deepFreeze = (o) => {
 
 // ---- la-county-str -----------------------------------------------------------------------------------------------
 
-test('la-county-str: recorded 91001 fixture counts total vs active registrations and handles missing/invalid dates', async () => {
+test('la-county-str: synthetic 91001 fixture counts total vs active registrations and handles missing/invalid dates', async () => {
   const f = router([['TTC_Short-Term_Rental', json(fx('la-county-str-91001.json'))]]);
-  const r = await laCountyStr.lookup({ address: '123 E Las Flores Dr, Altadena, CA 91001' }, deps(f));
+  const r = await laCountyStr.lookup({ address: '101 Example Way, Altadena, CA 91001' }, deps(f));
   assert.equal(r.ok, true);
   assert.equal(r.zip, '91001');
   assert.equal(r.radiusM, null);
@@ -82,23 +82,23 @@ test('la-county-str: rejects unsafe/missing zip and returns no_match when 0 unin
 
 // ---- la-city-solar-permits ---------------------------------------------------------------------------------------
 
-test('la-city-solar-permits: recorded APN fixture returns permit count and latest issue date', async () => {
-  const f = router([['ysqd-apz7.json', json(fx('la-city-solar-2287015045.json'))]]);
-  const r = await laCitySolarPermits.lookup({ apn: '2287-015-045' }, deps(f));
+test('la-city-solar-permits: synthetic APN fixture returns permit count and latest issue date', async () => {
+  const f = router([['ysqd-apz7.json', json(fx('synthetic-la-city-solar.json'))]]);
+  const r = await laCitySolarPermits.lookup({ apn: '9999-000-001' }, deps(f));
   assert.equal(r.ok, true);
   assert.equal(r.mode, 'apn');
   assert.equal(r.radiusM, null);
   assert.equal(r.fields.solar_permits_count.value, 2);
   assert.equal(r.fields.solar_permits_count.retrievedAt, NOW);
   assert.equal(r.fields.latest_solar_issue_date.value, '2020-05-06');
-  assert.match(new URL(f.calls[0].url).searchParams.get('$where'), /apn='2287015045' AND solar='Y'/);
+  assert.match(new URL(f.calls[0].url).searchParams.get('$where'), /apn='9999000001' AND solar='Y'/);
 });
 
 test('la-city-solar-permits: address/radius modes, SQL safety, and unavailable when 0 permits', async () => {
-  assert.equal(cleanApn('2287-015-045'), '2287015045');
+  assert.equal(cleanApn('9999-000-001'), '9999000001');
   assert.equal(cleanApn('abc'), null);
-  assert.equal(parseLadbsAddress('3854 N Encino Hills Pl, Los Angeles, CA 91436'), '3854 N ENCINO HILLS PL');
-  assert.equal(parseLadbsAddress("3854 N O'Brien St"), null);
+  assert.equal(parseLadbsAddress('4321 N Example Ave, Los Angeles, CA 90099'), '4321 N EXAMPLE AVE');
+  assert.equal(parseLadbsAddress("4321 N O'Brien St"), null);
 
   const f = router([['ysqd-apz7.json', json([])]]);
   const bad = await laCitySolarPermits.lookup({ address: "200 N Spring St'; DROP TABLE x" }, deps(f));
@@ -116,9 +116,9 @@ test('la-city-solar-permits: address/radius modes, SQL safety, and unavailable w
 
 // ---- la-county-solar-permits -------------------------------------------------------------------------------------
 
-test('la-county-solar-permits: recorded EPIC-LA fixture counts total vs non-canceled/non-expired and handles null dates', async () => {
+test('la-county-solar-permits: synthetic EPIC-LA fixture counts total vs non-canceled/non-expired and handles null dates', async () => {
   const f = router([['EPIC-LA_Case_History_view', json(fx('la-county-solar-epicla.json'))]]);
-  const r = await laCountySolarPermits.lookup({ lat: 34.1142, lng: -118.7763, radiusM: 400 }, deps(f));
+  const r = await laCountySolarPermits.lookup({ lat: 34.0003, lng: -118.2999, radiusM: 400 }, deps(f));
   assert.equal(r.ok, true);
   assert.equal(r.radiusM, 400);
   assert.equal(r.fields.solar_permits_count.value, 3);
@@ -128,7 +128,7 @@ test('la-county-solar-permits: recorded EPIC-LA fixture counts total vs non-canc
   assert.equal(r.fields.latest_solar_issuance_date.value, '2018-01-03');
 
   const noDates = await laCountySolarPermits.lookup(
-    { ain: '4443-012-014' },
+    { ain: '9999-000-002' },
     deps(router([['EPIC-LA_Case_History_view', json({ features: [{ attributes: { CASENUMBER: 'X', STATUS: 'Expired', ISSUANCE_DATE: null } }] })]])),
   );
   assert.equal(noDates.fields.latest_solar_issuance_date.tag, 'unavailable');
@@ -235,8 +235,8 @@ test('caltrans-park-and-ride: recorded fixture counts lots and sums F__OF_SPACES
 test('all 8 providers return failure objects on HTTP/timeout/malformed/no_fetch and do not mutate frozen queries', async () => {
   const providers = [
     [laCountyStr, { zip: '91001' }],
-    [laCitySolarPermits, { apn: '2287015045' }],
-    [laCountySolarPermits, { lat: 34.11, lng: -118.77, radiusM: 400 }],
+    [laCitySolarPermits, { apn: '9999000001' }],
+    [laCountySolarPermits, { lat: 34.0003, lng: -118.2999, radiusM: 400 }],
     [laCityMeteredParking, { lat: 34.05, lng: -118.24, radiusM: 500 }],
     [laCityParkingLots, { lat: 34.05, lng: -118.24, radiusM: 500 }],
     [laCountyParkingLots, { lat: 34.05, lng: -118.24, radiusM: 500 }],
