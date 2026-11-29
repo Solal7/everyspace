@@ -1,0 +1,596 @@
+// Host Console: "Add a property". One panel, three moments:
+//   1. "Where is it?"  one address box and "Scan my property".
+//   2. A short progress list, then "Here's what we found": facts as tiles and the easy ideas to tick.
+//   3. "Already renting it somewhere?"  paste listing or calendar links; each recognised link becomes a row.
+// Then one button, "Add property". The page does the saving (deps.onDone).
+//
+// No dependencies. Everything that comes from the scan or from the owner is inserted as text, never as HTML.
+// A pasted link is only read as text to see which site it belongs to: nothing in this file fetches anything.
+
+let mounts = 0;
+
+// Built-in link recognition (used when deps.recogniseLink is absent): decided from the host name alone.
+const KNOWN_HOSTS = {
+  'vrbo.com': 'vrbo', 'booking.com': 'booking_com', 'expedia.com': 'expedia', 'furnishedfinder.com': 'furnished_finder',
+  'swimply.com': 'swimply', 'peerspace.com': 'peerspace', 'neighbor.com': 'neighbor', 'spothero.com': 'spothero',
+  'sniffspot.com': 'sniffspot', 'hipcamp.com': 'hipcamp', 'getmyboat.com': 'getmyboat', 'outdoorsy.com': 'outdoorsy',
+  'rvshare.com': 'rvshare', 'craigslist.org': 'craigslist', 'facebook.com': 'facebook',
+};
+// airbnb.com, airbnb.co.uk, airbnb.com.au, airbnb.fr … and their subdomains
+const AIRBNB_HOST = /(^|\.)airbnb\.(?:[a-z]{2,3}|(?:com|co)\.[a-z]{2})$/;
+// The kind of space a site's links are usually for: only the first suggestion in "For which space?", which the owner can change.
+const USUAL_KIND = {
+  airbnb: 'entire_home', vrbo: 'entire_home', booking_com: 'entire_home', expedia: 'entire_home', furnished_finder: 'entire_home',
+  swimply: 'pool', peerspace: 'studio', neighbor: 'storage', spothero: 'parking_spot', sniffspot: 'backyard', hipcamp: 'backyard',
+};
+const MAX_LINES = 40, MAX_UNITS_SHOWN = 400, MAX_STAGES = 8;
+
+const UNKNOWN_LINK = Object.freeze({ kind: 'unknown', channel: null, url: null });
+
+function hostChannel(host) {
+  if (AIRBNB_HOST.test(host)) return 'airbnb';
+  for (const [domain, channel] of Object.entries(KNOWN_HOSTS)) if (host === domain || host.endsWith(`.${domain}`)) return channel;
+  return null;
+}
+
+/** @param {string} text one pasted line. Never fetches: the answer comes from the link's host name, path and scheme. */
+function recogniseByHost(text) {
+  let t = String(text ?? '').trim();
+  if (!t || t.length > 2000 || /\s/.test(t)) return UNKNOWN_LINK;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(t) && /^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#]|$)/i.test(t)) t = `https://${t}`; // "airbnb.com/rooms/1"
+  const calendarScheme = /^webcal:\/\//i.test(t);
+  if (calendarScheme) t = `https://${t.slice('webcal://'.length)}`;
+  if (!/^https?:\/\//i.test(t)) return UNKNOWN_LINK;
+  let u;
+  try { u = new URL(t); } catch { return UNKNOWN_LINK; }
+  const channel = hostChannel(u.hostname.toLowerCase().replace(/\.$/, ''));
+  if (!channel) return UNKNOWN_LINK;
+  const path = u.pathname.toLowerCase();
+  const calendar = calendarScheme || path.includes('ical') || u.search.toLowerCase().includes('ical') || path.endsWith('.ics');
+  return { kind: calendar ? 'calendar' : 'listing', channel, url: u.href };
+}
+
+const clean = (v, max = 200) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const dollars = (cents) => `$${Math.round(cents / 100).toLocaleString('en-US')}`;
+
+/** "about $1,200 to $3,400 a year", or '' unless both ends exist and differ (a range is never shown as one number). */
+function rangeText(idea) {
+  const lo = idea.lowCents, hi = idea.highCents;
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi < lo) return '';
+  const a = dollars(lo), b = dollars(hi);
+  return a === b ? '' : `about ${a} to ${b} a year`;
+}
+
+/** "12 Oak St, Venice, CA 90291" -> its street line, city, state and ZIP (whatever can be told apart). */
+function splitAddress(text) {
+  const t = clean(text, 200);
+  const full = /^(.*?),\s*([^,]+?),\s*([A-Za-z]{2})\b,?\s*(\d{5})?(?:-\d{4})?\s*(?:,\s*(?:USA?|United States))?$/i.exec(t);
+  if (full) return { street: full[1].trim(), city: full[2].trim(), state: full[3].toUpperCase(), zip: full[4] ?? '' };
+  const two = /^(.*?),\s*([^,\d]+)$/.exec(t);
+  return two ? { street: two[1].trim(), city: two[2].trim(), state: '', zip: '' } : { street: t, city: '', state: '', zip: '' };
+}
+
+/** Build an element. Strings among `kids` become text nodes, so nothing passed here is ever parsed as HTML. */
+function h(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (typeof v === 'boolean' && k in n) n[k] = v;
+    else n.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid);
+  return n;
+}
+
+function tickIcon() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', 'M3.5 8.5l3 3 6-7');
+  svg.append(p);
+  return svg;
+}
+
+/**
+ * @typedef {{ok: boolean, needsUnit: null|{units: Array<{unit:string,label:string}>, unitCount:number}, address: string,
+ *   parts: {street?:string, city?:string, state?:string, zip?:string}, type: 'house'|'condo'|'building'|'land'|null,
+ *   facts: Array<{key:string, label:string, value:any, unit:any, text:string, tag:any, source:any}>,
+ *   ideas: Array<{key:string, label:string, basis:any, easy:boolean, lowCents:number|null, highCents:number|null, why:string}>}} ScanResult
+ * @typedef {{place: {address:string|null, city:string|null, state:string|null, zip:string|null, title:string},
+ *   spaces: Array<{ref:string, type:string, title:string, fromIdea:string|null}>,
+ *   links: Array<{channel:string, kind:'listing'|'calendar', url:string, spaceRef:string}>,
+ *   ideas: Array<{key:string, label:string, lowCents:number, highCents:number}>}} AddResult
+ */
+
+/**
+ * @param {HTMLElement} root
+ * @param {{
+ *   scan: (address: string, opts: {picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: string|null, onProgress?: Function, signal?: AbortSignal}) => Promise<ScanResult>,
+ *   attachSuggest?: (input: HTMLInputElement, opts: {onChoose?: (text: string) => void}) => unknown,
+ *   recogniseLink?: (text: string) => {kind: 'listing'|'calendar'|'profile'|'unknown', channel: string|null, url: string|null},
+ *   siteNames: Record<string,string>,
+ *   spaceTypes: Record<string,string>,
+ *   ideaTypes: Record<string,string>,
+ *   prefill?: { address?: string, tickedIdeaKeys?: string[] } | null,
+ *   onDone: (result: AddResult) => Promise<void> | void,
+ *   onCancel?: () => void,
+ * }} deps
+ * @returns {{ destroy(): void }}
+ */
+export function mountAddProperty(root, deps) {
+  if (!root || !deps || typeof deps.scan !== 'function' || typeof deps.onDone !== 'function') {
+    throw new TypeError('mountAddProperty needs a root element, deps.scan and deps.onDone');
+  }
+  const id = `ap${++mounts}`;
+  const spaceTypes = deps.spaceTypes ?? {};
+  const kindKeys = Object.keys(spaceTypes);
+  const siteNames = deps.siteNames ?? {};
+  const ideaTypes = deps.ideaTypes ?? {};
+  const prefillKeys = new Set(Array.isArray(deps.prefill?.tickedIdeaKeys) ? deps.prefill.tickedIdeaKeys.map(String) : []);
+  const calm = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
+
+  const S = {
+    typed: clean(deps.prefill?.address, 200),
+    picked: null,                 // {lat, lng} when the suggestion list hands one over
+    result: null,                 // the scan's answer when it found the property; null when the owner fills it in
+    facts: [], ideas: [],
+    ticked: new Set(),            // idea keys
+    kinds: new Set(),             // standard kinds of space ticked by hand
+    place: { city: '', state: '', zip: '' },
+    linksText: '',
+    linkChoice: new Map(),        // link id -> the space the owner pointed it at
+    busy: false, done: false,
+  };
+  let destroyed = false, seq = 0, ctl = null, suggestHandle = null;
+  const timers = new Set();
+  const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (!destroyed) fn(); }, ms); timers.add(t); };
+  const wait = (ms) => new Promise((resolve) => { if (ms <= 0) resolve(); else later(resolve, ms); });
+
+  root.classList.add('ap');
+  const live = h('div', { class: 'ap-sr', role: 'status', 'aria-live': 'polite', 'data-ap': 'live' });
+  const body = h('div', { class: 'ap-body' });
+  root.replaceChildren(live, body);
+
+  const say = (text) => { live.textContent = ''; later(() => { live.textContent = text; }, 60); };
+  const show = (...nodes) => { dropSuggest(); body.replaceChildren(...nodes.flat().filter(Boolean)); };
+  const heading = (text, attrs = {}) => h('h2', { tabindex: '-1', 'data-ap': 'heading', ...attrs }, text);
+  const focusOn = (node) => { try { node?.focus(); } catch { /* not focusable yet */ } };
+  function dropSuggest() {
+    try { suggestHandle?.destroy?.(); } catch { /* the list cleans up with its input */ }
+    suggestHandle = null;
+  }
+
+  const typeOfIdea = (key) => { const t = ideaTypes[key]; return t && t in spaceTypes ? t : 'other'; };
+  const siteName = (channel) => siteNames[channel] ?? siteNames.other ?? 'Another site';
+
+  // ---------------------------------------------------------------- moment 1: where is it?
+  function renderAsk({ focus = false } = {}) {
+    stopScan();
+    const input = h('input', { type: 'text', id: `${id}-address`, name: 'address', autocomplete: 'street-address', maxlength: '200',
+      placeholder: 'Start typing your address', enterkeyhint: 'go', spellcheck: 'false', 'aria-describedby': `${id}-address-help ${id}-address-msg` });
+    input.value = S.typed;
+    input.addEventListener('input', () => { S.picked = null; S.typed = clean(input.value, 200); msg.textContent = ''; });
+    const msg = h('p', { class: 'ap-note', id: `${id}-address-msg`, role: 'status' });
+    const form = h('form', { class: 'ap-ask', novalidate: true, 'data-ap': 'ask', onsubmit: (e) => {
+      e.preventDefault();
+      const v = clean(input.value, 200);
+      if (!v) { msg.textContent = 'Type the address first.'; input.focus(); return; }
+      S.typed = v;
+      runScan();
+    } },
+      h('h2', { 'data-ap': 'heading' }, h('label', { for: `${id}-address` }, 'Where is it?')),
+      h('p', { class: 'ap-muted', id: `${id}-address-help` }, 'Type the address and pick it from the list.'),
+      h('div', { class: 'ap-entry' },
+        h('div', { class: 'suggest-wrap' }, input),
+        h('button', { type: 'submit', class: 'ap-btn ap-primary', 'data-ap': 'scan' }, 'Scan my property')),
+      msg,
+      deps.onCancel ? h('div', { class: 'ap-actions ap-actions-start' }, cancelButton()) : null);
+    show(form);
+    if (typeof deps.attachSuggest === 'function') {
+      try {
+        suggestHandle = deps.attachSuggest(input, { onChoose: (text, item) => {
+          S.typed = clean(text ?? input.value, 200);
+          S.picked = item && Number.isFinite(item.lat) && Number.isFinite(item.lng) ? { lat: item.lat, lng: item.lng } : null;
+        } });
+      } catch { suggestHandle = null; } // the box still works as plain text
+    }
+    if (focus) { focusOn(input); try { input.select(); } catch { /* nothing to select */ } }
+  }
+
+  function cancelButton() {
+    return h('button', { type: 'button', class: 'ap-btn ap-quiet', 'data-ap': 'cancel', onclick: () => { stopScan(); deps.onCancel?.(); } }, 'Cancel');
+  }
+
+  /** The address the panel is about, with the way back to the box. */
+  function whereLine() {
+    const text = clean(S.result?.address, 240) || S.typed;
+    return h('div', { class: 'ap-where', 'data-ap': 'where' },
+      h('span', { class: 'ap-where-text' }, text),
+      h('button', { type: 'button', class: 'ap-btn ap-quiet', 'data-ap': 'change', onclick: () => { if (!S.busy) changeAddress(); } }, 'Change address'));
+  }
+  function changeAddress() {
+    S.result = null; S.facts = []; S.ideas = []; S.ticked.clear(); S.kinds.clear(); S.linkChoice.clear(); S.done = false;
+    renderAsk({ focus: true });
+  }
+
+  // ---------------------------------------------------------------- moment 2a: scanning
+  function stopScan() { seq++; if (ctl) { try { ctl.abort(); } catch { /* already finished */ } ctl = null; } }
+
+  async function runScan(extra = {}) {
+    stopScan();
+    const mine = seq;
+    ctl = new AbortController();
+    const signal = ctl.signal;
+    S.result = null;
+
+    const list = h('ol', { class: 'ap-stages', 'data-ap': 'stages' });
+    const stages = []; // {key, label, done, row, textEl, stateEl, placeholder}
+    let explicit = false; // the scan says itself when each stage is done
+    const addRow = (key, label, placeholder = false) => {
+      const textEl = h('span', { class: 'ap-stage-text' }, label);
+      const stateEl = h('span', { class: 'ap-sr' }, ', in progress');
+      const row = h('li', { class: 'ap-stage', 'data-state': 'working' }, h('span', { class: 'ap-stage-mark', 'aria-hidden': 'true' }, tickIcon()), textEl, stateEl);
+      const st = { key, label, done: false, row, textEl, stateEl, placeholder };
+      stages.push(st); list.append(row);
+      return st;
+    };
+    const finish = (st) => { if (st.done) return; st.done = true; st.row.dataset.state = 'done'; st.stateEl.textContent = ', done'; };
+    // onProgress('Label') starts a stage and ticks the one before it; onProgress({key, label, done}) ticks a stage when it says so.
+    const onProgress = (p, second) => {
+      if (destroyed || seq !== mine) return;
+      let label, key, done = false;
+      if (typeof p === 'string') { label = p; done = second === true || second === 'done'; if (second !== undefined) explicit = true; }
+      else if (p && typeof p === 'object') {
+        label = p.label ?? p.text ?? p.message ?? (typeof p.stage === 'string' ? p.stage : '');
+        key = p.key ?? p.id ?? (typeof p.stage === 'string' ? p.stage : undefined);
+        if ('done' in p || 'status' in p || 'state' in p) explicit = true;
+        done = p.done === true || p.status === 'done' || p.state === 'done';
+      } else return;
+      label = clean(label, 80);
+      key = key == null ? label : String(key);
+      if (!key) return;
+      let st = stages.find((x) => x.key === key);
+      if (!st) {
+        if (!label) return;
+        if (stages.length === 1 && stages[0].placeholder) { st = stages[0]; st.placeholder = false; st.key = key; st.label = label; st.textEl.textContent = label; }
+        else {
+          if (!explicit) stages.forEach(finish);
+          if (stages.length >= MAX_STAGES) return;
+          st = addRow(key, label);
+        }
+      } else if (label && label !== st.label) { st.label = label; st.textEl.textContent = label; }
+      if (done) finish(st);
+    };
+    addRow('', 'Looking up the address', true);
+
+    const head = heading('Scanning your property');
+    show(whereLine(), head, list, deps.onCancel ? h('div', { class: 'ap-actions ap-actions-start' }, cancelButton()) : null);
+    focusOn(head);
+    say('Scanning your property.');
+
+    let res = null;
+    try {
+      res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? null, ownerType: extra.ownerType ?? null, onProgress, signal });
+    } catch { res = null; } // nothing found is not an error here: the owner adds what they rent by hand
+    if (destroyed || seq !== mine) return;
+    stages.forEach(finish);
+    await wait(calm() ? 0 : 450); // long enough to see the last tick land
+    if (destroyed || seq !== mine) return;
+    ctl = null;
+
+    const ask = res && res.needsUnit && typeof res.needsUnit === 'object' ? res.needsUnit : null;
+    if (ask) { renderUnits(ask); return; }
+    const facts = res && res.ok === true && Array.isArray(res.facts) ? res.facts.filter((f) => f && (clean(f.text) || clean(f.label))) : [];
+    const ideas = [];
+    if (res && res.ok === true && Array.isArray(res.ideas)) {
+      for (const i of res.ideas) {
+        if (!i || typeof i.key !== 'string' || !i.key || !clean(i.label) || ideas.some((x) => x.key === i.key)) continue;
+        ideas.push({ key: i.key, label: clean(i.label, 80), easy: i.easy === true, why: clean(i.why, 240),
+          lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null });
+      }
+    }
+    const found = facts.length > 0 || ideas.length > 0;
+    S.result = found ? res : null;
+    S.facts = facts; S.ideas = ideas;
+    S.ticked = new Set(ideas.filter((i) => prefillKeys.has(i.key)).map((i) => i.key)); // only what the owner chose earlier; nothing else starts ticked
+    S.kinds = new Set();
+    if (!found) {
+      const sp = splitAddress(S.typed);
+      S.place = { city: sp.city, state: sp.state, zip: sp.zip };
+      for (const key of prefillKeys) { const t = ideaTypes[key]; if (t && t in spaceTypes) S.kinds.add(t); }
+    }
+    renderFound();
+  }
+
+  // ---------------------------------------------------------------- moment 2b: which one is yours?
+  function renderUnits(ask) {
+    const units = (Array.isArray(ask.units) ? ask.units : []).filter((u) => u && clean(u.unit, 40)).slice(0, MAX_UNITS_SHOWN)
+      .map((u) => ({ unit: String(u.unit), label: clean(u.label, 80) || clean(u.unit, 40) }));
+    const total = Number.isFinite(ask.unitCount) && ask.unitCount > units.length ? ask.unitCount : units.length;
+    const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const list = h('ul', { class: 'ap-units', 'data-ap': 'units', 'aria-labelledby': `${id}-unit-h` });
+    const count = h('p', { class: 'ap-muted', role: 'status', 'data-ap': 'unit-count' });
+    const draw = (q = '') => {
+      const nq = norm(q);
+      const shown = nq ? units.filter((u) => norm(u.label).includes(nq) || norm(u.unit).includes(nq)) : units;
+      list.replaceChildren(...shown.map((u, i) => h('li', {}, h('button', { type: 'button', class: 'ap-unit', tabindex: i === 0 ? '0' : '-1', 'data-unit': u.unit,
+        onclick: () => runScan({ unit: u.unit }) }, u.label))));
+      count.textContent = nq ? (shown.length ? `${shown.length} of ${units.length}` : 'No match. Check the number.') : '';
+    };
+    // one tab stop for the list; the arrow keys move within it
+    list.addEventListener('keydown', (e) => {
+      const btns = [...list.querySelectorAll('button')], at = btns.indexOf(document.activeElement);
+      const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: btns.length - 1 }[e.key];
+      if (to === undefined || at < 0) return;
+      e.preventDefault();
+      const next = btns[Math.max(0, Math.min(btns.length - 1, to))];
+      btns.forEach((b) => { b.tabIndex = b === next ? 0 : -1; });
+      next.focus();
+    });
+    draw();
+    const head = heading('Which one is yours?', { id: `${id}-unit-h` });
+    const filter = units.length > 8 ? h('div', { class: 'ap-field' },
+      h('label', { for: `${id}-unit-filter` }, 'Find yours'),
+      h('input', { type: 'text', id: `${id}-unit-filter`, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', placeholder: 'Type your unit number', 'data-ap': 'unit-filter',
+        oninput: (e) => draw(e.target.value) })) : null;
+    // a list that is empty or cut short still lets the owner say which home is theirs
+    const typedUnit = units.length === 0 || total > units.length ? h('form', { class: 'ap-entry', novalidate: true, 'data-ap': 'unit-typed', onsubmit: (e) => {
+      e.preventDefault();
+      const v = clean(e.currentTarget.querySelector('input').value, 20);
+      if (v) runScan({ unit: v }); else e.currentTarget.querySelector('input').focus();
+    } },
+      h('div', { class: 'ap-field' }, h('label', { for: `${id}-unit-typed` }, units.length ? 'Not in the list? Type your unit number' : 'Your unit number'),
+        h('input', { type: 'text', id: `${id}-unit-typed`, autocomplete: 'off', maxlength: '20' })),
+      h('button', { type: 'submit', class: 'ap-btn' }, 'Use this unit')) : null;
+    show(whereLine(), head,
+      total > 1 ? h('p', { class: 'ap-muted', 'data-ap': 'unit-intro' }, `This address has ${total.toLocaleString('en-US')} homes.`) : null,
+      filter, count, units.length ? list : null, typedUnit,
+      h('div', { class: 'ap-actions ap-actions-start' },
+        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'whole', onclick: () => runScan({ ownerType: 'multi_family' }) }, 'I own the whole building'),
+        deps.onCancel ? cancelButton() : null));
+    focusOn(head);
+    say('Which one is yours?');
+  }
+
+  // ---------------------------------------------------------------- moments 2c and 3: what we found, and where it is rented
+  function readLinks() {
+    const out = [], seen = new Set();
+    for (const raw of S.linksText.split(/\r?\n/).slice(0, MAX_LINES)) {
+      const line = raw.trim();
+      if (!line) continue;
+      let r = null;
+      try { r = (typeof deps.recogniseLink === 'function' ? deps.recogniseLink : recogniseByHost)(line); } catch { r = null; }
+      const ok = !!r && (r.kind === 'listing' || r.kind === 'calendar') && typeof r.url === 'string' && /^https?:\/\//i.test(r.url);
+      const lid = ok ? `ok ${r.url}` : `no ${line}`;
+      if (seen.has(lid)) continue;
+      seen.add(lid);
+      out.push(ok ? { id: lid, ok: true, kind: r.kind, channel: clean(r.channel, 40) || 'other', url: r.url }
+        : { id: lid, ok: false, profile: r?.kind === 'profile', channel: clean(r?.channel, 40), text: line });
+    }
+    return out;
+  }
+
+  /** What a link can point at: the things ticked above, then the standard kinds as a new space. */
+  function targetsNow() {
+    const mine = [];
+    for (const i of S.ideas) if (S.ticked.has(i.key)) mine.push({ value: `idea:${i.key}`, label: i.label, type: typeOfIdea(i.key) });
+    for (const k of kindKeys) if (S.kinds.has(k)) mine.push({ value: `kind:${k}`, label: spaceTypes[k], type: k });
+    const fresh = kindKeys.filter((k) => !S.kinds.has(k)).map((k) => ({ value: `new:${k}`, label: spaceTypes[k], type: k }));
+    return { mine, fresh };
+  }
+  function targetFor(link, T) {
+    const kept = S.linkChoice.get(link.id);
+    if (kept && (T.mine.some((o) => o.value === kept) || T.fresh.some((o) => o.value === kept))) return kept;
+    const usual = USUAL_KIND[link.channel];
+    const guess = (usual && (T.mine.find((o) => o.type === usual) ?? T.fresh.find((o) => o.type === usual))) || T.mine[0] || T.fresh[0];
+    return guess ? guess.value : null;
+  }
+
+  /** The exact thing handed to deps.onDone; the running line counts from the same answer. */
+  function collect() {
+    const spaces = [], refOf = new Map();
+    const add = (target, type, title, fromIdea) => { const ref = `s${spaces.length + 1}`; spaces.push({ ref, type, title, fromIdea }); refOf.set(target, ref); return ref; };
+    for (const i of S.ideas) if (S.ticked.has(i.key)) add(`idea:${i.key}`, typeOfIdea(i.key), i.label, i.key);
+    for (const k of kindKeys) if (S.kinds.has(k)) add(`kind:${k}`, k, spaceTypes[k], null);
+    const T = targetsNow(), links = [];
+    for (const link of readLinks()) {
+      if (!link.ok) continue;
+      const target = targetFor(link, T);
+      if (!target) continue;
+      const kind = target.slice(target.indexOf(':') + 1);
+      const ref = refOf.get(target) ?? add(target, kind, spaceTypes[kind], null); // "a new space": added once, however many links point at it
+      links.push({ channel: link.channel, kind: link.kind, url: link.url, spaceRef: ref });
+    }
+    let street, city, state, zip;
+    if (S.result) {
+      const p = S.result.parts && typeof S.result.parts === 'object' ? S.result.parts : {};
+      const sp = splitAddress(clean(S.result.address, 240) || S.typed);
+      street = clean(p.street, 200) || sp.street; city = clean(p.city, 80) || sp.city; state = clean(p.state, 2).toUpperCase() || sp.state; zip = clean(p.zip, 10) || sp.zip;
+    } else {
+      street = splitAddress(S.typed).street; city = clean(S.place.city, 80); state = clean(S.place.state, 2).toUpperCase(); zip = clean(S.place.zip, 10);
+    }
+    street = street || S.typed;
+    return {
+      place: { address: street || null, city: city || null, state: state || null, zip: zip || null, title: street },
+      spaces, links,
+      ideas: S.ideas.filter((i) => i.lowCents !== null && i.highCents !== null).map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents })),
+    };
+  }
+
+  function renderFound() {
+    const found = !!S.result;
+    const easy = S.ideas.filter((i) => i.easy), more = S.ideas.filter((i) => !i.easy);
+    const pickKinds = !S.ideas.length; // nothing to suggest: the owner ticks the standard kinds of space instead
+    const rows = new Map(); // link id -> its row, so rows already on screen stay put while the owner types
+    const summary = h('p', { class: 'ap-summary', role: 'status', 'data-ap': 'summary' });
+    const error = h('p', { class: 'ap-error', role: 'alert', 'data-ap': 'error' });
+    const linkList = h('ul', { class: 'ap-links', 'data-ap': 'links', 'aria-label': 'Links you pasted' });
+    const addBtn = h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'add' }, 'Add property');
+
+    function fillSelect(select, link, T) {
+      const options = (list) => list.map((o) => h('option', { value: o.value }, o.label));
+      select.replaceChildren(
+        T.mine.length ? h('optgroup', { label: 'What you ticked' }, options(T.mine)) : null,
+        T.fresh.length ? h('optgroup', { label: 'A new space' }, options(T.fresh)) : null);
+      const v = targetFor(link, T);
+      if (v) select.value = v;
+    }
+    function linkRow(link, n) {
+      if (!link.ok) {
+        return { node: h('li', { class: 'ap-link ap-link-off', 'data-ap': 'link', 'data-state': 'ignored' },
+          h('div', { class: 'ap-link-what' },
+            h('span', { class: 'ap-link-site' }, link.profile ? `${siteName(link.channel)} profile page` : 'Not recognised'),
+            h('span', { class: 'ap-link-url' }, link.text.length > 90 ? `${link.text.slice(0, 90)}…` : link.text),
+            link.profile ? h('span', { class: 'ap-muted' }, "Paste the listing's own link instead.") : null)) };
+      }
+      const sid = `${id}-for-${n}`;
+      const select = h('select', { id: sid, 'data-ap': 'link-space', onchange: () => { S.linkChoice.set(link.id, select.value); sync({ rows: false }); } });
+      return { select, node: h('li', { class: 'ap-link', 'data-ap': 'link', 'data-state': link.kind, 'data-channel': link.channel },
+        h('div', { class: 'ap-link-what' },
+          h('span', { class: 'ap-link-site' }, siteName(link.channel)),
+          h('span', { class: 'ap-chip' }, link.kind === 'calendar' ? 'Calendar link' : 'Listing link'),
+          h('span', { class: 'ap-link-url' }, link.url.length > 90 ? `${link.url.slice(0, 90)}…` : link.url)),
+        h('div', { class: 'ap-field' }, h('label', { for: sid }, 'For which space?'), select)) };
+    }
+    let rowN = 0, lastSummary = null;
+    /** Bring the link rows, their selects and the running line in step with what is ticked and pasted. */
+    function sync({ rows: redraw = true } = {}) {
+      const links = readLinks(), T = targetsNow();
+      if (redraw) {
+        for (const key of [...rows.keys()]) if (!links.some((l) => l.id === key)) rows.delete(key);
+        for (const link of links) {
+          if (!rows.has(link.id)) rows.set(link.id, { link, ...linkRow(link, ++rowN) });
+          const row = rows.get(link.id);
+          if (row.select) fillSelect(row.select, link, T);
+        }
+        const want = links.map((l) => rows.get(l.id).node);
+        if (want.length !== linkList.children.length || want.some((n, i) => linkList.children[i] !== n)) linkList.replaceChildren(...want);
+        linkList.hidden = !want.length;
+      }
+      const r = collect();
+      const sites = new Set(r.links.map((l) => l.channel)).size;
+      const text = r.spaces.length
+        ? `${plural(r.spaces.length, 'space')}${sites ? ` and ${plural(sites, 'site')}` : ''} will be added`
+        : 'The property will be added on its own. Tick anything you rent to add it too.';
+      if (text !== lastSummary) {
+        summary.textContent = text;
+        if (lastSummary !== null) { summary.classList.remove('ap-pulse'); void summary.offsetWidth; summary.classList.add('ap-pulse'); }
+        lastSummary = text;
+      }
+    }
+
+    function ideaCard(idea, n) {
+      const nameId = `${id}-idea-${n}-n`, whyId = `${id}-idea-${n}-w`, range = rangeText(idea);
+      const box = h('input', { type: 'checkbox', class: 'ap-check', 'aria-labelledby': nameId, 'aria-describedby': whyId, 'data-idea': idea.key });
+      box.checked = S.ticked.has(idea.key);
+      box.addEventListener('change', () => { if (box.checked) S.ticked.add(idea.key); else S.ticked.delete(idea.key); sync(); });
+      return h('label', { class: 'ap-idea', 'data-ap': 'idea', 'data-key': idea.key }, box,
+        h('span', { class: 'ap-idea-body' },
+          h('span', { class: 'ap-idea-name', id: nameId }, idea.label),
+          h('span', { id: whyId, class: 'ap-idea-more' },
+            idea.why ? h('span', { class: 'ap-idea-why' }, idea.why) : null,
+            range ? h('span', { class: 'ap-idea-range' }, range) : null)));
+    }
+    let ideaN = 0;
+    const cards = (list) => h('div', { class: 'ap-ideas' }, list.map((i) => ideaCard(i, ++ideaN)));
+
+    const head = heading(found ? "Here's what we found" : 'Add what you rent here.');
+    const parts = [whereLine(), head];
+
+    if (found && S.facts.length) {
+      parts.push(h('ul', { class: 'ap-facts', 'data-ap': 'facts', 'aria-label': 'About your property' }, S.facts.map((f, i) => {
+        const label = clean(f.label, 60), text = clean(f.text, 120) || clean([f.value, f.unit].filter((x) => x != null && x !== '').join(' '), 120);
+        const tile = h('li', { class: 'ap-fact', 'data-ap': 'fact' }, label ? h('span', { class: 'ap-fact-label' }, label) : null, text ? h('span', { class: 'ap-fact-text' }, text) : null);
+        tile.style.setProperty('--i', String(Math.min(i, 12)));
+        return tile;
+      })));
+    }
+    if (!found) {
+      const field = (name, label, attrs) => {
+        const input = h('input', { type: 'text', id: `${id}-${name}`, name, ...attrs });
+        input.value = S.place[name];
+        input.addEventListener('input', () => { S.place[name] = input.value; });
+        return h('div', { class: 'ap-field' }, h('label', { for: `${id}-${name}` }, label), input);
+      };
+      parts.push(h('div', { class: 'ap-fields', 'data-ap': 'place-fields' },
+        field('city', 'City', { maxlength: '80', autocomplete: 'address-level2' }),
+        field('state', 'State', { maxlength: '2', autocomplete: 'address-level1', autocapitalize: 'characters', class: 'ap-upper' }),
+        field('zip', 'ZIP', { maxlength: '10', inputmode: 'numeric', autocomplete: 'postal-code' })));
+    }
+    if (easy.length) {
+      parts.push(h('section', { class: 'ap-part', 'data-ap': 'easy', 'aria-labelledby': `${id}-easy-h` },
+        h('h3', { id: `${id}-easy-h` }, 'Easy to add'),
+        h('p', { class: 'ap-muted' }, 'Tick anything you want to rent. You can change it later.'),
+        cards(easy)));
+    }
+    if (more.length) {
+      const details = h('details', { class: 'ap-more', 'data-ap': 'more' }, h('summary', {}, `More ideas (${more.length})`), cards(more));
+      details.open = !easy.length || more.some((i) => S.ticked.has(i.key)); // open only when it holds the owner's earlier choice, or is all there is
+      parts.push(details);
+    }
+    if (pickKinds && kindKeys.length) {
+      parts.push(h('fieldset', { class: 'ap-kinds-set', 'data-ap': 'kinds' },
+        h('legend', {}, 'What do you rent here?'),
+        h('div', { class: 'ap-kinds' }, kindKeys.map((k) => {
+          const box = h('input', { type: 'checkbox', class: 'ap-check', 'data-kind': k });
+          box.checked = S.kinds.has(k);
+          box.addEventListener('change', () => { if (box.checked) S.kinds.add(k); else S.kinds.delete(k); sync(); });
+          return h('label', { class: 'ap-kind' }, box, h('span', {}, spaceTypes[k]));
+        }))));
+    }
+
+    const paste = h('textarea', { id: `${id}-links`, rows: '3', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'data-ap': 'paste',
+      placeholder: 'https://…' });
+    paste.value = S.linksText;
+    paste.addEventListener('input', () => { S.linksText = paste.value; sync(); });
+    const linksHead = h('h3', { id: `${id}-links-h`, tabindex: '-1' }, 'Already renting it somewhere?');
+    parts.push(h('section', { class: 'ap-part', 'data-ap': 'renting', 'aria-labelledby': `${id}-links-h` },
+      linksHead,
+      h('div', { class: 'ap-field' }, h('label', { for: `${id}-links` }, 'Paste your listing links or calendar links, one per line.'), paste),
+      linkList));
+
+    addBtn.addEventListener('click', async () => {
+      if (S.busy || S.done) return;
+      const result = collect();
+      S.busy = true; addBtn.disabled = true; addBtn.textContent = 'Adding…'; error.textContent = '';
+      try {
+        await deps.onDone(result);
+        if (destroyed) return;
+        S.done = true; addBtn.textContent = 'Added';
+      } catch (e) {
+        if (destroyed) return;
+        error.textContent = clean(e?.message, 300) || 'That did not save. Try again.';
+        addBtn.disabled = false; addBtn.textContent = 'Add property';
+      } finally { S.busy = false; }
+    });
+    parts.push(h('div', { class: 'ap-foot' }, summary, error,
+      h('div', { class: 'ap-actions' }, deps.onCancel ? cancelButton() : null, addBtn)));
+
+    show(parts);
+    sync();
+    focusOn(head);
+    if (!found) say('Add what you rent here.');
+    else if (S.facts.length) say(`Found ${plural(S.facts.length, 'thing')} about your property.`);
+    else say(`Found ${plural(S.ideas.length, 'idea')} for your property.`);
+  }
+
+  renderAsk();
+
+  return {
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      stopScan();
+      dropSuggest();
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+      root.replaceChildren();
+      root.classList.remove('ap');
+    },
+  };
+}

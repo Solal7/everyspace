@@ -1,0 +1,280 @@
+// One call for the Host Console's "add a property": the estimator's own lookup (county-path.js, exactly as the estimator page runs it)
+// and its own earnings glue (the same steps as compute() in estimate/app.js, with the default goal and no owner changes), returned as a
+// small, stable result. Nothing is measured, estimated or priced here: every number comes from the lookup or from /core.
+// No DOM, no storage. The only global used is `fetch`, and only when `deps.fetch` is not given.
+import { runCountyPath, runOlderPath, sessionFetch, mergeProfile, settleProfile } from './county-path.js';
+import { createProfile } from '../core/profile.js';
+import { identifyOpportunities, defaultResourceCapacity } from '../core/opportunities.js';
+import { defaultInputs, estimateOpportunity } from '../core/revenue.js';
+import { optimize } from '../core/optimizer.js';
+import * as CORE_PARCEL from '../core/parcel.js';
+import * as PP from '../core/property-profile.js';
+import * as UA from './unit-adapter.js';
+import { parseUnit, queryOptions, viewFor, TYPE_OF_VIEW } from './unit-adapter.js';
+
+// the estimator page hands the adapter the core's unit reader at load (estimate/app.js); the same reader is used here
+UA.useCoreParser(CORE_PARCEL.stripUnit ?? PP.parseUnit ?? null);
+
+/** Same limit as the estimator page: the older path gets what is left of this after the county path. */
+const MAIN_MAX_MS = 10000;
+const MAX_ADDRESS = 300;
+
+/** @typedef {'address'|'lot'|'buildings'|'photo'|'ideas'} StepKey */
+/** @type {Array<[StepKey, string]>} */
+const STEPS = [
+  ['address', 'Finding the address'],
+  ['lot', 'Reading the lot'],
+  ['buildings', 'Measuring the house and yard'],
+  ['photo', 'Looking at the photo'],
+  ['ideas', 'Working out what could earn'],
+];
+
+/** The facts listed, in this order, with the estimator's own labels. Side yard is never listed. */
+const FACTS = [
+  ['lot_area_sqft', 'Lot size'], ['living_area_sqft', 'Home size'], ['bedrooms', 'Bedrooms'], ['bathrooms', 'Bathrooms'], ['year_built', 'Year built'],
+  ['driveway_area_sqft', 'Driveway'], ['front_yard_sqft', 'Front yard'], ['back_yard_sqft', 'Back yard'], ['usable_yard_sqft', 'Usable yard'],
+  ['roof_area_sqft', 'Roof area'], ['pool_present', 'Pool'],
+];
+/** The estimator's "Ready now" basis: the thing is already there. */
+// "Easy" = no permit and no building work: what is already there, and what needs only small setup (on real lots almost
+// every idea is the second kind, so counting only the first left the easy list empty).
+const EASY_BASES = new Set(['existing', 'setup']);
+// The fact that supports an idea when its own evidence list names none of the facts shown.
+const WHY_FALLBACK = { backyard: ['back_yard_sqft', 'usable_yard_sqft'], yard_campsite: ['back_yard_sqft', 'usable_yard_sqft'], garden_plot: ['back_yard_sqft', 'usable_yard_sqft'],
+  parking_spot: ['driveway_area_sqft'], rv_parking: ['driveway_area_sqft'], private_room: ['bedrooms'], pool: ['pool_present'] };
+/** The bases of the estimator's "Needs a permit or building work" group (core/optimizer.js prefilter). */
+const PERMIT_BASES = new Set(['permit', 'construction']);
+
+const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }); // the estimator's number format
+const hasValue = (a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
+const abortError = () => { const e = new Error('aborted'); e.name = 'AbortError'; return e; };
+const reasonOf = (signal) => signal?.reason ?? abortError();
+
+/**
+ * @param {string} address what the owner typed or picked
+ * @param {{ fetch?: typeof fetch, now?: string, picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: 'house'|'condo'|'building'|'land'|null, onProgress?: (step: {key: StepKey, label: string, done: boolean}) => void, signal?: AbortSignal }} [deps]
+ * @returns {Promise<ScanResult>}
+ */
+export async function scanProperty(address, deps = {}) {
+  const signal = deps.signal ?? null;
+  if (signal?.aborted) throw reasonOf(signal);
+  const work = run(address, deps, signal);
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(reasonOf(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then((v) => { signal.removeEventListener('abort', onAbort); if (signal.aborted) reject(reasonOf(signal)); else resolve(v); },
+      (e) => { signal.removeEventListener('abort', onAbort); reject(e); });
+  });
+}
+
+/** @typedef {{ ok: boolean, needsUnit: null | { units: Array<{unit: string, label: string}>, unitCount: number }, address: string, parts: { street: string|null, city: string|null, state: string|null, zip: string|null }, type: 'house'|'condo'|'building'|'land'|null, facts: Array<any>, ideas: Array<any> }} ScanResult */
+
+async function run(address, deps, signal) {
+  const typedText = String(address ?? '').trim().slice(0, MAX_ADDRESS);
+  const now = deps.now ?? new Date().toISOString();
+  const progress = stepper(deps.onProgress, signal);
+  const empty = (addr = typedText) => ({ ok: false, needsUnit: null, address: addr, parts: partsOf(addr), type: null, facts: [], ideas: [] });
+  const ownerType = deps.ownerType && TYPE_OF_VIEW[deps.ownerType] ? deps.ownerType : null;
+  const unit = ownerType === 'house' || ownerType === 'land' || ownerType === 'building' ? null : (deps.unit ? String(deps.unit) : null);
+  try {
+    progress.to(0);
+    if (!typedText) { progress.end(); return empty(); }
+    const fetchFn = sessionFetch(guard(deps.fetch ?? ((u, i) => fetch(u, i)), signal));
+    // what the owner said rides on the lookup's query, as on the estimator page (lookupAnswers + queryOptions)
+    const typed = parseUnit(typedText);
+    const answers = {};
+    if (ownerType) answers.ownerPropertyType = TYPE_OF_VIEW[ownerType];
+    if (ownerType === 'building') answers.ownsWholeBuilding = true;
+    else if (ownerType !== 'house' && ownerType !== 'land') { const u = unit ?? typed.unit; if (u) answers.unit = u; }
+    const queryOpts = queryOptions(answers);
+    const limiter = { lastAt: null };
+    const onStage = (s) => { if (s === 'records') progress.to(1); };
+    const t0 = Date.now();
+
+    let out = null;
+    try {
+      const c = await runCountyPath(typed.base, { queryOpts, fetch: fetchFn, now, onStage, nominatimLimiter: limiter, ...(deps.picked ? { picked: deps.picked } : {}) });
+      if (c.kind === 'ok' || c.kind === 'confirm' || c.kind === 'unit') out = c;
+    } catch (e) { if (signal?.aborted) throw e; /* the older path answers instead */ }
+    if (signal?.aborted) throw reasonOf(signal);
+    if (!out) {
+      out = await new Promise((resolve) => {
+        const none = () => resolve({ kind: 'none', profile: createProfile(), pending: [] });
+        const t = setTimeout(none, Math.max(500, MAIN_MAX_MS - (Date.now() - t0)));
+        runOlderPath(typed.base, { fetch: fetchFn, now, onStage, nominatimLimiter: limiter })
+          .then((r) => { clearTimeout(t); resolve(r); }, () => { clearTimeout(t); none(); });
+      });
+    }
+    if (signal?.aborted) throw reasonOf(signal);
+
+    if (out.kind === 'unit') {
+      progress.to(1); progress.end();
+      const matched = String(out.matchedAddress ?? typedText);
+      return { ...empty(matched), ok: true, needsUnit: { units: out.units.map((u) => ({ unit: String(u.unit), label: String(u.label) })), unitCount: out.unitCount } };
+    }
+    // a near match ("is this your property?") or several parcels: nothing is taken as the owner's without them saying so.
+    // The matched address is given back; calling again with it exactly is the owner's "yes".
+    if (out.kind === 'confirm') { progress.end(); return empty(String(out.matchedAddress ?? typedText)); }
+    if (out.kind !== 'ok') { progress.end(); return empty(); }
+
+    progress.to(2);
+    const pending = out.pending ?? [];
+    await Promise.all(pending.filter((p) => p && p.promise && p.part !== 'extras').map((p) => p.promise));
+    if (signal?.aborted) throw reasonOf(signal);
+    progress.to(3);
+    await Promise.all(pending.filter((p) => p && p.promise && p.part === 'extras').map((p) => p.promise));
+    if (signal?.aborted) throw reasonOf(signal);
+    // every part applied in the lookup's own order (settleProfile), then what the owner said they own on top (as the page's chooseOwn does)
+    const settled = await settleProfile(out);
+    const owner = ownerType ? { property_type: { value: TYPE_OF_VIEW[ownerType], at: now } } : {};
+    const profile = mergeProfile(settled, {}, owner, now);
+
+    progress.to(4);
+    const view = viewNow(profile, ownerType, unit);
+    const facts = factsOf(profile);
+    const ideas = ideasOf(profile, view, facts, now);
+    progress.end();
+    const addr = hasValue(profile.attributes.address) ? String(profile.attributes.address.value) : typedText;
+    return { ok: true, needsUnit: null, address: addr, parts: partsOf(addr), type: view, facts, ideas };
+  } catch (e) {
+    if (signal?.aborted) throw reasonOf(signal);
+    progress.end();
+    return empty();
+  }
+}
+
+/** Steps in order: each one started (done:false) and ended (done:true) once; moving on ends the open one first. */
+function stepper(onProgress, signal) {
+  let open = -1, reached = -1;
+  const say = (i, done) => { if (signal?.aborted || typeof onProgress !== 'function') return; try { onProgress({ key: STEPS[i][0], label: STEPS[i][1], done }); } catch { /* display only */ } };
+  return {
+    to(i) {
+      if (i <= reached) return;
+      if (open >= 0) { say(open, true); open = -1; }
+      for (let j = reached + 1; j <= i; j++) { say(j, false); if (j < i) say(j, true); }
+      open = i; reached = i;
+    },
+    end() { if (open >= 0) { say(open, true); open = -1; } },
+  };
+}
+
+/** A fetch that stops every request once `signal` is aborted. */
+function guard(base, signal) {
+  if (!signal) return base;
+  return (url, init = {}) => {
+    if (signal.aborted) return Promise.reject(reasonOf(signal));
+    const ctl = new AbortController();
+    const kill = () => ctl.abort();
+    signal.addEventListener('abort', kill, { once: true });
+    init.signal?.addEventListener('abort', kill, { once: true });
+    if (init.signal?.aborted) ctl.abort();
+    return Promise.resolve().then(() => base(url, { ...init, signal: ctl.signal })).finally(() => signal.removeEventListener('abort', kill));
+  };
+}
+
+/** The estimator's viewNow(): what the owner said, else a unit chosen, else what the lookup says. */
+function viewNow(profile, ownerType, unit) {
+  const a = profile.attributes.property_type;
+  const pt = hasValue(a) && !ownerType && typeof a.value === 'string' ? a.value : null;
+  const ul = profile.attributes.unit_label;
+  return viewFor({ ownerType: ownerType ? TYPE_OF_VIEW[ownerType] : null, wholeBuilding: false, unit: unit ?? (hasValue(ul) ? String(ul.value) : null), propertyType: pt }).view;
+}
+
+/** Street, city, state and ZIP read from the address text; null for any part it does not have. */
+function partsOf(addr) {
+  const segs = String(addr ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const out = { street: null, city: null, state: null, zip: null };
+  if (!segs.length) return out;
+  const rest = [];
+  for (const s of segs.slice(1)) {
+    const m = /^([A-Za-z]{2})(?:\s+(\d{5})(?:-\d{4})?)?$/.exec(s);
+    const z = /^(\d{5})(?:-\d{4})?$/.exec(s);
+    if (m && !out.state) { out.state = m[1].toUpperCase(); if (m[2]) out.zip = m[2]; } else if (z && !out.zip) out.zip = z[1]; else if (!/^(usa|us|united states)$/i.test(s)) rest.push(s);
+  }
+  out.street = segs[0];
+  out.city = rest[0] ?? null;
+  return out;
+}
+
+function factText(key, a) {
+  const v = a.value;
+  const about = a.tag === 'estimated' ? 'about ' : '';
+  if (typeof v === 'boolean') return a.tag === 'estimated' ? (v ? 'Probably yes' : 'Probably no') : (v ? 'Yes' : 'No');
+  if (key === 'year_built') return `${about}${String(v)}`;
+  if (typeof v === 'number') return `${about}${nf.format(v)}${/_sqft$/.test(key) ? ' sq ft' : ''}`;
+  return `${about}${String(v)}`;
+}
+
+/** Only values the lookup returned, in the stated order; a zero or an empty value is not a fact. */
+function factsOf(profile) {
+  const out = [];
+  for (const [key, label] of FACTS) {
+    const a = profile.attributes[key];
+    if (!hasValue(a) || a.hidden) continue;
+    const v = a.value;
+    if (typeof v === 'number' && !(Number.isFinite(v) && v > 0)) continue;
+    if (typeof v !== 'number' && typeof v !== 'boolean' && !(typeof v === 'string' && v.trim())) continue;
+    out.push({ key, label, value: v, unit: /_sqft$/.test(key) ? 'sqft' : null, text: factText(key, a), tag: a.tag, source: String(a.source ?? '') });
+  }
+  return out;
+}
+
+/** One plain sentence from a fact. */
+function whyOf(f) {
+  const n = f.value === 1 ? '' : 's';
+  const est = f.tag === 'estimated';
+  switch (f.key) {
+    case 'lot_area_sqft': return `Your lot is ${f.text}.`;
+    case 'living_area_sqft': return `Your home is ${f.text}.`;
+    case 'bedrooms': return est ? `There are ${f.text} bedroom${n}.` : `The records show ${f.text} bedroom${n}.`;
+    case 'bathrooms': return est ? `There are ${f.text} bathroom${n}.` : `The records show ${f.text} bathroom${n}.`;
+    case 'year_built': return `The home was built in ${f.text}.`;
+    case 'driveway_area_sqft': return `Your driveway is ${f.text}.`;
+    case 'front_yard_sqft': return `Your front yard is ${f.text}.`;
+    case 'back_yard_sqft': return `Your back yard is ${f.text}.`;
+    case 'usable_yard_sqft': return `Your usable yard is ${f.text}.`;
+    case 'roof_area_sqft': return `Your roof is ${f.text}.`;
+    case 'pool_present': return f.value === true ? (est ? 'There seems to be a pool.' : 'There is a pool.') : '';
+    default: return '';
+  }
+}
+
+/**
+ * The estimator's compute() with its defaults (goal "most net income", no investment ideas, no owner changes, unknown local rules allowed),
+ * then every idea it shows outside the "needs a permit or building work" group.
+ */
+function ideasOf(profile, view, facts, now) {
+  try {
+    let opps = identifyOpportunities(profile, { now, includeInvestmentIdeas: false });
+    const hoa = hasValue(profile.attributes.hoa_allows_rentals) ? profile.attributes.hoa_allows_rentals.value : null;
+    if (view === 'condo' && hoa === 'no') opps = [];
+    const unitsSaid = hasValue(profile.attributes.units_available_to_rent);
+    const hold = view === 'building' && !unitsSaid ? opps.filter(isUnitOption) : [];
+    if (hold.length) opps = opps.filter((o) => !isUnitOption(o));
+    if (view === 'building' && unitsSaid && profile.attributes.units_available_to_rent.value === 0) opps = opps.filter((o) => !isUnitOption(o));
+    const estimates = {};
+    for (const o of opps) estimates[o.id] = estimateOpportunity(o, defaultInputs(o, profile));
+    const opt = optimize(opps, estimates, { goal: 'max_net_income', scenario: 'baseline', constraints: { allowUnknownRegulatory: true, resourceCapacity: defaultResourceCapacity(profile) } });
+    const invest = new Set(opt.investments);
+    const byKey = new Map(facts.map((f) => [f.key, f]));
+    const idea = (o, e) => {
+      const f = facts.find((x) => (o.evidence ?? []).includes(x.key) && whyOf(x))
+        ?? (WHY_FALLBACK[o.id] ?? []).map((k) => byKey.get(k)).find((x) => x && whyOf(x));
+      const range = e && e.available && e.scenarios;
+      return { key: o.id, label: String(o.label), basis: o.basis, easy: EASY_BASES.has(o.basis),
+        lowCents: range ? e.scenarios.conservative.noiCentsPerYear : null, highCents: range ? e.scenarios.optimistic.noiCentsPerYear : null,
+        why: f ? whyOf(byKey.get(f.key)) : '' };
+    };
+    // the options a building owner sees waiting for "how many units could you offer" are shown without a number
+    // (unless they need a permit or building work, the same test the optimizer uses for that group)
+    const out = [...opps.filter((o) => !invest.has(o.id)).map((o) => idea(o, estimates[o.id])), ...hold.filter((o) => !PERMIT_BASES.has(o.basis)).map((o) => idea(o, null))];
+    return out.sort((a, b) => (a.easy !== b.easy ? (a.easy ? -1 : 1)
+      : (a.highCents ?? -Infinity) !== (b.highCents ?? -Infinity) ? ((b.highCents ?? -Infinity) > (a.highCents ?? -Infinity) ? 1 : -1)
+        : a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  } catch {
+    return [];
+  }
+}
+/** The estimator's isUnitOption(). */
+function isUnitOption(o) { return Boolean(o.quantityNeeded) || o.id === 'apartment_unit' || o.quantityKind === 'units'; }

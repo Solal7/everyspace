@@ -1,0 +1,204 @@
+// estimate/quick-scan.js: the estimator's lookup behind one call, for the Host Console. SYNTHETIC fixtures only (invented addresses; each
+// fixture has a `_fixture_note`), every request answered by an injected fetch: no network.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { scanProperty } from '../../estimate/quick-scan.js';
+import { runCountyPath, settleProfile } from '../../estimate/county-path.js';
+import { identifyOpportunities, defaultResourceCapacity } from '../opportunities.js';
+import { defaultInputs, estimateOpportunity } from '../revenue.js';
+import { optimize } from '../optimizer.js';
+
+const NOW = '2026-11-27T12:00:00Z';
+const SFR = '4321 Example Ave, Los Angeles, CA 90099';
+const CONDO = '7700 Sample Ct, Los Angeles, CA 90098';
+const BLDG = '8800 Fixture Way, Los Angeles, CA 90097';
+const UNKNOWN = '1 Nowhere Rd, Faketown, CA 90000';
+const fx = (n) => JSON.parse(readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8'));
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const FILES = {
+  sfr: ['synthetic-cams-sfr.json', 'synthetic-assessor-sfr.json', 'synthetic-lariac-sfr.json'],
+  condo: ['synthetic-cams-condo.json', 'synthetic-assessor-condo-complex.json', 'synthetic-lariac-condo.json'],
+  building: ['synthetic-cams-apartments.json', 'synthetic-assessor-apartments.json', 'synthetic-lariac-apartments.json'],
+};
+const FACT_ORDER = ['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'year_built', 'driveway_area_sqft', 'front_yard_sqft', 'back_yard_sqft', 'usable_yard_sqft', 'roof_area_sqft', 'pool_present'];
+const STEP_KEYS = ['address', 'lot', 'buildings', 'photo', 'ideas'];
+
+/** The LA County services answered from the fixtures; Overpass with no features; everything else (photo, Overture, Nominatim) "not here". */
+function world(kind) {
+  const files = FILES[kind];
+  const calls = [];
+  const f = async (url) => {
+    const u = String(url); calls.push(u);
+    const d = decodeURIComponent(u);
+    if (d.includes('CAMS_Locator')) return files ? json(fx(`providers/${files[0]}`)) : json({ candidates: [] });
+    if (files && d.includes('LACounty_Parcel')) return json(fx(`providers/${files[1]}`));
+    if (files && d.includes('LARIAC')) return json(fx(`providers/${files[2]}`));
+    if (d.includes('overpass')) return json(fx('parcel/overpass-no-features.json'));
+    if (d.includes('nominatim')) return json([]);
+    return json({}, 404);
+  };
+  f.calls = calls;
+  return f;
+}
+
+/** The same figures straight from /core: the lookup settled, then compute()'s steps with the default goal and no owner changes. */
+async function direct(address, kind, queryOpts) {
+  const c = await runCountyPath(address, { fetch: world(kind), now: NOW, ...(queryOpts ? { queryOpts } : {}) });
+  assert.equal(c.kind, 'ok');
+  const profile = await settleProfile(c);
+  const opps = identifyOpportunities(profile, { now: NOW, includeInvestmentIdeas: false });
+  const estimates = Object.fromEntries(opps.map((o) => [o.id, estimateOpportunity(o, defaultInputs(o, profile))]));
+  const opt = optimize(opps, estimates, { goal: 'max_net_income', scenario: 'baseline', constraints: { allowUnknownRegulatory: true, resourceCapacity: defaultResourceCapacity(profile) } });
+  return { profile, opps, estimates, opt };
+}
+
+/** Every number written in a text ("2,800", "1.5"), as numbers. */
+const numbersIn = (t) => (String(t).match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((s) => Number(s.replace(/,/g, '')));
+/** Every finite number in the profile's attribute values (looking inside objects), rounded the way the texts show them. */
+function profileNumbers(profile) {
+  const out = new Set();
+  const walk = (v) => { if (typeof v === 'number' && Number.isFinite(v)) out.add(Math.round(v * 100) / 100); else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
+  for (const a of Object.values(profile.attributes)) if (a && a.tag !== 'unavailable') walk(a.value);
+  return out;
+}
+
+test('a house: facts in the stated order, no side yard, estimated texts start with "about", only looked-up values', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const { profile } = await direct(SFR, 'sfr');
+  assert.equal(r.ok, true); assert.equal(r.needsUnit, null); assert.equal(r.type, 'house');
+  assert.equal(r.address, '4321 Example Ave, Los Angeles, CA, 90099');
+  assert.deepEqual(r.parts, { street: '4321 Example Ave', city: 'Los Angeles', state: 'CA', zip: '90099' });
+  const keys = r.facts.map((f) => f.key);
+  assert.deepEqual(keys, FACT_ORDER.filter((k) => keys.includes(k)), 'stated order');
+  assert.ok(['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'year_built', 'front_yard_sqft', 'back_yard_sqft', 'roof_area_sqft'].every((k) => keys.includes(k)), keys.join());
+  assert.ok(!keys.includes('side_yard_sqft'));
+  assert.ok(r.facts.every((f) => !/side/i.test(f.key) && !/side/i.test(f.label)));
+  for (const f of r.facts) {
+    const a = profile.attributes[f.key];
+    assert.ok(a && a.tag !== 'unavailable' && a.value !== null, f.key);
+    assert.equal(f.value, a.value, f.key); assert.equal(f.tag, a.tag, f.key); assert.equal(f.source, a.source, f.key);
+    assert.notEqual(f.value, 0, f.key);
+    if (f.tag === 'estimated' && typeof f.value === 'number') assert.match(f.text, /^about /, f.key); else assert.doesNotMatch(f.text, /^about /, f.key);
+    assert.equal(f.unit, /_sqft$/.test(f.key) ? 'sqft' : null, f.key);
+  }
+  assert.deepEqual(r.facts.find((f) => f.key === 'living_area_sqft'), { key: 'living_area_sqft', label: 'Home size', value: 2800, unit: 'sqft', text: '2,800 sq ft', tag: 'measured', source: profile.attributes.living_area_sqft.source });
+  assert.equal(r.facts.find((f) => f.key === 'bedrooms').text, '3');
+  assert.ok(r.facts.some((f) => f.tag === 'estimated'), 'the fixture has estimated values to check');
+});
+
+test('a house: ideas are the estimator\'s figures to the cent, sorted easy first, then highest range, then label; no permit or building work', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const { opps, estimates, opt } = await direct(SFR, 'sfr');
+  const invest = new Set(opt.investments);
+  assert.ok(invest.size >= 1, 'the fixture has permit / building-work ideas (entire home, rooftop solar) to leave out');
+  const expected = opps.filter((o) => !invest.has(o.id));
+  assert.deepEqual(r.ideas.map((i) => i.key).sort(), expected.map((o) => o.id).sort());
+  for (const i of r.ideas) {
+    const e = estimates[i.key];
+    assert.equal(i.lowCents, e.available ? e.scenarios.conservative.noiCentsPerYear : null, i.key);
+    assert.equal(i.highCents, e.available ? e.scenarios.optimistic.noiCentsPerYear : null, i.key);
+    const o = opps.find((x) => x.id === i.key);
+    assert.equal(i.basis, o.basis); assert.equal(i.label, o.label); assert.equal(i.easy, o.basis === 'existing' || o.basis === 'setup');
+    assert.ok(!['permit', 'construction'].includes(i.basis), i.key);
+    assert.ok(!invest.has(i.key), i.key);
+  }
+  assert.ok(r.ideas.length >= 2 && r.ideas.every((i) => Number.isInteger(i.highCents)));
+  for (let k = 1; k < r.ideas.length; k++) {
+    const a = r.ideas[k - 1], b = r.ideas[k];
+    const ok = (a.easy && !b.easy) || (a.easy === b.easy && ((a.highCents ?? -Infinity) > (b.highCents ?? -Infinity) || ((a.highCents ?? -Infinity) === (b.highCents ?? -Infinity) && a.label <= b.label)));
+    assert.ok(ok, `${a.key} before ${b.key}`);
+  }
+  assert.equal(r.ideas.find((i) => i.key === 'private_room').why, 'The records show 3 bedrooms.');
+});
+
+test('no number appears in any why or text that is not in the profile', async () => {
+  for (const [addr, kind, extra] of [[SFR, 'sfr', {}], [BLDG, 'building', {}], [CONDO, 'condo', { unit: '18' }]]) {
+    const r = await scanProperty(addr, { fetch: world(kind), now: NOW, ...extra });
+    const { profile } = await direct(addr, kind, extra.unit ? { unit: extra.unit } : undefined);
+    const known = profileNumbers(profile);
+    for (const s of [...r.facts.map((f) => f.text), ...r.ideas.map((i) => i.why)]) for (const n of numbersIn(s)) assert.ok(known.has(n), `${kind}: ${n} in "${s}"`);
+    for (const i of r.ideas) assert.ok(i.why === '' || /^[A-Z].*\.$/.test(i.why), i.why);
+  }
+});
+
+test('an address the fixtures do not know: ok false, nothing invented', async () => {
+  const steps = [];
+  const r = await scanProperty(UNKNOWN, { fetch: world(null), now: NOW, onProgress: (s) => steps.push(s) });
+  assert.deepEqual(r, { ok: false, needsUnit: null, address: UNKNOWN, parts: { street: '1 Nowhere Rd', city: 'Faketown', state: 'CA', zip: '90000' }, type: null, facts: [], ideas: [] });
+  assert.deepEqual(steps.map((s) => `${s.key}:${s.done}`), ['address:false', 'address:true']);
+  // a lookup whose every request fails is the same plain answer, never a throw
+  const broken = await scanProperty(SFR, { fetch: async () => { throw new TypeError('network down'); }, now: NOW });
+  assert.equal(broken.ok, false); assert.deepEqual(broken.facts, []); assert.deepEqual(broken.ideas, []); assert.equal(broken.type, null);
+  assert.equal((await scanProperty('   ', { fetch: world('sfr'), now: NOW })).ok, false);
+});
+
+test('an address with several homes: needsUnit; a second call with the unit returns that condo', async () => {
+  const f = world('condo');
+  const r = await scanProperty(CONDO, { fetch: f, now: NOW });
+  assert.equal(r.ok, true); assert.equal(r.type, null); assert.deepEqual(r.facts, []); assert.deepEqual(r.ideas, []);
+  assert.equal(r.needsUnit.unitCount, 12);
+  assert.deepEqual(r.needsUnit.units.map((u) => u.unit), ['1', '2', '2B', '3', '4', '5', '6', '7', '9', '10', '11', '18']);
+  assert.equal(r.needsUnit.units[0].label, 'Unit 1');
+  assert.ok(!f.calls.some((u) => /LARIAC|planetarycomputer|overturemaps/.test(u)), 'nothing beyond the locator and the county record is asked');
+  const c = await scanProperty(CONDO, { fetch: world('condo'), now: NOW, unit: r.needsUnit.units.at(-1).unit });
+  assert.equal(c.ok, true); assert.equal(c.needsUnit, null); assert.equal(c.type, 'condo');
+  assert.deepEqual(c.facts.map((x) => [x.key, x.value]), [['living_area_sqft', 980], ['bedrooms', 1], ['bathrooms', 1], ['year_built', 1982]]);
+  assert.ok(!c.facts.some((x) => ['lot_area_sqft', 'front_yard_sqft', 'back_yard_sqft', 'roof_area_sqft', 'driveway_area_sqft'].includes(x.key)), 'shared facts are not the owner\'s');
+  assert.equal(c.ideas.find((i) => i.key === 'private_room')?.why, 'The records show 1 bedroom.');
+  // a unit typed in the address works the same way
+  const typed = await scanProperty('7700 Sample Ct Apt 18, Los Angeles, CA 90098', { fetch: world('condo'), now: NOW });
+  assert.deepEqual(typed.facts, c.facts); assert.equal(typed.type, 'condo');
+  // "the whole building" instead: the estimator's county path asks the county for the summed record; on this fixture that record has no parcel
+  // number, so the county path hands over to the older path (Nominatim, which knows nothing here): a plain answer, nothing invented, no unit question
+  const whole = await scanProperty(CONDO, { fetch: world('condo'), now: NOW, ownerType: 'building' });
+  assert.equal(whole.needsUnit, null); assert.equal(whole.ok, false); assert.deepEqual(whole.facts, []); assert.deepEqual(whole.ideas, []);
+});
+
+test('ownerType: what the owner says they own decides the type', async () => {
+  const b = await scanProperty(BLDG, { fetch: world('building'), now: NOW, ownerType: 'building' });
+  assert.equal(b.ok, true); assert.equal(b.type, 'building');
+  const h = await scanProperty(SFR, { fetch: world('sfr'), now: NOW, ownerType: 'house', unit: '4' });
+  assert.equal(h.type, 'house', 'a house owner\'s unit is ignored, as on the estimator page');
+});
+
+test('an apartment building: the unit option that needs a permit is not listed', async () => {
+  const r = await scanProperty(BLDG, { fetch: world('building'), now: NOW });
+  assert.equal(r.type, 'building');
+  assert.ok(!r.ideas.some((i) => i.key === 'apartment_unit' || i.key === 'entire_home'));
+  assert.ok(r.ideas.every((i) => !['permit', 'construction'].includes(i.basis)));
+});
+
+test('onProgress: the five steps in order, each started then ended once, with owner words', async () => {
+  const steps = [];
+  await scanProperty(SFR, { fetch: world('sfr'), now: NOW, onProgress: (s) => steps.push({ ...s }) });
+  assert.deepEqual(steps.map((s) => s.key), STEP_KEYS.flatMap((k) => [k, k]));
+  assert.deepEqual(steps.map((s) => s.done), STEP_KEYS.flatMap(() => [false, true]));
+  assert.deepEqual([...new Set(steps.map((s) => s.label))], ['Finding the address', 'Reading the lot', 'Measuring the house and yard', 'Looking at the photo', 'Working out what could earn']);
+  const unit = [];
+  await scanProperty(CONDO, { fetch: world('condo'), now: NOW, onProgress: (s) => unit.push(`${s.key}:${s.done}`) });
+  assert.deepEqual(unit, ['address:false', 'address:true', 'lot:false', 'lot:true']);
+  // a throwing listener does not break the scan
+  assert.equal((await scanProperty(SFR, { fetch: world('sfr'), now: NOW, onProgress: () => { throw new Error('ui'); } })).ok, true);
+});
+
+test('abort: an aborted signal rejects with the abort error, before or during the scan', async () => {
+  const pre = new AbortController(); pre.abort();
+  await assert.rejects(scanProperty(SFR, { fetch: world('sfr'), now: NOW, signal: pre.signal }), (e) => e.name === 'AbortError');
+  const ctl = new AbortController();
+  const base = world('sfr');
+  const slow = async (u, init) => { if (String(u).includes('LACounty_Parcel')) ctl.abort(); return base(u, init); };
+  await assert.rejects(scanProperty(SFR, { fetch: slow, now: NOW, signal: ctl.signal }), (e) => e.name === 'AbortError');
+  const own = new AbortController();
+  const p = scanProperty(SFR, { fetch: async (u, i) => { own.abort(new Error('stop')); return base(u, i); }, now: NOW, signal: own.signal });
+  await assert.rejects(p, /stop/);
+});
+
+test('deterministic: the same inputs give deep-equal results', async () => {
+  for (const [addr, kind, extra] of [[SFR, 'sfr', {}], [CONDO, 'condo', {}], [CONDO, 'condo', { unit: '2B' }], [BLDG, 'building', {}], [UNKNOWN, null, {}]]) {
+    const a = await scanProperty(addr, { fetch: world(kind), now: NOW, ...extra });
+    const b = await scanProperty(addr, { fetch: world(kind), now: NOW, ...extra });
+    assert.deepEqual(a, b, `${addr} ${JSON.stringify(extra)}`);
+    assert.deepEqual(JSON.parse(JSON.stringify(a)), a, 'plain data only');
+  }
+});
