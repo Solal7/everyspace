@@ -1,0 +1,71 @@
+{
+  "objectIdFieldName": "OBJECTID",
+  "uniqueIdField": { "name": "OBJECTID", "isSystemMaintained": true },
+  "globalIdFieldName": "",
+  "geometryType": "esriGeometryPoint",
+  "spatialReference": { "wkid": 4326, "latestWkid": 4326 },
+  "fields": [
+    { "name": "CASENUMBER", "type": "esriFieldTypeString", "alias": "CASENUMBER", "sqlType": "sqlTypeOther", "length": 50, "domain": null, "defaultValue": null },
+    { "name": "MODULENAME", "type": "esriFieldTypeString", "alias": "MODULENAME", "sqlType": "sqlTypeOther", "length": 50, "domain": null, "defaultValue": null },
+    { "name": "CASENAME", "type": "esriFieldTypeString", "alias": "CASENAME", "sqlType": "sqlTypeOther", "length": 50, "domain": null, "defaultValue": null },
+    { "name": "WORKCLASS_NAME", "type": "esriFieldTypeString", "alias": "WORKCLASS_NAME", "sqlType": "sqlTypeOther", "length": 50, "domain": null, "defaultValue": null },
+    { "name": "STATUS", "type": "esriFieldTypeString", "alias": "STATUS", "sqlType": "sqlTypeOther", "length": 255, "domain": null, "defaultValue": null },
+    { "name": "DESCRIPTION", "type": "esriFieldTypeString", "alias": "DESCRIPTION", "sqlType": "sqlTypeOther", "length": 1073741822, "domain": null, "defaultValue": null },
+    { "name": "MAIN_ADDRESS", "type": "esriFieldTypeString", "alias": "MAIN_ADDRESS", "sqlType": "sqlTypeOther", "length": 2000, "domain": null, "defaultValue": null },
+    { "name": "MAIN_AIN", "type": "esriFieldTypeString", "alias": "MAIN_AIN", "sqlType": "sqlTypeOther", "length": 50, "domain": null, "defaultValue": null },
+    { "name": "APPLY_DATE", "type": "esriFieldTypeDate", "alias": "APPLY_DATE", "sqlType": "sqlTypeOther", "length": 8, "domain": null, "defaultValue": null },
+    { "name": "ISSUANCE_DATE", "type": "esriFieldTypeDate", "alias": "ISSUANCE_DATE", "sqlType": "sqlTypeOther", "length": 8, "domain": null, "defaultValue": null },
+    { "name": "COMPLETE_DATE", "type": "esriFieldTypeDate", "alias": "COMPLETE_DATE", "sqlType": "sqlTypeOther", "length": 8, "domain": null, "defaultValue": null }
+  ],
+  "exceededTransferLimit": true,
+  "features": [
+    {
+      "attributes": {
+        "CASENUMBER": "UNC-ELEC180103000001",
+        "MODULENAME": "PermitManagement",
+        "CASENAME": "Unincorporated Electrical",
+        "WORKCLASS_NAME": "Simple",
+        "STATUS": "Finaled",
+        "DESCRIPTION": "UPGRADE (E) MAIN PANEL TO 200 AMPS FOR SOLAR",
+        "MAIN_ADDRESS": " 4321 Example Canyon Drive, Sample Hills CA 90099",
+        "MAIN_AIN": "9999000001",
+        "APPLY_DATE": 1514966400000,
+        "ISSUANCE_DATE": 1514966400000,
+        "COMPLETE_DATE": 1523865600000
+      },
+      "geometry": { "x": -118.2999, "y": 34.0003 }
+    },
+    {
+      "attributes": {
+        "CASENUMBER": "UNC-ELEC180201000002",
+        "MODULENAME": "PermitManagement",
+        "CASENAME": "Unincorporated Electrical",
+        "WORKCLASS_NAME": "Complex",
+        "STATUS": "Expired",
+        "DESCRIPTION": "INSTALL (N) BATTERY STORAGE TO (E)SOLAR SYSTEM 5.64 KWDC",
+        "MAIN_ADDRESS": " 4323 Placeholder Ridge Drive, Sample Coast CA 90099",
+        "MAIN_AIN": "9999000002",
+        "APPLY_DATE": 1517472000000,
+        "ISSUANCE_DATE": null,
+        "COMPLETE_DATE": null
+      },
+      "geometry": { "x": -118.2998, "y": 34.0004 }
+    },
+    {
+      "attributes": {
+        "CASENUMBER": "UNC-ELEC180131000003",
+        "MODULENAME": "PermitManagement",
+        "CASENAME": "Unincorporated Electrical",
+        "WORKCLASS_NAME": "Simple",
+        "STATUS": "Canceled",
+        "DESCRIPTION": "INSTALLATION OF (N) BATTERY STORAGE FOR (E) SOLAR 4.64KWDC, 4.80KWAC ",
+        "MAIN_ADDRESS": " 4323 Placeholder Ridge Drive, Sample Coast CA 90099",
+        "MAIN_AIN": "9999000002",
+        "APPLY_DATE": 1517385600000,
+        "ISSUANCE_DATE": null,
+        "COMPLETE_DATE": null
+      },
+      "geometry": { "x": -118.2998, "y": 34.0004 }
+    }
+  ]
+}

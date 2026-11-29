@@ -1,0 +1,36 @@
+[
+  {
+    "permit_nbr": "20041-90000-00001",
+    "primary_address": "4321 N EXAMPLE AVE",
+    "zip_code": "90099",
+    "apn": "9999000001",
+    "permit_type": "Electrical",
+    "permit_sub_type": "1 or 2 Family Dwelling",
+    "issue_date": "2020-05-06T00:00:00.000",
+    "status_desc": "Permit Finaled",
+    "status_date": "2020-06-15T00:00:00.000",
+    "work_desc": "Installation of roof-mounted solar PV system, not exceeding a total AC output of 10 kW, in a 1 or 2 family dwelling",
+    "solar": "Y",
+    "ev": "N",
+    "lat": "34.00030",
+    "lon": "-118.29990",
+    "refresh_time": "2026-11-21T00:00:00.000"
+  },
+  {
+    "permit_nbr": "20041-90000-00002",
+    "primary_address": "4321 N EXAMPLE AVE",
+    "zip_code": "90099",
+    "apn": "9999000001",
+    "permit_type": "Electrical",
+    "permit_sub_type": "1 or 2 Family Dwelling",
+    "issue_date": "2020-04-24T00:00:00.000",
+    "status_desc": "Issued",
+    "status_date": "2020-04-24T00:00:00.000",
+    "work_desc": "Installation of roof-mounted solar PV system, not exceeding a total AC output of 10 kW, in a 1 or 2 family dwelling",
+    "solar": "Y",
+    "ev": "N",
+    "lat": "34.00030",
+    "lon": "-118.29990",
+    "refresh_time": "2026-11-21T00:00:00.000"
+  }
+]
