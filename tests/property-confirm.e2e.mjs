@@ -8,13 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-import { execSync } from 'node:child_process';
-
-const require = createRequire(import.meta.url);
-let pw;
-try { pw = require('playwright'); } catch { pw = createRequire(path.join(execSync('npm root -g').toString().trim(), 'x.js'))('playwright'); }
-const { chromium } = pw;
+import { launchBrowser } from './support/browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FX = path.join(ROOT, 'core/tests/fixtures/parcel');
@@ -72,7 +66,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const URL_PAGE = `${ORIGIN}/estimate/`;
 
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 const failures = [];
 let passed = 0;
 const allExternal = [];
@@ -347,6 +341,7 @@ await scenario('owner questions: a yes answer becomes a line in the list; a type
     await page.waitForSelector('#q-err');
   }
   await toEarn(page);
+  await page.click('details[data-dk="earn-settings"] > summary');
   await page.fill('#max-upfront', '-100');
   await page.locator('#max-upfront').blur();
   await page.waitForSelector('#input-error');
@@ -358,6 +353,7 @@ await scenario('re-searching does not silently drop the owner\'s changes', async
   await typeFact(page, 'bedrooms', '6');
   await page.waitForSelector(`${row('bedrooms')}[data-state="edited"]`);
   const calls = nominatim(rec);
+  await page.getByRole('button', { name: 'Change address' }).click();
   await page.click('#address-submit');
   assert.match(await text(page, '#status'), /You have changes on this page/);
   assert.equal(nominatim(rec), calls, 'nothing looked up on the first press');

@@ -220,7 +220,8 @@ let uid = 0;
 
 /**
  * @param {HTMLInputElement} input   a text input inside a positioned wrapper (`.suggest-wrap`)
- * @param {{sources?:Array<{id?:string, suggest:Function, appliesTo?:Function}>, debounceMs?:number, minChars?:number, maxItems?:number}} [opts]
+ * @param {{sources?:Array<{id?:string, suggest:Function, appliesTo?:Function}>, debounceMs?:number, minChars?:number, maxItems?:number, onChoose?:(text:string)=>void}} [opts]
+ *   `onChoose(text)` is called after a suggestion has filled the field (the Host Console uses it to fill the city).
  */
 export function attachAddressSuggest(input, opts = {}) {
   if (!input || input.dataset.suggest === 'on') return null;
@@ -259,6 +260,7 @@ export function attachAddressSuggest(input, opts = {}) {
     input.value = withUnit(t, parseUnit(input.value).designator); // programmatic: fires no `input` event, so no new request and no submit; a unit the owner typed stays
     picked = located.get(t) ?? null; // a source that returned coordinates lets the lookup skip geocoding
     cancel(); close(); live.textContent = '';
+    try { opts.onChoose?.(t); } catch { /* the page's own handler must never break the field */ }
   };
   const open = (found, typed) => {
     items = found; list.textContent = ''; list.classList.remove('stale');

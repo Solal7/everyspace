@@ -1,6 +1,6 @@
 # Everyspace STATE (rewritten each phase; max ~150 lines)
 
-Updated 2026-11-27. Read this first. Detail lives in the files named here.
+Updated 2026-11-29. Read this first. Detail lives in the files named here.
 
 ## Where things stand
 | work | status | where |
@@ -14,6 +14,8 @@ Updated 2026-11-27. Read this first. Detail lives in the files named here.
 | Two-page flow (property, then Next to earnings), remodeled year, usable yard, satellite view with adjustable outlines, yards from street lines | done on branch | `estimate/{app,lot-map,county-path}.js`, `core/{measure,usable-yard,street-ref,aerial,lot-estimate}.js`, `core/providers/{overture-roads,naip-aerial}.js`; measurements in `docs/yard-accuracy.md` |
 | Condos and apartment buildings: unit picker, "What do you own here?", condo and building fact lists, earnings by quantity | done on branch | `core/property-profile.js`, `core/providers/la-assessor.js`, `core/opportunities.js`, `core/revenue.js`, `estimate/{app,county-path,unit-adapter,context-map}.js`; `docs/condos-and-buildings.md` |
 | Easier to use: picture pinned beside the list, edit one area at a time (lot, house, driveway, front yard, back yard), guided one-at-a-time questions with "I don't know" | done on branch | `estimate/{lot-map,questions}.js`, `core/measure.js` (yard overrides), `core/opportunities.js` (`ownerQuestions`, `askWhen`), `core/data/categories.js` |
+| Earnings overview, Host Console in the shared look, Safari and Firefox fixes (second agent, PRs #24, #25, #27) | on branch `codex/cross-browser`, included in `claude/trusting-cannon-yynabw` | `estimate/app.{js,css}`, `host/index.html`, `tests/support/browser.mjs` (`E2E_BROWSER=webkit|firefox`) |
+| Header button bar on every page; estimator hands a property to the Host Console; add-a-place with address suggestions, address parts, time zone and a tick-list of spaces; edit place, edit space, quick-add spaces, "See what it could earn" per place | done on branch | `index.html`, `404.html`, `estimate/{index.html,app.js,app.css,address-suggest.js}` (`onChoose`), `host/index.html`; tests `tests/host-places.e2e.mjs` |
 | Rename to "Spacavia" ("Your space, your way") and repository rename | on hold | waiting for the owner's go-ahead |
 | Backend from run 1 (orgs, conflict engine, adapters) | staging only | not applied to the live database |
 
@@ -31,7 +33,7 @@ Live backend functions (checked read-only 2026-11-27): `calendar-feed`, `calenda
 | command | result |
 |---|---|
 | `npm test` (core unit tests) | 539 pass |
-| `npm run e2e` (every `tests/*.e2e.mjs`) | 12 files pass; takes about 12 minutes (the satellite-view file alone is over 6) |
+| `npm run e2e` (every `tests/*.e2e.mjs`) | 13 files; takes about 13 minutes (the satellite-view file alone is over 6). WebKit and Firefox: 11 of 12 each (second agent's run; the phone drag-and-swipe case uses a Chromium-only gesture driver) |
 | `cd platform && npm test` | 264 pass |
 | `cd platform && npm run test:staging` | 16 pass |
 | demo repo: `node --test tests/*.test.mjs` | 15 pass |
@@ -116,6 +118,7 @@ All three need an account with the provider (and a billing account for Google), 
 - Outside LA County an owner gets footprint, roof and floors, and lot size only when their county's service answers; home size, beds, baths, year and front/back yards stay empty boxes to fill in.
 - The property screen deliberately shows no failure or source text; sources are in one collapsed section.
 - Every earnings estimate is low confidence until the owner enters their own price and bookings.
+- Host Console places: the new add, edit and hand-over flows are tested against a mocked backend only (no real account was used; production was not written to). A place handed over from the estimator is kept for the browser tab only, so signing up by email link in a new tab loses it. A room is set inside the whole home only at the moment both are ticked together; there is no control to change that later. The time zone is chosen from the state (the usual one) and can be changed in the form. Reload still returns to "Today" and Back leaves the console (no tab routing).
 - LA short-term-rental rules are unverified. OpenStreetMap lookups were never run live from the build environment.
 - Without RentCast, record fields come from the assessor, so "profile vs assessor" agreement is by construction; only lot area and footprint area were checked independently.
 - Yard front/back uses a street-side point, not a street centreline (no keyless centreline source found on the allowed hosts); every yard result carries that warning.

@@ -5,12 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-import { execSync } from 'node:child_process';
-const require = createRequire(import.meta.url);
-let pw;
-try { pw = require('playwright'); } catch { pw = createRequire(path.join(execSync('npm root -g').toString().trim(), 'x.js'))('playwright'); }
-const { chromium } = pw;
+import { browserName, launchBrowser } from './support/browser.mjs';
 
 // ======================================================================= shared mock harness (copied into each test file)
 // Nothing here may reach a real Supabase project: every request to *.supabase.co is answered by `Backend`, and anything it does not know is aborted and recorded.
@@ -138,7 +133,7 @@ function startServer() {
       let f = path.join(ROOT, rel);
       if (f.startsWith(ROOT) && fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
       if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
-      res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : 'text/plain' }); res.end(fs.readFileSync(f));
+      res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'text/plain' }); res.end(fs.readFileSync(f));
     });
     server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` }));
   });
@@ -151,6 +146,8 @@ async function wire(context, backend, seen) {
     if (u.hostname.endsWith('.supabase.co')) { seen.supabase++; return backend.handle(route); }
     if (u.hostname === 'cdn.jsdelivr.net' && u.pathname.includes('@supabase/supabase-js')) { if (seen.blockCdn) return route.abort(); return route.fulfill({ contentType: 'application/javascript', body: STUB }); }
     if (u.hostname === 'fonts.googleapis.com') return route.fulfill({ contentType: 'text/css', body: '' });
+    if (u.hostname === 'public.gis.lacounty.gov' && u.pathname.includes('CAMS_Locator')) return route.fulfill({ contentType: 'application/json', headers: CORS_H, body: JSON.stringify(u.pathname.endsWith('/suggest') ? { suggestions: [] } : { candidates: [] }) }); // the add-a-place form's address suggestions: none here
+    if (u.hostname === 'photon.komoot.io') return route.fulfill({ contentType: 'application/json', headers: CORS_H, body: JSON.stringify({ features: [] }) });
     seen.other.push(`${route.request().method()} ${u.href}`); return route.abort();
   });
 }
@@ -204,7 +201,7 @@ const populated = () => ({
 const { server, base } = await startServer();
 const PAGE = `${base}/everyspace/host/`;
 const errors = []; const seen = { supabase: 0, other: [], blockCdn: false };
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 const session = JSON.stringify({ access_token: 'mock-token', refresh_token: 'r', user: { id: U, email: EMAIL } });
 async function open(backend, { viewport = { width: 1280, height: 900 }, scheme = 'light', signedIn = true, install } = {}) {
   const context = await browser.newContext({ viewport, colorScheme: scheme }); await wire(context, backend, seen);
@@ -263,9 +260,10 @@ try {
     check(await hscroll(page) <= 0, `[${label}] empty account: no horizontal scroll`);
     await shot(page, `${label}-empty-places`);
     // first-run walkthrough: place -> space -> site
+    await page.fill('form[data-form=place] input[name=address]', '12 Elm St'); await page.fill('form[data-form=place] input[name=city]', 'Pasadena');
     await page.fill('form[data-form=place] input[name=title]', 'Elm Cottage'); await page.click('form[data-form=place] button[type=submit]');
-    await page.waitForSelector('[data-act=addspace]'); check(/Elm Cottage/.test(await view(page)), `[${label}] adding a place shows it`);
-    check(b.db.properties[0].host_id === U && b.db.properties[0].city === 'Los Angeles', `[${label}] the place is saved for this host`);
+    await page.waitForSelector('[data-act=addspace]'); check(/Elm Cottage/.test(await view(page)) && /12 Elm St, Pasadena, CA/.test(await view(page)), `[${label}] adding a place shows it with its address`);
+    check(b.db.properties[0].host_id === U && b.db.properties[0].address === '12 Elm St' && b.db.properties[0].city === 'Pasadena', `[${label}] the place is saved for this host`);
     await page.click('[data-act=addspace]'); await page.fill('dialog input[name=title]', 'Whole house'); await page.click('dialog button[type=submit]');
     await page.waitForSelector('[data-act=addsite]'); check(b.db.spaces.length === 1 && b.db.spaces[0].quantity === 1, `[${label}] adding a space saves it`);
     await page.click('[data-act=addsite]'); await page.selectOption('dialog select[name=channel]', 'airbnb'); await page.click('dialog button[type=submit]');
@@ -304,7 +302,7 @@ try {
     await c2.page.route('**/rest/v1/**', (r) => r.abort());
     await c2.page.goto(PAGE); await c2.page.waitForSelector('[data-load-error]');
     check(/couldn.t reach everyspace/i.test(await c2.page.locator('[data-load-error]').innerText()), 'a network failure on load says it could not reach Everyspace');
-    expected(/Failed to load resource|ERR_FAILED/);
+    expected(/Failed to load resource|ERR_FAILED|supabase\.co\/rest\/v1\/[^\n]*CORS request did not succeed/);
     // sign out from the error screen
     await c2.page.click('[data-act=signout]'); await c2.page.waitForSelector('#authForm'); check(true, 'Sign out works from the error screen');
     await c2.context.close();
@@ -324,17 +322,35 @@ try {
     // links: every anchor is in-page, or opens safely
     const links = []; for (const k of TABS) { await goTab(page, k); links.push(...await page.evaluate(() => [...document.querySelectorAll('a')].map((a) => ({ href: a.getAttribute('href'), target: a.target, rel: a.rel, text: a.textContent.trim() })))); }
     const external = links.filter((l) => /^(https?:)?\/\//i.test(l.href ?? ''));
-    check(links.length > 0 && links.every((l) => l.href === '#' || external.includes(l)), `every link is in-page ("#") or external (${links.length} links, ${external.length} external)`);
+    const own = (l) => l.href === '../' || /^\.\.\/estimate\/#address=[^&\s]+$/.test(l.href ?? ''); // the name and "Estimate a property" lead home; a place leads to its own estimate
+    check(links.length > 0 && links.every((l) => l.href === '#' || own(l) || external.includes(l)), `every link is in-page ("#"), leads to this site's estimator, or is external (${links.length} links, ${external.length} external)`);
+    check(links.filter(own).length >= 2 * TABS.length && links.filter(own).every((l) => !l.target), 'the header links to the estimator on every tab, in the same window');
     check(external.every((l) => /noopener/.test(l.rel) && l.target === '_blank'), 'external links open in a new tab with rel=noopener');
     check(await page.locator('[target=_blank]:not([rel~=noopener])').count() === 0, 'no target=_blank without noopener');
     // in-page links do not scroll away or change the address
     const url0 = page.url(); await goTab(page, 'today'); await page.click('main a[data-tab=requests]'); await page.waitForSelector('button[data-tab=requests][aria-current=page]');
     check(page.url() === url0, 'in-page links do not change the address');
     // copy button, and fallback when the clipboard is refused
-    await goTab(page, 'places'); await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+    await goTab(page, 'places');
+    const canGrantClipboard = browserName === 'chromium';
+    if (canGrantClipboard) {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+    } else {
+      // Observe a successful native write in engines without clipboard permission grants.
+      await page.evaluate(() => {
+        const clipboard = navigator.clipboard;
+        const write = clipboard.writeText.bind(clipboard);
+        clipboard.writeText = async (text) => {
+          await write(text);
+          window.__copiedCalendarLink = text;
+        };
+      });
+    }
     await page.locator('details.more > summary').first().click(); // the link sits in the collapsed "Calendar connection" section
     await page.locator('[data-act=copy]').first().click(); await page.waitForSelector('.toast');
-    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    const copied = canGrantClipboard
+      ? await page.evaluate(() => navigator.clipboard.readText())
+      : await page.evaluate(() => window.__copiedCalendarLink ?? '');
     check(/\/functions\/v1\/calendar-feed\/a{64}\.ics$/.test(copied) && /link copied/i.test(await page.locator('.toast').innerText()), 'Copy puts the Everyspace calendar link on the clipboard');
     await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true }); });
     await page.locator('[data-act=copy]').first().click(); await page.waitForFunction(() => /select the link/i.test(document.querySelector('.toast')?.textContent ?? ''));
@@ -384,7 +400,9 @@ try {
     await page.click('[data-act=syncall]'); await page.waitForFunction(() => /isn.t switched on/i.test(document.querySelector('.toast')?.textContent ?? ''));
     check(true, 'a missing backend function is reported as not switched on, not as "no calendars"');
     delete b.fn['calendar-sync']; // unknown function -> aborted by the harness, i.e. a network failure
-    await page.click('[data-act=syncall]'); await page.waitForFunction(() => /couldn.t reach everyspace/i.test(document.querySelector('.toast')?.textContent ?? '')); expected(/Failed to load resource|ERR_FAILED/); b.unmocked.length = 0; // the abort above is the injected failure
+    await page.click('[data-act=syncall]'); await page.waitForFunction(() => /couldn.t reach everyspace/i.test(document.querySelector('.toast')?.textContent ?? ''));
+    expected(/Failed to load resource|ERR_FAILED|supabase\.co\/functions\/v1\/calendar-sync\. \(Reason: CORS request did not succeed\)/);
+    b.unmocked.length = 0; // the abort above is the injected failure
     check(true, 'a network failure in a function call is reported plainly');
     // new request flow: hold + verdict, with an error answer
     b.fn['booking-guard'] = async (body) => body.action === 'hold' ? { body: { safe: true, step: 'accept', message: 'Dates locked.', hold_id: 'h9' } } : { status: 404, body: { error: 'Request not found' } };

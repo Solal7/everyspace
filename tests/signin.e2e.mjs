@@ -5,12 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-import { execSync } from 'node:child_process';
-const require = createRequire(import.meta.url);
-let pw;
-try { pw = require('playwright'); } catch { pw = createRequire(path.join(execSync('npm root -g').toString().trim(), 'x.js'))('playwright'); }
-const { chromium } = pw;
+import { launchBrowser } from './support/browser.mjs';
 
 // ======================================================================= shared mock harness (copied into each test file)
 // Nothing here may reach a real Supabase project: every request to *.supabase.co is answered by `Backend`, and anything it does not know is aborted and recorded.
@@ -170,7 +165,7 @@ const baseData = () => ({
 const { server, base } = await startServer();
 const PAGE = `${base}/everyspace/host/`; // served under a sub-path like GitHub Pages
 const errors = []; const seen = { supabase: 0, other: [], blockCdn: false };
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 async function fresh(backend, { viewport = { width: 1280, height: 900 } } = {}) {
   const context = await browser.newContext({ viewport }); await wire(context, backend, seen);
   const page = await context.newPage(); watch(page, errors); return { context, page };
@@ -221,7 +216,7 @@ try {
     await page.route('**/auth/v1/token**', (r) => r.abort()); // browser-level network failure (takes precedence over the context route)
     await page.click('#authForm button[type=submit]');
     await page.waitForFunction(() => /couldn.t reach everyspace/i.test(document.querySelector('#authMsg')?.textContent ?? ''));
-    check(true, 'network failure on sign-in shows "Couldn\'t reach Everyspace"'); expected(/Failed to load resource|ERR_FAILED/);
+    check(true, 'network failure on sign-in shows "Couldn\'t reach Everyspace"'); expected(/Failed to load resource|ERR_FAILED|supabase\.co\/auth\/v1\/token[^\n]*CORS request did not succeed/);
     await page.unroute('**/auth/v1/token**');
 
     // ---------------------------------------------------------------- 5. create account
@@ -293,7 +288,7 @@ try {
     // sign-out while offline still signs out locally
     await page.fill('#authForm input[name=email]', EMAIL); await page.fill('#authForm input[name=password]', PASSWORD); await page.click('#authForm button[type=submit]'); await dashboard(page);
     await page.route('**/auth/v1/logout**', (r) => r.abort()); await page.click('[data-act=signout]'); await page.waitForSelector('#authForm');
-    check(await signedOut(page), 'sign-out works even when the network call fails'); expected(/Failed to load resource|ERR_FAILED/); await page.unroute('**/auth/v1/logout**');
+    check(await signedOut(page), 'sign-out works even when the network call fails'); expected(/Failed to load resource|ERR_FAILED|supabase\.co\/auth\/v1\/logout[^\n]*CORS request did not succeed/); await page.unroute('**/auth/v1/logout**');
     await context.close();
   }
 

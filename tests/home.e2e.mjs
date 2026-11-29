@@ -6,13 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-import { execSync } from 'node:child_process';
-
-const require = createRequire(import.meta.url);
-let pw;
-try { pw = require('playwright'); } catch { pw = createRequire(path.join(execSync('npm root -g').toString().trim(), 'x.js'))('playwright'); }
-const { chromium } = pw;
+import { launchBrowser } from './support/browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FX = path.join(ROOT, 'core/tests/fixtures/parcel');
@@ -44,7 +38,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 const failures = [];
 let passed = 0;
 const allExternal = [];
@@ -100,6 +94,9 @@ await scenario('homepage renders: no console errors, no requests off localhost, 
 
 await scenario('Host Console link and attribution', async (page) => {
   await page.goto(`${ORIGIN}/`);
+  // the header's button bar: the name leads home, the current page is marked, the Host Console is one tap away
+  assert.equal(await page.getAttribute('header.top a.logo', 'href'), './');
+  assert.deepEqual(await page.locator('header.top nav a').evaluateAll((els) => els.map((a) => [a.textContent.trim(), a.getAttribute('href'), a.getAttribute('aria-current')])), [['Estimate', '#address', 'page'], ['Host Console', 'host/', null]]);
   assert.equal(await page.getByRole('link', { name: 'Manage your spaces' }).getAttribute('href'), 'host/');
   assert.equal(await page.getByRole('link', { name: 'See the earlier demo' }).count(), 0);
   assert.match(await page.locator('#attribution').innerText(), /Property data: Los Angeles County public GIS services\. Map data © OpenStreetMap contributors \(ODbL\)\./);

@@ -6,8 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-import { execSync } from 'node:child_process';
+import { launchBrowser, tabKey } from './support/browser.mjs';
 import { resolveAddress, BROWSER_GEOCODERS } from '../core/parcel.js';
 import { applyOwnerCorrection } from '../core/profile.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../core/opportunities.js';
@@ -15,11 +14,6 @@ import { defaultInputs, withOverrides, estimateOpportunity, summarize } from '..
 import { optimize } from '../core/optimizer.js';
 import { runCountyPath, settleProfile } from '../estimate/county-path.js';
 import { overtureServer, OVERTURE_REAL } from '../core/tests/fixtures/providers/overture-mock.mjs';
-
-const require = createRequire(import.meta.url);
-let pw;
-try { pw = require('playwright'); } catch { pw = createRequire(path.join(execSync('npm root -g').toString().trim(), 'x.js'))('playwright'); }
-const { chromium } = pw;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/tmp/claude-0/-home-user/bbdf9db1-6a70-50d8-8c4a-2fe889e65e9c/scratchpad/ux';
@@ -106,7 +100,7 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const URL_PAGE = `${ORIGIN}/estimate/`;
 
 // ---- harness ----------------------------------------------------------------------------------------------------
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 const failures = [];
 let passed = 0;
 const allRecs = [];
@@ -165,6 +159,19 @@ async function toProperty(page) {
   if (await onEarn(page)) await page.click('#back-property');
   await page.waitForSelector('#facts');
 }
+// Long, fully expanded estimates can exceed the browser's bitmap limit.
+async function captureExpanded(page, file) {
+  const { width, height } = await page.evaluate(() => ({
+    width: document.documentElement.scrollWidth,
+    height: document.documentElement.scrollHeight,
+  }));
+  const tileHeight = 12000;
+  if (height <= tileHeight) return page.screenshot({ path: file, fullPage: true, scale: 'css' });
+  for (let y = 0, part = 1; y < height; y += tileHeight, part++) {
+    await page.screenshot({ path: file.replace(/\.png$/, `-${part}.png`), fullPage: true, scale: 'css',
+      clip: { x: 0, y, width, height: Math.min(tileHeight, height - y) } });
+  }
+}
 /** Open every "Details" on page 2 (the breakdowns, assumptions and editors sit inside them). */
 async function openAll(page) {
   await page.evaluate(() => document.querySelectorAll('#view-earn details').forEach((d) => { d.open = true; }));
@@ -204,7 +211,7 @@ async function assertHeadline(page, core, label) {
   if (hi <= 0) return;
   assert.equal(Number(await el.getAttribute('data-low-cents')), lo, `${label}: headline low`);
   assert.equal(Number(await el.getAttribute('data-high-cents')), hi, `${label}: headline high`);
-  assert.equal(await text(page, '#earn-headline'), `Your property could earn about ${usd0.format(lo / 100)} to ${usd0.format(hi / 100)} a year`, `${label}: headline text`);
+  assert.equal(await text(page, '#earn-headline'), `${usd0.format(lo / 100)} to ${usd0.format(hi / 100)} a year`, `${label}: headline text`);
 }
 /** every baseline-year figure on the page equals the one computed by /core */
 async function assertMatchesCore(page, core, label) {
@@ -279,14 +286,15 @@ await scenario('happy path: the property list, three scenarios, numbers equal co
   assert.match(await text(page, 'details[data-dk="as-pool"]'), /Price per hour.*Estimated.*Everyspace planning default \(uncited\)/);
   assert.equal(await page.locator('table[data-assumptions="pool"] tbody tr').count(), 12);
   assert.match(await text(page, '[data-opp-card="pool"]'), /Local rules not checked — confirm with your city/);
-  assert.match(await text(page, '[data-opp-card="pool"] [data-confidence]'), /^Low: price and bookings are Everyspace planning defaults, not market data/);
-  assert.match(await text(page, '#h-incl'), /Ways in your best combination/);
-  assert.match(await text(page, '#h-inv'), /Needs a permit or building work first/);
+  assert.match(await text(page, '[data-opp-card="pool"] [data-confidence]'), /^How sure we are: low\. Price and bookings are Everyspace planning defaults, not market data/);
+  assert.match(await text(page, '#h-incl'), /Included in this total/);
+  assert.equal(await text(page, '#h-inv'), 'Needs a permit or building work');
   assert.match(await text(page, '[data-opp-card="entire_home"]'), /Allowed with conditions/);
   await toProperty(page);
   assert.doesNotMatch(await ownerText(page), FORBIDDEN);
   await typeFact(page, 'bedrooms', 4);
   await toEarn(page);
+  await ensureOpen(page, 'earn-settings');
   await page.selectOption('#goal', 'min_effort');
   await page.waitForFunction(() => /Estimates updated: \d+ ways? to earn found\./.test(document.querySelector('#status').textContent));
 });
@@ -331,11 +339,11 @@ await scenario('combination: caution by default, naive-vs-real sentence, goal ch
   await page.fill('#max-upfront', '');
   await page.locator('#max-upfront').blur();
   await page.check('#only-known');
-  await page.waitForFunction(() => !document.querySelector('#rules-caution'));
+  await page.waitForFunction(() => document.querySelector('#rules-caution')?.innerText.includes('Confirm the rules for any use with your city'));
   assert.deepEqual(await sel(), labelsOf(corePipeline(r.profile, { constraints: { allowUnknownRegulatory: false } }).opt, byId));
   await page.uncheck('#only-known');
-  await page.waitForSelector('#rules-caution');
-  assert.ok((await page.locator('a[href="../host/"]').count()) >= 3);
+  await page.waitForFunction(() => document.querySelector('#rules-caution')?.innerText.includes('Local rules were not checked'));
+  assert.equal(await page.getByRole('link', { name: 'Already renting? Manage your spaces in the Host Console' }).count(), 1);
 });
 
 await scenario('editing: owner correction, answers, price override and investment ideas all recompute at once and equal core', async (page, rec) => {
@@ -385,6 +393,7 @@ await scenario('editing: owner correction, answers, price override and investmen
   await assertMatchesCore(page, corePipeline(p, { overrides: ov }), 'after answering a question');
   // 5. investment ideas
   const beforeCount = await page.locator('[data-opp-card]').count();
+  await ensureOpen(page, 'earn-settings');
   await page.check('#include-investments');
   await page.waitForFunction((n) => document.querySelectorAll('[data-opp-card]').length > n, beforeCount);
   await assertMatchesCore(page, corePipeline(p, { overrides: ov, includeInvestmentIdeas: true }), 'with investment ideas');
@@ -448,7 +457,7 @@ await scenario('nothing found: one sentence, empty list, owner basics still give
   assert.doesNotMatch(await ownerText(page), FORBIDDEN);
   await toEarn(page);
   assert.equal(await page.getAttribute('#earn-headline', 'data-empty'), 'true');
-  assert.match(await text(page, '#earn-headline'), /^We have not found a way to earn yet\. Add a few details about your property and we can show what it could earn\./);
+  assert.match(await text(page, '#earn-headline'), /^No estimate yet$/);
   assert.ok(await page.locator('#back-property').count() >= 1, 'points back to page 1');
   await toProperty(page);
   await page.click('#own-house');
@@ -531,11 +540,12 @@ await scenario('mobile 390px: no horizontal scroll at any stage; screenshot', as
   await fits('page 2');
   await ensureOpen(page, 'as-pool');
   await ensureOpen(page, 'bd-pool');
+  await ensureOpen(page, 'earn-settings');
   await page.click('#include-investments');
   await page.waitForSelector('[data-opp-card="adu"]', { state: 'attached' });
   await openAll(page);
   await fits('page 2 all open');
-  await page.screenshot({ path: `${SHOTS}/estimate-phone-earn.png`, fullPage: true });
+  await captureExpanded(page, `${SHOTS}/estimate-phone-earn.png`);
 }, { width: 390, height: 844 }, 2);
 
 await scenario('dark mode renders (colour scheme follows the console)', async (page, rec) => {
@@ -623,6 +633,7 @@ await scenario('double submit and submit during a lookup: one lookup, the first 
   await page.waitForTimeout(500);
   assert.equal(nominatimQs(rec).length, 1, 'geocoded once');
   await settled(page);
+  await page.getByRole('button', { name: 'Change address' }).click();
   await page.fill('#address', FAIL);
   await page.evaluate(() => { document.getElementById('address-form').requestSubmit(); document.getElementById('manual-start').click(); document.getElementById('address-form').requestSubmit(); });
   await page.waitForSelector('#not-found');
@@ -657,7 +668,7 @@ await scenario('reload mid-flow starts clean and the page says nothing is saved'
 
 await scenario('keyboard only: type, Enter, focus lands on the property heading, edit with Enter, status announces', async (page) => {
   await page.goto(URL_PAGE);
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(tabKey());
   assert.equal(await page.evaluate(() => document.activeElement.className), 'skip');
   await page.focus('#address');
   await page.keyboard.type(VENICE);
@@ -685,7 +696,27 @@ await scenario('no-JavaScript notice; range per selected idea', async (page, rec
   await happy(page, rec);
   await toEarn(page);
   assert.match(await text(page, '#combo-selected [data-range]'), /^About \$[\d,]+ to \$[\d,]+ a year$/, 'a range, not a lone number');
-  assert.match(await text(page, '#earn-headline'), /^Your property could earn about \$[\d,]+ to \$[\d,]+ a year$/, 'the headline is a range too');
+  assert.match(await text(page, '#earn-headline'), /^\$[\d,]+ to \$[\d,]+ a year$/, 'the headline is a range too');
+});
+
+await scenario('earnings page: one button hands the property to the Host Console; the address and the ideas in the total travel in the link only', async (page, rec) => {
+  await happy(page, rec);
+  await toEarn(page);
+  const before = rec.mocked.length;
+  const link = page.locator('#add-to-host');
+  assert.equal((await link.innerText()).trim(), 'Add this property to my Host Console');
+  const href = await link.getAttribute('href');
+  assert.ok(href.startsWith('../host/#add=1&address='), href);
+  const q = new URLSearchParams(href.split('#')[1]);
+  const street = (await text(page, '.earn-title .muted')).trim();
+  assert.ok(street.length > 3 && q.get('address').startsWith(street), `the link carries the address shown on the page: ${q.get('address')}`);
+  const included = await page.locator('#combo-selected [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
+  assert.ok(included.length >= 1);
+  assert.deepEqual(q.get('spaces').split('|').map((x) => x.split(':')[0]), included, 'the ideas in the total, in order');
+  assert.ok(q.get('spaces').split('|').every((x) => /^[a-z_]+:[^|:]+$/.test(x)), 'each idea as key:Label');
+  assert.match(await text(page, '#earn-handoff'), /It needs an account\. Nothing is added until you confirm it there\./);
+  assert.equal(rec.mocked.length, before, 'showing the button sends nothing');
+  assert.equal(await page.getByRole('link', { name: 'Already renting? Manage your spaces in the Host Console' }).count(), 1, 'the footer link is still there, once');
 });
 
 // ---- the county path (first choice): Los Angeles County's public services, mocked from synthetic fixtures ----------------
@@ -886,6 +917,7 @@ await scenario('Photon suggestion: picking it fills the field; the lookup then a
   assert.match(await page.inputValue('#f-building_footprint_sqft'), /^[\d,]+$/);
   assert.match(await text(page, '#status, main'), /Chicago/);
   // editing the text after picking drops the suggestion's point: the typed text is then located by the geocoder as usual
+  await page.getByRole('button', { name: 'Change address' }).click();
   await page.fill('#address', '121 North LaSalle Street, Chicago, IL 60602 ');
   await page.fill('#address', '121 N LaSalle St, Chicago, IL 60602');
   const mark = rec.mocked.length;
@@ -966,7 +998,7 @@ await scenario('two pages: Next is disabled before a property, page 1 has no mon
   await assertHeadline(page, core, 'page 2');
   const [lo0, hi0] = await headlineCents(page);
   assert.ok(lo0 <= hi0);
-  assert.match(await text(page, '#earn-headline'), /^Your property could earn about \$[\d,]+ to \$[\d,]+ a year$/);
+  assert.match(await text(page, '#earn-headline'), /^\$[\d,]+ to \$[\d,]+ a year$/);
   assert.equal(await page.locator('#plan-note').count(), 1, 'the planning-estimates line is kept');
   assert.equal(await page.locator('#rules-caution').count(), 1, 'the local-rules caution is kept');
   assert.ok(await page.locator('#combo-selected [data-opp-card]').count() >= 1, 'the included ways are cards');
@@ -987,6 +1019,7 @@ await scenario('two pages: Next is disabled before a property, page 1 has no mon
   await assertMatchesCore(page, corePipeline(p), 'after Back and Next again');
   assert.equal(await page.locator('[data-opp-card="pool"]').count(), 0);
   // goal change changes the headline to core's range for that goal
+  await ensureOpen(page, 'earn-settings');
   await page.selectOption('#goal', 'min_upfront');
   await page.waitForFunction(() => document.querySelector('#goal').value === 'min_upfront');
   await assertHeadline(page, corePipeline(p, { goal: 'min_upfront' }), 'goal min_upfront');
@@ -1045,7 +1078,7 @@ await scenario('two pages: keyboard only, Next by Enter, focus on the page headi
   await page.keyboard.press('Enter');
   await page.waitForSelector('#earn-headline');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'h-earn');
-  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press(tabKey(true));
   assert.equal(await page.evaluate(() => document.activeElement.id), 'back-property', 'the Back link is just before the heading');
   await page.keyboard.press('Enter');
   await page.waitForSelector('#facts');
@@ -1158,7 +1191,7 @@ await scenario('two pages on a phone (390 px) and desktop, light and dark: no ho
       await page.screenshot({ path: `${out}/${tag}-${scheme}-page2.png`, fullPage: true });
       await openAll(page);
       await fits(`${tag} ${scheme} page 2 open`);
-      await page.screenshot({ path: `${out}/${tag}-${scheme}-page2-open.png`, fullPage: true });
+      await captureExpanded(page, `${out}/${tag}-${scheme}-page2-open.png`);
     }
   }
 });
