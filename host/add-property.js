@@ -351,7 +351,7 @@ export function mountAddProperty(root, deps) {
       total > 1 ? h('p', { class: 'ap-muted', 'data-ap': 'unit-intro' }, `This address has ${total.toLocaleString('en-US')} homes.`) : null,
       filter, count, units.length ? list : null, typedUnit,
       h('div', { class: 'ap-actions ap-actions-start' },
-        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'whole', onclick: () => runScan({ ownerType: 'multi_family' }) }, 'I own the whole building'),
+        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'whole', onclick: () => runScan({ ownerType: 'building' }) }, 'I own the whole building'),
         deps.onCancel ? cancelButton() : null));
     focusOn(head);
     say('Which one is yours?');
@@ -564,7 +564,7 @@ export function mountAddProperty(root, deps) {
         S.done = true; addBtn.textContent = 'Added';
       } catch (e) {
         if (destroyed) return;
-        error.textContent = clean(e?.message, 300) || 'That did not save. Try again.';
+        error.textContent = clean(e?.message, 300) || 'Not added yet. Press “Add property” again.';
         addBtn.disabled = false; addBtn.textContent = 'Add property';
       } finally { S.busy = false; }
     });

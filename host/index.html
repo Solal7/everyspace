@@ -90,6 +90,8 @@ button, input, select { font: inherit; color: inherit; }
   .logo i { width: 1.5rem; height: 1.5rem; }
   .logo svg { width: 1.125rem; height: 1.125rem; }
   .logo span { font-size: .75rem; }
+  .who { gap: 6px; }
+  .who .btn.sm { padding: 5px 8px; font-size: 12px; }
 }
 
 main { padding: 22px 0 60px; }
@@ -308,12 +310,14 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 @media (max-width: 560px) { .mcal .md { padding: 4px 2px; } .mbar { padding: 0 4px; font-size: 10px; } .mbar.s { margin-inline-start: 2px; } .mbar.e { margin-inline-end: 2px; } .mcal-title { min-width: 0; flex: 1; } .mcal-nav { width: 100%; } }
 
 /* Listings: each space is a card under its place */
-.place { margin-bottom: 28px; }
+.place { margin: 22px 0 30px; }
 .place-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.lcard { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 14px; margin-top: 12px; padding: clamp(14px, 2.2vw, 18px); border-radius: var(--card-radius); box-shadow: var(--shadow); }
+.lcard { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px 14px; margin-top: 12px; padding: clamp(14px, 2.2vw, 18px); border-radius: var(--card-radius); box-shadow: var(--shadow); }
 .lcard .thumb { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); }
 .lcard .thumb svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.lcard .lbody, .lcard .lsites { min-width: 0; }
+.lcard .lbody, .lcard .lsites, .lcard .lacts { min-width: 0; }
+.lcard .lacts { justify-content: flex-end; }
+@media (max-width: 900px) { .lcard .lacts { grid-column: 1 / -1; justify-content: flex-start; } }
 .lcard .lsites { grid-column: 1 / -1; }
 .lstatus { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 6px; font-size: 13px; font-weight: 650; color: var(--ink-2); }
 .lstatus::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
@@ -462,9 +466,10 @@ const ago = (iso) => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
 let toastTimer;
-function toast(msg, bad = false) {
+function toast(msg, bad = false, done = false) { // done: the host just finished a step, so the note draws a small check
   document.querySelector('.toast')?.remove();
-  const t = document.createElement('div'); t.className = `toast${bad ? ' bad' : ''}`; t.setAttribute('role', 'status'); t.textContent = msg;
+  const t = document.createElement('div'); t.className = `toast${bad ? ' bad' : done ? ' done' : ''}`; t.setAttribute('role', 'status'); t.textContent = msg;
+  if (done && !bad) t.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9.5" opacity=".45"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>');
   (document.querySelector('dialog[open]') ?? document.body).append(t); // inside an open dialog, or it would sit behind it
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), bad ? 7000 : 3500);
 }
@@ -492,7 +497,8 @@ const fail = (error) => Object.assign(new Error(/failed to fetch|networkerror|lo
 const must = ({ data, error }) => { if (error) throw fail(error); return data; };
 
 // ------------------------------------------------------------------ state
-const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] } };
+const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] },
+  resFilter: null, calSpace: null, calMonth: null }; // which reservations Today lists, and the listing and month the calendar shows
 const RESERVATION_LIMIT = 1000;
 
 // ------------------------------------------------------------------ helper modules, loaded on first use (the page works without them)
@@ -583,7 +589,7 @@ const STATE_ZONE = { CA: 0, WA: 0, OR: 0, NV: 0, MT: 1, WY: 1, UT: 1, CO: 1, NM:
 const zoneForState = (st) => TIME_ZONES[STATE_ZONE[st] ?? (/^[A-Z]{2}$/.test(st ?? '') ? 4 : 0)][0];
 const notify = (text, ok = false) => { S.notice = text ? { text, ok } : null; };
 function showAuth() { $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
-const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {} });
+const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null });
 const tzOf = (spaceId) => validTz(S.properties.find((p) => p.id === S.spaces.find((s) => s.id === spaceId)?.property_id)?.timezone ?? 'America/Los_Angeles');
 const spaceTitle = (id) => S.spaces.find((s) => s.id === id)?.title ?? 'Space';
 function descendants(spaceId) { const out = new Set(); let grew = true; while (grew) { grew = false; for (const s of S.spaces) if ((s.parent_space_id === spaceId || out.has(s.parent_space_id)) && !out.has(s.id)) { out.add(s.id); grew = true; } } return out; }
@@ -626,7 +632,29 @@ async function endSession() { try { await sb.auth.signOut({ scope: 'local' }); }
 const brand = $('#app .logo').outerHTML;
 const ESTIMATE_LINK = '<a class="btn sm toplink" href="../" data-nav="estimate">Estimate a property</a>';
 const authHeader = `<header class="top"><div class="wrap">${brand}<nav class="toplinks" aria-label="Everyspace">${ESTIMATE_LINK}</nav></div></header>`;
-const TABS = [['today', 'Today'], ['requests', 'Requests'], ['calendar', 'Calendar'], ['places', 'Places & sites'], ['earnings', 'Earnings']];
+const TABS = [['today', 'Today'], ['calendar', 'Calendar'], ['places', 'Listings'], ['requests', 'Requests'], ['earnings', 'Earnings']];
+// Small line drawings, made for this page. The tab ones show only in the phone's bottom bar.
+const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
+const TAB_ICONS = {
+  today: 'M3 18h18M7 18a5 5 0 0 1 10 0M12 6v3M5.3 9.3l2 2M18.7 9.3l-2 2',
+  calendar: 'M5 6h14v14H5zM5 10.5h14M9 4v4M15 4v4M9 14.5h2M13 14.5h2',
+  places: 'M4 11.5 12 4l8 7.5M6 10v10h12V10M10 20v-5h4v5',
+  requests: 'M4 13.5 6.5 6h11L20 13.5V19H4zM4 13.5h4.5l1 2h5l1-2H20',
+  earnings: 'M5 20v-7M12 20V5M19 20v-10M3 20h18',
+};
+const KIND_ICONS = {
+  entire_home: 'M4 11.5 12 4l8 7.5M6 10v10h12V10M10 20v-5h4v5', adu: 'M5 12.5 12 6l7 6.5M7 11v9h10v-9M11 20v-4h2v4M3 20h18',
+  private_room: 'M3 19V6M3 13h18v6M21 13v-1.5A2.5 2.5 0 0 0 18.5 9H11v4M6.5 10.5h1', pool: 'M3 18c1.5 1.3 3 1.3 4.5 0s3-1.3 4.5 0 3 1.3 4.5 0 3-1.3 4.5 0M8 14V6.5a2 2 0 0 1 4 0M14 14V6.5a2 2 0 0 1 4 0M8 10.5h6',
+  backyard: 'M12 20v-6M12 14a5 5 0 1 1 0-10 5 5 0 0 1 0 10ZM5 20h14M12 11l2-2', parking_spot: 'M5 17v2M19 17v2M4 17h16v-4.5L18 7H6l-2 5.5zM7.5 14h1M15.5 14h1M5 12h14',
+  garage: 'M4 20V10l8-5 8 5v10M8 20v-7h8v7M8 16.5h8', storage: 'M4 8.5 12 4l8 4.5v7L12 20l-8-4.5zM4 8.5l8 4.5 8-4.5M12 13v7',
+  studio: 'M3 9h18M5 9v10M19 9v10M13 9v5.5h6M9 9V5.5h5', other: 'M5 5h14v14H5zM9 12h6M12 9v6',
+};
+// One drawing for each empty state.
+const ART = {
+  listings: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><path class="m" d="M8 66h96"/><path class="f" d="M34 66V40l22-18 22 18v26z"/><path d="M28 43 56 20l28 23M50 66V50h12v16M40 46h6M66 46h6"/><circle class="f" cx="90" cy="18" r="7"/><path d="M90 14v8M86 18h8"/><path class="m" d="M16 66v-9M16 57a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>',
+  reservations: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><rect class="f" x="26" y="16" width="60" height="50" rx="6"/><path d="M26 30h60M40 10v12M72 10v12"/><path class="m" d="M38 42h8M52 42h8M66 42h8M38 54h8M52 54h8"/><circle class="f" cx="84" cy="58" r="11"/><path d="m79 58 4 4 7-8"/></svg>',
+  earnings: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><path class="m" d="M10 66h92"/><ellipse class="f" cx="38" cy="58" rx="16" ry="6"/><path d="M22 58v-8c0 3.3 7.2 6 16 6s16-2.7 16-6v8M22 50c0-3.3 7.2-6 16-6s16 2.7 16 6"/><path class="f" d="M70 66V36h18v30z"/><path d="M79 30v-12M73 24l6-6 6 6"/></svg>',
+};
 function render() {
   const app = $('#app');
   if (S.recovering && S.user) { showAuth(); return; } // a reset link must never be replaced by the dashboard
@@ -637,7 +665,7 @@ function render() {
   app.innerHTML = `
     <header class="top"><div class="wrap">
       ${brand}
-      <nav class="tabs" aria-label="Sections">${TABS.map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${label}${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
+      <nav class="tabs" aria-label="Sections">${TABS.map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${icon(TAB_ICONS[k])}<span>${label}</span>${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
       <div class="who">${ESTIMATE_LINK}<span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-act="signout">Sign out</button></div>
     </div></header>
     <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
@@ -689,33 +717,73 @@ function authView() {
     </ul></div>`;
 }
 
-function setupGaps() { // what's still needed for the no-double-booking promise, per space
-  const gaps = [];
-  if (!S.properties.length) gaps.push({ msg: 'Add your first place to get started.', go: 'places' });
+// Every setup check that applies to this account, done or not. The same checks as before: only the ones not done are listed.
+function setupSteps() {
+  const steps = [{ done: S.properties.length > 0, msg: 'Add your first place to get started.', go: 'places' }];
   for (const sp of S.spaces) {
     const ls = S.listings.filter((l) => l.space_id === sp.id && liveListing(l));
-    if (!ls.length) { gaps.push({ msg: `“${sp.title}”: add the sites it's listed on.`, go: 'places', space: sp.id }); continue; }
+    steps.push({ done: ls.length > 0, msg: `“${sp.title}”: add the sites it's listed on.`, go: 'places', space: sp.id });
     for (const l of ls) {
       const imp = S.imports.find((i) => i.space_id === sp.id && i.channel === l.channel);
       const feed = S.feeds.find((f) => f.space_id === sp.id && f.for_channel === l.channel);
-      if (!imp) gaps.push({ msg: `“${sp.title}” on ${siteName(l.channel)}: add ${siteName(l.channel)}'s calendar link (step 1).`, go: 'places', space: sp.id });
-      else if (imp.last_status === 'error') gaps.push({ msg: `“${sp.title}” on ${siteName(l.channel)}: couldn't read the calendar. ${syncWords(imp.last_error)}`, go: 'places', space: sp.id, bad: true });
-      if (feed && !feed.last_fetched_at) gaps.push({ msg: `“${sp.title}” on ${siteName(l.channel)}: paste the Everyspace link into ${siteName(l.channel)} (step 2). It hasn't read it yet.`, go: 'places', space: sp.id });
-      if (l.booking_mode === 'instant' && !VERIFIABLE.has(l.channel)) gaps.push({ msg: `“${sp.title}”: ${siteName(l.channel)} takes instant bookings, but its calendar can't be checked by link. Switch it to request-to-book, or make Airbnb or Vrbo the instant site.`, go: 'places', space: sp.id, bad: true });
+      if (!imp) steps.push({ done: false, msg: `“${sp.title}” on ${siteName(l.channel)}: add ${siteName(l.channel)}'s calendar link (step 1).`, go: 'places', space: sp.id });
+      else steps.push({ done: imp.last_status !== 'error', msg: `“${sp.title}” on ${siteName(l.channel)}: couldn't read the calendar. ${syncWords(imp.last_error)}`, go: 'places', space: sp.id, bad: true });
+      if (feed) steps.push({ done: Boolean(feed.last_fetched_at), msg: `“${sp.title}” on ${siteName(l.channel)}: paste the Everyspace link into ${siteName(l.channel)} (step 2). It hasn't read it yet.`, go: 'places', space: sp.id });
+      if (l.booking_mode === 'instant') steps.push({ done: VERIFIABLE.has(l.channel), msg: `“${sp.title}”: ${siteName(l.channel)} takes instant bookings, but its calendar can't be checked by link. Switch it to request-to-book, or make Airbnb or Vrbo the instant site.`, go: 'places', space: sp.id, bad: true });
     }
   }
-  return gaps;
+  return steps;
+}
+const setupGaps = () => setupSteps().filter((x) => !x.done); // what's still needed for the no-double-booking promise, per space
+
+// ---- Today: reservations grouped by what is happening. Counts come only from the rows that are loaded.
+const RES_GROUPS = [
+  ['arriving', 'Arriving soon', 'No one is arriving in the next 7 days.'],
+  ['hosting', 'Currently hosting', 'No one is staying right now.'],
+  ['checkout', 'Checking out', 'No one is checking out today or tomorrow.'],
+  ['upcoming', 'Upcoming', 'Nothing is booked further ahead yet.'],
+  ['requests', 'Requests', 'No requests are waiting right now.'],
+];
+const RES_SHOWN = 12;
+// Days are counted in each property's own time zone. A booking that has not started yet is "arriving" or "upcoming" only.
+function reservationGroups(now = Date.now()) {
+  const g = { arriving: [], hosting: [], checkout: [], upcoming: [], requests: [] };
+  for (const r of S.reservations) {
+    if (r.kind !== 'booking' || (r.status ?? 'confirmed') !== 'confirmed') continue;
+    const a = Date.parse(r.starts_at), b = Date.parse(r.ends_at);
+    if (Number.isNaN(a) || Number.isNaN(b)) continue;
+    const tz = tzOf(r.space_id); const today = localDay(now, tz);
+    if (a > now) { (localDay(a, tz) <= addDays(today, 7) ? g.arriving : g.upcoming).push(r); continue; }
+    if (b > now) g.hosting.push(r);
+    const out = localDay(b, tz);
+    if (out === today || out === addDays(today, 1)) g.checkout.push(r);
+  }
+  g.checkout.sort((x, y) => Date.parse(x.ends_at) - Date.parse(y.ends_at));
+  g.requests = S.holds.filter((h) => ['holding', 'safe'].includes(h.status) && Date.parse(h.expires_at) > now);
+  return g;
+}
+const resCard = (r) => `<div class="rcard" data-res="${esc(r.id)}"><span class="site" style="${siteVar(r.channel)}">${esc(siteName(r.channel))}</span>
+  <div class="rtitle">${esc(spaceTitle(r.space_id))}</div><div class="rwhen">${esc(when(r.starts_at, r.ends_at, r.all_day, tzOf(r.space_id)))}</div>${r.guest_name ? `<div class="rguest">${esc(r.guest_name)}</div>` : ''}</div>`;
+function reservationsHtml() {
+  const g = reservationGroups();
+  const chosen = RES_GROUPS.some(([k]) => k === S.resFilter) ? S.resFilter : (RES_GROUPS.find(([k]) => g[k].length)?.[0] ?? RES_GROUPS[0][0]);
+  const rows = g[chosen]; const [, , none] = RES_GROUPS.find(([k]) => k === chosen);
+  const nothing = RES_GROUPS.every(([k]) => !g[k].length);
+  const body = !rows.length ? `<div class="blank" data-res-empty>${nothing ? `${ART.reservations}<b>No reservations yet</b>` : ''}<p>${none}</p></div>`
+    : chosen === 'requests' ? `<div class="list">${rows.map(holdRow).join('')}</div>`
+    : `<div class="rcards">${rows.slice(0, RES_SHOWN).map(resCard).join('')}</div>${rows.length > RES_SHOWN ? `<p class="small muted" data-res-more style="margin:10px 0 0">Showing the first ${RES_SHOWN} of ${rows.length.toLocaleString('en-US')}. The rest are on the <a href="#" data-tab="calendar">Calendar</a>.</p>` : ''}`;
+  return `<div class="section-title"><h2>Your reservations</h2><div class="row"><a href="#" data-tab="requests" class="small">All requests</a><a href="#" data-tab="calendar" class="small">Calendar</a></div></div>
+    <div class="fchips" role="group" aria-label="Which reservations to show">${RES_GROUPS.map(([k, label]) => `<button class="fchip" data-act="resfilter" data-v="${k}" data-count="${g[k].length}" aria-pressed="${k === chosen}">${label} <b>${g[k].length.toLocaleString('en-US')}</b></button>`).join('')}</div>
+    <div class="res-body" id="reservations" data-shown="${chosen}">${body}</div>`;
 }
 
 function todayView() {
   const tzDefault = validTz(S.properties[0]?.timezone ?? 'America/Los_Angeles');
-  const now = Date.now();
-  const open = S.holds.filter((h) => ['holding', 'safe'].includes(h.status) && Date.parse(h.expires_at) > now);
-  const upcoming = S.reservations.filter((r) => r.kind === 'booking' && Date.parse(r.ends_at) > now).slice(0, 6);
-  const gaps = setupGaps();
+  const steps = setupSteps(); const gaps = steps.filter((x) => !x.done); const done = steps.length - gaps.length;
   const hello = (S.profile?.full_name || '').split(' ')[0];
+  const date = new Intl.DateTimeFormat('en-US', { timeZone: tzDefault, weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
   return `
-    <div class="section-title"><h1>${hello ? `Hi ${esc(hello)}` : 'Today'}</h1><div class="row"><button class="btn" data-act="syncall">Sync calendars now</button><button class="btn primary" data-act="newreq">New request</button></div></div>
+    <div class="section-title"><div><h1>${hello ? `Hi ${esc(hello)}` : 'Today'}</h1><p class="muted small" style="margin:4px 0 0" data-today-date>${esc(date)}</p></div><div class="row"><button class="btn" data-act="syncall">Sync calendars now</button><button class="btn primary" data-act="newreq">New request</button></div></div>
     ${S.alerts.length || S.conflicts.length ? `<div class="stack">${S.conflicts.map((c) => `
       <div class="callout bad"><div class="big">Double booking on “${esc(spaceTitle(c.space_id))}”</div>
         <div>${siteName(c.a?.channel)} ${esc(when(c.a?.starts_at, c.a?.ends_at, c.a?.all_day, tzOf(c.space_id)))} overlaps ${siteName(c.b?.channel)} ${esc(when(c.b?.starts_at, c.b?.ends_at, c.b?.all_day, tzOf(c.space_id)))}. Contact one guest now and help them rebook.</div></div>`).join('')}
@@ -724,16 +792,11 @@ function todayView() {
     <div class="stack" style="margin-top:12px">${syncBanners()}</div>
     <div style="margin-top:12px">${cutNote('Today')}</div>
 
-    <div class="grid2" style="margin-top:14px">
-      <div class="card"><div class="row between"><h2>Requests waiting</h2><a href="#" data-tab="requests" class="small">See all</a></div>
-        ${open.length ? `<div class="list" style="margin-top:12px">${open.slice(0, 4).map(holdRow).join('')}</div>` : `<p class="muted small" style="margin:10px 0 0">None right now. When a request comes in on a request-to-book site, tap “New request” before you accept it.</p>`}</div>
-      <div class="card"><div class="row between"><h2>Coming up</h2><a href="#" data-tab="calendar" class="small">Calendar</a></div>
-        ${upcoming.length ? `<div class="list" style="margin-top:12px">${upcoming.map((r) => `<div class="item"><span class="site" style="${siteVar(r.channel)}">${siteName(r.channel)}</span><div class="grow"><div style="font-weight:600">${esc(when(r.starts_at, r.ends_at, r.all_day, tzOf(r.space_id)))}</div><div class="small muted">${esc(spaceTitle(r.space_id))}${r.guest_name ? ` · ${esc(r.guest_name)}` : ''}</div></div></div>`).join('')}</div>`
-          : `<p class="muted small" style="margin:10px 0 0">No upcoming bookings yet. They appear here as soon as the sites' calendars are connected.</p>`}</div>
-    </div>
+    ${reservationsHtml()}
 
     ${assistantHtml()}
-    ${gaps.length ? `<div class="section-title"><h2>Finish setting up</h2><span class="small muted">${gaps.length} to do</span></div>
+    ${gaps.length ? `<div class="section-title"><h2>Finish setting up</h2><span class="small muted" data-setup-progress>${done} of ${steps.length} done</span></div>
+      <div class="progress" role="progressbar" aria-label="Setup steps done" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${done}"><i style="width:${Math.round((done / steps.length) * 100)}%"></i></div>
       <div class="list">${gaps.slice(0, 8).map((g) => `<div class="item"><span class="chip ${g.bad ? 'bad' : 'warn'}">${g.bad ? 'Fix' : 'To do'}</span><div class="grow small">${esc(g.msg)}</div><button class="btn sm" data-tab="places" ${g.space ? `data-space="${g.space}"` : ''}>Open</button></div>`).join('')}</div>` : ''}
     <p class="tiny muted" style="margin-top:22px">Times shown in ${esc(tzDefault.replace('_', ' '))} time.</p>`;
 }
@@ -805,9 +868,89 @@ function requestsView() {
       </div></details>`;
 }
 
+// What one day holds for a space and everything related to it (the whole home and the rooms inside it share dates).
+function dayInfo(s, fam, d, tz, now) {
+  const a = zoned(d, '00:00', tz), b = zoned(addDays(d, 1), '00:00', tz);
+  const hits = S.reservations.filter((r) => fam.has(r.space_id) && Date.parse(r.starts_at) < b && Date.parse(r.ends_at) > a);
+  const book = hits.filter((r) => r.kind === 'booking'); const block = hits.find((r) => r.kind !== 'booking');
+  const held = S.holds.some((h) => fam.has(h.space_id) && ['holding', 'safe'].includes(h.status) && Date.parse(h.expires_at) > now && Date.parse(h.starts_at) < b && Date.parse(h.ends_at) > a);
+  const full = book.filter((r) => !isHourly(r)); const part = book.length > full.length;
+  // A space with several identical units (quantity > 1) is only double booked when more bookings overlap than there are units.
+  const qty = s.quantity > 1 ? s.quantity : 1;
+  const stacked = book.reduce((m, r) => Math.max(m, book.filter((q) => Date.parse(q.starts_at) <= Date.parse(r.starts_at) && Date.parse(q.ends_at) > Date.parse(r.starts_at)).length), 0);
+  const clash = qty > 1 ? stacked > qty : book.length > 1 && (!part || book.some((r, i) => book.some((q, j) => j > i && Date.parse(r.starts_at) < Date.parse(q.ends_at) && Date.parse(q.starts_at) < Date.parse(r.ends_at))));
+  const label = `${d}: ${book.length ? book.map((r) => siteName(r.channel) + (isHourly(r) ? ` ${timeRange(r.starts_at, r.ends_at, tz)}` : '')).join(' + ') : block ? 'closed' : 'open'}${part && !full.length ? ' (partly booked)' : ''}${held ? ', request held' : ''}`;
+  return { book, block, held, full, part, clash, label };
+}
+
+// One listing, one month. Days are the property's own days; nothing here can be clicked, it only shows what is booked.
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_LANES = 3;
+const shiftMonth = (ym, n) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
+const monthName = (ym) => new Date(`${ym}-01T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+function calSpace() { return S.spaces.find((x) => x.id === S.calSpace) ?? S.spaces[0]; }
+function monthView() {
+  const s = calSpace(); if (!s) return '';
+  const now = Date.now(); const tz = tzOf(s.id); const today = localDay(now, tz); const thisMonth = today.slice(0, 7);
+  const ym = /^\d{4}-\d{2}$/.test(S.calMonth ?? '') && S.calMonth >= thisMonth ? S.calMonth : thisMonth;
+  const [y, m] = ym.split('-').map(Number);
+  const count = new Date(Date.UTC(y, m, 0)).getUTCDate(); const lead = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+  const days = Array.from({ length: count }, (_, i) => `${ym}-${String(i + 1).padStart(2, '0')}`);
+  const edge = [...days.map((d) => zoned(d, '00:00', tz)), zoned(addDays(days[count - 1], 1), '00:00', tz)]; // where each day starts, and where the month ends
+  const fam = related(s.id);
+  // everything that takes dates this month: bookings first, then held requests, then dates the host closed
+  const items = [];
+  const add = (kind, row, text) => {
+    const a = Date.parse(row.starts_at), b = Date.parse(row.ends_at);
+    if (Number.isNaN(a) || Number.isNaN(b) || b <= a || a >= edge[count] || b <= edge[0]) return;
+    let from = 0; while (from < count - 1 && edge[from + 1] <= a) from++;
+    let to = count - 1; while (to > from && edge[to] >= b) to--;
+    items.push({ kind, row, text, from, to, a, opens: a >= edge[0], closes: b <= edge[count] });
+  };
+  for (const r of S.reservations) if (fam.has(r.space_id)) { if (r.kind === 'booking') add(isHourly(r) ? 'p' : 'b', r, siteName(r.channel) + (isHourly(r) ? ` ${timeRange(r.starts_at, r.ends_at, tz)}` : '')); }
+  for (const h of S.holds) if (fam.has(h.space_id) && ['holding', 'safe'].includes(h.status) && Date.parse(h.expires_at) > now) add('h', h, 'Request held');
+  for (const r of S.reservations) if (fam.has(r.space_id) && r.kind !== 'booking') add('k', r, 'Closed');
+  const rank = { b: 0, p: 0, h: 1, k: 2 };
+  items.sort((p, q) => rank[p.kind] - rank[q.kind] || p.a - q.a);
+  const lanes = []; // each lane holds bars that do not share a day
+  for (const it of items) { let l = 0; while (lanes[l]?.some((o) => o.from <= it.to && o.to >= it.from)) l++; (lanes[l] ??= []).push(it); it.lane = l; }
+  const shownLanes = Math.max(1, Math.min(MONTH_LANES, lanes.length));
+  const hidden = days.map((_, i) => items.filter((it) => it.lane >= MONTH_LANES && it.from <= i && it.to >= i).length);
+  const weeks = Math.ceil((lead + count) / 7);
+  const grid = Array.from({ length: weeks }, (_, w) => {
+    const first = w * 7 - lead; // index of this row's Sunday (may be before the 1st)
+    const cells = Array.from({ length: 7 }, (_, c) => {
+      const i = first + c;
+      if (i < 0 || i >= count) return `<div class="md out" style="grid-column:${c + 1}"></div>`;
+      const d = days[i]; const info = dayInfo(s, fam, d, tz, now);
+      return `<div class="${['md', d === today ? 't' : '', d < today ? 'past' : '', info.clash ? 'x' : ''].filter(Boolean).join(' ')}" style="grid-column:${c + 1}" data-day="${d}" role="img" ${d === today ? 'aria-current="date"' : ''} title="${esc(info.label)}" aria-label="${esc(info.label)}"><span class="n">${i + 1}</span>${hidden[i] ? `<span class="more">+${hidden[i]}</span>` : ''}</div>`;
+    }).join('');
+    const bars = items.filter((it) => it.lane < MONTH_LANES && it.from <= first + 6 && it.to >= first).map((it) => {
+      const from = Math.max(it.from, first, 0), to = Math.min(it.to, first + 6, count - 1);
+      const cls = ['mbar', it.kind, from === it.from && it.opens ? 's' : '', to === it.to && it.closes ? 'e' : ''].filter(Boolean).join(' ');
+      const tip = it.kind === 'k' ? `Closed: ${when(it.row.starts_at, it.row.ends_at, it.row.all_day, tz)}` : `${it.text}: ${when(it.row.starts_at, it.row.ends_at, it.row.all_day, tz)}`;
+      return `<div class="${cls}" aria-hidden="true" data-kind="${it.kind}" data-from="${days[from]}" data-to="${days[to]}" ${it.row.channel ? `data-site="${esc(it.row.channel)}"` : ''} style="grid-column:${from - first + 1} / ${to - first + 2};grid-row:${it.lane + 2};${it.kind === 'b' || it.kind === 'p' ? siteVar(it.row.channel) : ''}" title="${esc(tip)}">${esc(it.text)}</div>`;
+    }).join('');
+    return `<div class="week">${cells}${bars}</div>`;
+  }).join('');
+  const opt = (x) => `<option value="${esc(x.id)}" ${x.id === s.id ? 'selected' : ''}>${esc(x.title)}</option>`;
+  const picker = S.properties.length > 1 ? S.properties.map((p) => `<optgroup label="${esc(p.title)}">${S.spaces.filter((x) => x.property_id === p.id).map(opt).join('')}</optgroup>`).join('') : S.spaces.map(opt).join('');
+  const arrow = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
+  return `<div class="card" id="month" data-month="${ym}" data-space="${esc(s.id)}" style="margin-bottom:14px">
+    <div class="mcal-head"><label class="f">Listing<select data-act="calspace" id="calSpace">${picker}</select></label>
+      <div class="mcal-nav"><button class="btn sm" data-act="calprev" aria-label="Previous month" ${ym <= thisMonth ? 'disabled title="Bookings that already ended are not kept here"' : ''}>${arrow('m14.5 6-6 6 6 6')}</button>
+        <div class="mcal-title" aria-live="polite">${monthName(ym)}</div>
+        <button class="btn sm" data-act="calnext" aria-label="Next month">${arrow('m9.5 6 6 6-6 6')}</button><button class="btn sm" data-act="caltoday">Today</button></div></div>
+    <div class="mcal" role="group" aria-label="${esc(`${monthName(ym)}, ${s.title}`)}" style="--lanes:${shownLanes}"><div class="wds" aria-hidden="true">${WEEKDAYS.map((w) => `<div>${w}</div>`).join('')}</div>${grid}</div>
+    <div class="legend"><span><i style="background:repeating-linear-gradient(135deg,var(--line),var(--line) 3px,var(--surface-2) 3px,var(--surface-2) 6px)"></i>Closed</span>
+      <span><i style="outline:2px dashed var(--warn);outline-offset:-2px;background:var(--warn-soft)"></i>Request held</span>
+      <span><i style="outline:2px solid var(--bad);outline-offset:-2px;background:var(--surface-2)"></i>Double booked</span>
+      <span>Days are in ${esc(tz.replace(/_/g, ' '))} time.</span></div></div>`;
+}
+
 function calendarView() {
   const N = window.innerWidth < 760 ? 14 : 28;
-  if (!S.spaces.length) return `<div class="section-title"><h1>Calendar</h1></div><div class="card flat empty">Add a place and its spaces first.<div style="margin-top:12px"><button class="btn primary" data-tab="places">Go to Places & sites</button></div></div>`;
+  if (!S.spaces.length) return `<div class="section-title"><h1>Calendar</h1></div><div class="blank">${ART.reservations}<p>Add a place and its spaces first.</p><div style="margin-top:8px"><button class="btn primary" data-tab="places">Go to Listings</button></div></div>`;
   const now = Date.now();
   const byProp = S.properties.map((p) => {
     const tz = validTz(p.timezone); const today = localDay(now, tz);
@@ -817,17 +960,8 @@ function calendarView() {
     const rows = S.spaces.filter((s) => s.property_id === p.id).map((s) => {
       const fam = related(s.id);
       const cells = days.map((d) => {
-        const a = zoned(d, '00:00', tz), b = zoned(addDays(d, 1), '00:00', tz);
-        const hits = S.reservations.filter((r) => fam.has(r.space_id) && Date.parse(r.starts_at) < b && Date.parse(r.ends_at) > a);
-        const book = hits.filter((r) => r.kind === 'booking'); const block = hits.find((r) => r.kind !== 'booking');
-        const held = S.holds.some((h) => fam.has(h.space_id) && ['holding', 'safe'].includes(h.status) && Date.parse(h.expires_at) > now && Date.parse(h.starts_at) < b && Date.parse(h.ends_at) > a);
-        const full = book.filter((r) => !isHourly(r)); const part = book.length > full.length;
-        // A space with several identical units (quantity > 1) is only double booked when more bookings overlap than there are units.
-        const qty = s.quantity > 1 ? s.quantity : 1;
-        const stacked = book.reduce((m, r) => Math.max(m, book.filter((q) => Date.parse(q.starts_at) <= Date.parse(r.starts_at) && Date.parse(q.ends_at) > Date.parse(r.starts_at)).length), 0);
-        const clash = qty > 1 ? stacked > qty : book.length > 1 && (!part || book.some((r, i) => book.some((q, j) => j > i && Date.parse(r.starts_at) < Date.parse(q.ends_at) && Date.parse(q.starts_at) < Date.parse(r.ends_at))));
+        const { book, block, held, full, part, clash, label } = dayInfo(s, fam, d, tz, now);
         const cls = ['d', full.length ? 'b' : part ? 'p' : block ? 'k' : '', held ? 'h' : '', clash ? 'x' : '', d === today ? 't' : ''].join(' ');
-        const label = `${d}: ${book.length ? book.map((r) => siteName(r.channel) + (isHourly(r) ? ` ${timeRange(r.starts_at, r.ends_at, tz)}` : '')).join(' + ') : block ? 'closed' : 'open'}${part && !full.length ? ' (partly booked)' : ''}${held ? ', request held' : ''}`;
         return `<div class="${cls}" style="${book[0] ? siteVar((full[0] ?? book[0]).channel) : ''}" title="${esc(label)}" aria-label="${esc(label)}"></div>`;
       }).join('');
       return `<div class="label">${esc(s.title)}</div><div class="days" style="--n:${N}">${cells}</div>`;
@@ -836,9 +970,11 @@ function calendarView() {
   }).join('');
   const used = [...new Set(S.reservations.filter((r) => r.kind === 'booking').map((r) => r.channel))];
   const list = S.reservations.filter((r) => Date.parse(r.ends_at) > now).slice(0, 40);
-  return `<div class="section-title"><div><h1>Calendar</h1><p class="muted small" style="margin:4px 0 0">Next ${N} days across every site. A booking on the whole home also shows on the rooms inside it.</p><p class="tiny muted" style="margin:4px 0 0" data-note="links">Calendar links share availability only. Other sites re-read them every few hours, not instantly.</p></div><button class="btn" data-act="syncall">Sync now</button></div>
+  return `<div class="section-title"><div><h1>Calendar</h1><p class="tiny muted" style="margin:4px 0 0" data-note="links">Calendar links share availability only. Other sites re-read them every few hours, not instantly.</p></div><button class="btn" data-act="syncall">Sync now</button></div>
     <div class="stack" style="margin-bottom:14px">${syncBanners()}</div>
     ${cutNote('the calendar')}
+    ${monthView()}
+    <div class="section-title"><div><h2>All listings</h2><p class="muted small" style="margin:4px 0 0">Next ${N} days across every site. A booking on the whole home also shows on the rooms inside it.</p></div></div>
     ${byProp}
     <div class="legend">${used.map((c) => `<span><i style="background:var(--s-${c in { airbnb: 1, vrbo: 1, booking_com: 1, expedia: 1, swimply: 1, peerspace: 1, neighbor: 1, direct: 1, everyspace: 1 } ? c : 'other'})"></i>${siteName(c)}</span>`).join('')}
       <span><i style="background:repeating-linear-gradient(135deg,var(--line),var(--line) 3px,var(--surface-2) 3px,var(--surface-2) 6px)"></i>Closed</span>
@@ -850,15 +986,25 @@ function calendarView() {
 }
 
 function placesView() {
-  if (!S.properties.length) return `<div class="section-title"><h1>Places & sites</h1></div>
-    <div class="card"><h2>Add your first place</h2><p class="muted small">A place is an address. Tick what you rent there (the whole home, rooms, the pool, parking); next you'll add the sites each one is listed on.</p>${placeForm(S.pending ?? {})}</div>`;
-  return `<div class="section-title"><div><h1>Places & sites</h1><p class="muted small" style="margin:4px 0 0">Connect each site's calendar both ways, and choose the one site that books instantly.</p></div><button class="btn primary" data-act="addplace">Add a place</button></div>
-    ${S.properties.map((p) => `<div class="card" style="margin-bottom:16px" id="place-${p.id}">
-      <div class="row between"><div><h2>${esc(p.title)}</h2><div class="small muted" data-place-address>${esc(fullAddress(p) || 'No address yet')}</div></div>
+  if (!S.properties.length) return `<div class="section-title"><h1>Listings</h1></div>
+    <div class="card"><div class="row" style="gap:16px;flex-wrap:nowrap;align-items:center">${ART.listings}<div><h2>Add your first place</h2><p class="muted small" style="margin:6px 0 0">A place is an address. Tick what you rent there (the whole home, rooms, the pool, parking); next you'll add the sites each one is listed on.</p></div></div>${placeForm(S.pending ?? {})}</div>`;
+  return `<div class="section-title"><div><h1>Listings</h1><p class="muted small" style="margin:4px 0 0">Connect each site's calendar both ways, and choose the one site that books instantly.</p></div><button class="btn primary" data-act="addplace">Add a place</button></div>
+    ${S.properties.map((p) => `<section class="place" id="place-${p.id}">
+      <div class="place-head"><div><h2>${esc(p.title)}</h2><div class="small muted" data-place-address>${esc(fullAddress(p) || 'No address yet')}</div></div>
         <div class="place-actions"><button class="btn sm" data-act="addspace" data-id="${p.id}">Add a space</button><button class="btn sm" data-act="editplace" data-id="${p.id}">Edit</button>${p.address ? `<a class="btn sm" data-earn href="../estimate/#address=${encodeURIComponent(fullAddress(p))}">See what it could earn</a>` : ''}<button class="btn sm ghost danger" data-act="delplace" data-id="${p.id}">Remove</button></div></div>
-      ${S.spaces.filter((s) => s.property_id === p.id).map(spaceCard).join('') || `<p class="muted small" style="margin:14px 0 0">What do you rent here? Tap to add it.</p>
-        <div class="quick">${QUICK_TYPES.map((k) => `<button class="btn sm" data-act="quickspace" data-id="${p.id}" data-type="${k}">${esc(SPACE_TYPES[k])}</button>`).join('')}</div>`}
-    </div>`).join('')}`;
+      ${S.spaces.filter((s) => s.property_id === p.id).map(spaceCard).join('') || `<div class="card" style="margin-top:12px"><p class="muted small" style="margin:0">What do you rent here? Tap to add it.</p>
+        <div class="quick">${QUICK_TYPES.map((k) => `<button class="btn sm" data-act="quickspace" data-id="${p.id}" data-type="${k}">${esc(SPACE_TYPES[k])}</button>`).join('')}</div></div>`}
+    </section>`).join('')}`;
+}
+
+const andList = (names) => (names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+// The one line under a listing's name: where it is listed, or that a calendar there cannot be read.
+function listingStatus(s) {
+  const live = S.listings.filter((l) => l.space_id === s.id && liveListing(l));
+  if (!live.length) return { key: 'unlisted', text: 'Not listed yet', more: '' };
+  const listed = `Listed on ${andList(live.map((l) => siteName(l.channel)))}`;
+  const unread = live.some((l) => S.imports.find((i) => i.space_id === s.id && i.channel === l.channel)?.last_status === 'error');
+  return unread ? { key: 'attention', text: 'Calendar needs attention', more: listed } : { key: 'listed', text: listed, more: '' };
 }
 
 function spaceCard(s) {
@@ -866,11 +1012,14 @@ function spaceCard(s) {
   const parent = S.spaces.find((x) => x.id === s.parent_space_id);
   const doors = doorsFor(s.id);
   const open = S.openSpace === s.id;
-  return `<div class="step" style="margin-top:14px" id="space-${s.id}">
-    <div class="row between"><div><h3>${esc(s.title)}</h3><div class="small muted">${esc(SPACE_TYPES[s.category] ?? s.category)}${parent ? ` · inside “${esc(parent.title)}”` : ''}${s.quantity > 1 ? ` · ${s.quantity} available` : ''}</div></div>
-      <div class="row">${doors.length ? `<span class="chip accent">Instant: ${doors.map((d) => siteName(d.channel)).join(', ')}</span>` : ls.length ? '<span class="chip">All request-to-book</span>' : ''}
-        <button class="btn sm" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm" data-act="listspace" data-id="${s.id}">Write a listing</button><button class="btn sm" data-act="editspace" data-id="${s.id}">Edit</button><button class="btn sm ghost danger" data-act="delspace" data-id="${s.id}">Remove</button></div></div>
-    ${ls.length ? `<div class="list" style="margin-top:12px">${ls.map((l) => siteRow(s, l, open)).join('')}</div>` : '<p class="small muted" style="margin:10px 0 0">Already listed somewhere? Use “Add a site”. Not listed yet? “Write a listing” prepares it for each site.</p>'}
+  const st = listingStatus(s);
+  return `<div class="step lcard" id="space-${s.id}">
+    <div class="thumb" aria-hidden="true">${icon(KIND_ICONS[s.category] ?? KIND_ICONS.other)}</div>
+    <div class="lbody"><h3>${esc(s.title)}</h3><div class="small muted">${esc(SPACE_TYPES[s.category] ?? s.category)}${parent ? ` · inside “${esc(parent.title)}”` : ''}${s.quantity > 1 ? ` · ${s.quantity} available` : ''}</div>
+      <div class="lstatus" data-status="${st.key}">${esc(st.text)}${st.more ? `<span>${esc(st.more)}</span>` : ''}</div></div>
+    <div class="row lacts">${doors.length ? `<span class="chip accent">Instant: ${doors.map((d) => siteName(d.channel)).join(', ')}</span>` : ls.length ? '<span class="chip">All request-to-book</span>' : ''}
+        <button class="btn sm" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm" data-act="listspace" data-id="${s.id}">Write a listing</button><button class="btn sm" data-act="editspace" data-id="${s.id}">Edit</button><button class="btn sm ghost danger" data-act="delspace" data-id="${s.id}">Remove</button></div>
+    <div class="lsites">${ls.length ? `<div class="list">${ls.map((l) => siteRow(s, l, open)).join('')}</div>` : '<p class="small muted" style="margin:0">Already listed somewhere? Use “Add a site”. Not listed yet? “Write a listing” prepares it for each site.</p>'}</div>
   </div>`;
 }
 
@@ -912,7 +1061,7 @@ function earningsView() {
         <div class="card flat"><div class="small muted">Extra, brought in by Everyspace</div><div class="kpi">${money(m.attributed)}</div></div>
         <div class="card flat"><div class="small muted">You keep</div><div class="kpi">${money(m.gross - m.fee)}</div></div></div>
       <div class="list" style="margin-top:12px">${m.rows.map((r) => `<div class="item"><span class="site" style="${siteVar(r.reservation?.channel)}">${siteName(r.reservation?.channel)}</span><div class="grow small">${esc(spaceTitle(r.reservation?.space_id))} · ${esc(r.reservation ? when(r.reservation.starts_at, r.reservation.ends_at, true, tzOf(r.reservation.space_id)) : '')}</div><span class="small">${money(r.gross_cents)}</span>${r.attributed ? `<span class="chip accent">fee ${money(r.fee_cents)}</span>` : '<span class="chip">no fee</span>'}</div>`).join('')}</div>`).join('')
-      : '<div class="card flat empty" style="margin-top:14px">No finished stays with a known payout yet. Calendar links carry dates, not prices, so a stay only appears here once its payout is known.</div>'}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}`;
+      : `<div class="blank" style="margin-top:14px">${ART.earnings}<p>No finished stays with a known payout yet. Calendar links carry dates, not prices, so a stay only appears here once its payout is known.</p></div>`}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}`;
 }
 
 // ------------------------------------------------------------------ forms & dialogs
@@ -1037,7 +1186,7 @@ function kitChanged() {
       ${x.descriptionCut ? '<p class="tiny muted" style="margin:4px 0 0">Shortened to fit this site.</p>' : ''}
       ${x.priceLine ? `<p class="small" style="margin:8px 0 0"><b>${esc(x.priceLine)}</b></p>` : ''}
       <ol>${x.steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
-      ${listed.has(x.channel) ? `<p class="small muted" style="margin:8px 0 0">Next: connect its calendar under “Places & sites”.</p>` : `<p class="small muted" style="margin:8px 0 0">${esc(x.afterPosting)}</p>
+      ${listed.has(x.channel) ? `<p class="small muted" style="margin:8px 0 0">Next: connect its calendar under “Listings”.</p>` : `<p class="small muted" style="margin:8px 0 0">${esc(x.afterPosting)}</p>
         <div class="listed"><input type="url" data-listing-url="${esc(x.channel)}" placeholder="https://… (the listing's web address, optional)" aria-label="${esc(SITES[x.channel] ?? x.name)} listing web address"><button class="btn sm primary" type="button" data-act="marklisted" data-channel="${esc(x.channel)}" data-space="${s.id}">I posted it</button></div>`}
     </div>`).join('') : '<p class="small muted">Tick a site to see its version.</p>'}`;
   // Redraw only when something changed: leaving a field fires a change, and redrawing then would swallow a press on a Copy button.
@@ -1053,7 +1202,7 @@ kitChanged.soon = () => { clearTimeout(kitChanged.t); kitChanged.t = setTimeout(
 
 function newRequestDialog() {
   const spaces = S.spaces.filter((s) => S.listings.some((l) => l.space_id === s.id));
-  if (!spaces.length) { toast('First add a space and the sites it\'s listed on (Places & sites).', true); S.tab = 'places'; render(); return; }
+  if (!spaces.length) { toast('First add a space and the sites it\'s listed on (Listings).', true); S.tab = 'places'; render(); return; }
   const first = spaces[0].id;
   const siteOpts = (sid) => S.listings.filter((l) => l.space_id === sid && liveListing(l) && l.booking_mode !== 'instant').map((l) => `<option value="${l.channel}">${siteName(l.channel)}</option>`).join('') + '<option value="direct">Direct (text, email, a friend)</option>';
   const today = localDay(Date.now(), tzOf(first));
@@ -1106,14 +1255,14 @@ function addSiteDialog(spaceId) {
 
 // ------------------------------------------------------------------ actions
 async function busy(btn, fn) { if (btn) btn.disabled = true; try { return await fn(); } catch (e) { if (isAuthError(e)) await endSession(); else toast(e.message ? prettyError(e.message) : 'Something went wrong.', true); } finally { if (btn) btn.disabled = false; } }
-async function syncSpace(spaceId) {
+async function syncSpace(spaceId, step = false) { // step: this sync follows a calendar link the host just connected
   const r = await callFn('calendar-sync', spaceId ? { space_id: spaceId } : {});
   if (r.expired) { await endSession(); return; }
   if (r.error) throw new Error(syncWords(r.error));
   const bad = (r.results ?? []).filter((x) => !x.ok);
   await loadAll(); render();
   if (bad.length) toast(`Couldn't read ${bad.length} calendar${bad.length > 1 ? 's' : ''}. ${syncWords(bad[0].error)}`, true);
-  else toast(r.synced ? `Synced ${r.synced} calendar${r.synced > 1 ? 's' : ''}.` : 'No calendar links to sync yet.');
+  else toast(r.synced ? `Synced ${r.synced} calendar${r.synced > 1 ? 's' : ''}.` : 'No calendar links to sync yet.', false, step && Boolean(r.synced));
 }
 async function check(holdId) {
   const v = await callFn('booking-guard', { action: 'check', hold_id: holdId });
@@ -1140,6 +1289,12 @@ document.addEventListener('click', async (e) => {
     S.signingOut = false;
   }
   else if (a === 'retry') { S.loadError = null; render(); await refresh(false); }
+  else if (a === 'resfilter') { S.resFilter = t.dataset.v; render(); $(`[data-act="resfilter"][data-v="${CSS.escape(t.dataset.v)}"]`)?.focus(); }
+  else if (a === 'calprev' || a === 'calnext' || a === 'caltoday') {
+    const shown = $('#month')?.dataset.month;
+    S.calMonth = a === 'caltoday' || !shown ? null : shiftMonth(shown, a === 'calnext' ? 1 : -1);
+    render(); const again = $(`[data-act="${a}"]`); (again && !again.disabled ? again : $('[data-act="calnext"]'))?.focus();
+  }
   else if (a === 'close') { const wasKit = Boolean(dlg().querySelector('form[data-form="listing"]')); if (dlg().open) closeDialog(); else if (S.pending) { clearPending(); render(); } if (wasKit) render(); }
   else if (a === 'newreq') { newRequestDialog(); }
   else if (a === 'reqtype') {
@@ -1188,7 +1343,7 @@ document.addEventListener('click', async (e) => {
       must(await sb.from('channel_listings').insert({ space_id, channel, status: 'live', booking_mode: 'request', ...(url ? { url } : {}) }));
       const feed = await sb.from('calendar_feeds').insert({ space_id, for_channel: channel });
       S.openSpace = space_id; await loadAll(); kitChanged();
-      toast(feed.error ? `${siteName(channel)} added to this space. Create its Everyspace link under “Places & sites”.` : `${siteName(channel)} added to this space. Connect its calendar under “Places & sites”.`, Boolean(feed.error));
+      toast(feed.error ? `${siteName(channel)} added to this space. Create its Everyspace link under “Listings”.` : `${siteName(channel)} added to this space. Connect its calendar under “Listings”.`, Boolean(feed.error));
     });
   }
   else if (a === 'editplace') { const p = S.properties.find((x) => x.id === t.dataset.id); if (p) placeDialog({}, p); }
@@ -1197,7 +1352,7 @@ document.addEventListener('click', async (e) => {
   else if (a === 'quickspace') {
     await busy(t, async () => {
       const row = must(await sb.from('spaces').insert({ property_id: t.dataset.id, title: SPACE_TYPES[t.dataset.type], category: t.dataset.type, parent_space_id: null, quantity: 1 }).select('id').single());
-      S.openSpace = row.id; await loadAll(); render(); toast(`${SPACE_TYPES[t.dataset.type]} added. Now add the sites it's listed on.`);
+      S.openSpace = row.id; await loadAll(); render(); toast(`${SPACE_TYPES[t.dataset.type]} added. Now add the sites it's listed on.`, false, true);
     });
   }
   else if (a === 'addspace') { addSpaceDialog(t.dataset.id); }
@@ -1228,6 +1383,7 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('change', (e) => {
+  if (e.target.matches('[data-act="calspace"]')) { S.calSpace = e.target.value; render(); $('#calSpace')?.focus(); return; }
   if (e.target.matches('[data-act="reqspace"]')) { const sel = dlg().querySelector('select[name="channel"]'); sel.innerHTML = dlg()._siteOpts(e.target.value); }
   if (e.target.matches('form[data-form="site"] select[name="channel"]')) { const c = $('#siteCap'); if (c) c.textContent = capSentence(e.target.value); }
   if (e.target.closest('form[data-form="listing"]')) kitChanged();
@@ -1322,14 +1478,14 @@ document.addEventListener('submit', async (e) => {
       if (dlg().open) closeDialog();
       S.tab = 'places'; await loadAll(); render(); $(`#place-${place.id}`)?.scrollIntoView({ block: 'start' });
       if (missed.length) toast(`Place added, but ${missed.join(', ')} couldn't be added. Use “Add a space”.`, true);
-      else toast(added ? `Place added with ${added} space${added > 1 ? 's' : ''}. Now add the sites each one is listed on.` : 'Place added. Now add what you rent there.');
+      else toast(added ? `Place added with ${added} space${added > 1 ? 's' : ''}. Now add the sites each one is listed on.` : 'Place added. Now add what you rent there.', false, true);
     } else if (kind === 'editspace') {
       const title = clean(fd.get('title'), 120); if (!title) return;
       must(await sb.from('spaces').update({ title, category: fd.get('category'), quantity: Math.min(500, Math.max(1, Number(fd.get('quantity')) || 1)) }).eq('id', f.dataset.id));
       closeDialog(); await loadAll(); render(); toast('Saved.');
     } else if (kind === 'space') {
       const row = must(await sb.from('spaces').insert({ property_id: f.dataset.property, title: fd.get('title').trim(), category: fd.get('category'), parent_space_id: fd.get('parent') || null, quantity: Number(fd.get('quantity') || 1) }).select('id').single());
-      closeDialog(); S.openSpace = row.id; await loadAll(); render(); toast('Space added. Now add the sites it\'s listed on.');
+      closeDialog(); S.openSpace = row.id; await loadAll(); render(); toast('Space added. Now add the sites it\'s listed on.', false, true);
     } else if (kind === 'site') {
       const channel = fd.get('channel'); const space_id = f.dataset.space;
       const { error } = await sb.from('channel_listings').insert({ space_id, channel, status: 'live', booking_mode: fd.get('mode') });
@@ -1337,13 +1493,13 @@ document.addEventListener('submit', async (e) => {
       const feed = await sb.from('calendar_feeds').insert({ space_id, for_channel: channel });
       closeDialog(); S.openSpace = space_id; await loadAll(); render();
       if (feed.error) toast(`${siteName(channel)} added, but its Everyspace link couldn't be created. Tap “Create link” below.`, true);
-      else toast(`${siteName(channel)} added. Connect its calendar below.`);
+      else toast(`${siteName(channel)} added. Connect its calendar below.`, false, true);
     } else if (kind === 'import') {
       const url = String(fd.get('url')).trim().replace(/^webcal:\/\//i, 'https://'); // sites often hand out webcal:// links; they are https underneath
       let ok = /^https:\/\//i.test(url); try { ok = ok && !!new URL(url).hostname.includes('.'); } catch { ok = false; }
       if (!ok) throw new Error('That doesn\'t look like a calendar link. It should start with https:// and be copied from the site\'s calendar settings.');
       must(await sb.from('calendar_imports').upsert({ space_id: f.dataset.space, channel: f.dataset.channel, url }, { onConflict: 'space_id,channel' }));
-      try { await syncSpace(f.dataset.space); }
+      try { await syncSpace(f.dataset.space, true); }
       catch (err) { if (isAuthError(err)) throw err; await loadAll(); render(); throw new Error(`Link saved, but it couldn't be read yet. ${err.message}`); }
     } else if (kind === 'hold') {
       const space_id = fd.get('space_id'); const tz = tzOf(space_id); const nights = dlg().dataset.kind !== 'hours';

@@ -1,0 +1,698 @@
+// "Add a property" e2e (host/add-property.js, mounted by tests/support/add-property.html with fake deps). Chromium via Playwright.
+// The scan is a fake inside the test page. Anything that leaves the local test server is ABORTED and recorded, and the run fails.
+// Run: node tests/host-add-property.e2e.mjs      (ADDPROP_SHOTS=<folder> also saves screenshots there)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { launchBrowser, browserName, tabKey } from './support/browser.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SHOTS = process.env.ADDPROP_SHOTS || '';
+if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const file = path.join(ROOT, p);
+  if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('not found'); return; }
+  res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const ORIGIN = `http://127.0.0.1:${server.address().port}`;
+const PAGE = '/tests/support/add-property.html';
+
+const browser = await launchBrowser();
+const failures = [];
+let passed = 0;
+const allExternal = [];
+async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, colorScheme = 'light', reducedMotion = 'no-preference' } = {}) {
+  const ctx = await browser.newContext({ viewport, colorScheme, reducedMotion });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(10000);
+  const rec = { external: [], consoleErrors: [], pageErrors: [], local: [] };
+  page.on('console', (m) => { if (m.type() === 'error') rec.consoleErrors.push(m.text()); });
+  page.on('pageerror', (e) => rec.pageErrors.push(String(e)));
+  await ctx.route('**/*', (route) => {
+    const url = route.request().url();
+    if (url.startsWith(`${ORIGIN}/`)) { rec.local.push(url.slice(ORIGIN.length)); return route.continue(); }
+    if (url.startsWith('data:')) return route.continue();
+    rec.external.push(url); allExternal.push(url);
+    return route.abort('failed');
+  });
+  try {
+    await fn(page, rec, ctx);
+    assert.deepEqual(rec.consoleErrors, [], 'console errors');
+    assert.deepEqual(rec.pageErrors, [], 'uncaught page errors');
+    assert.deepEqual(rec.external, [], 'requests that left the local test server');
+    passed++;
+    console.log(`  ok   ${name}`);
+  } catch (e) {
+    failures.push(`${name}: ${e.stack ?? e}`);
+    console.log(`  FAIL ${name}\n       ${String(e.message).split('\n')[0]}`);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `FAIL-${name.replace(/[^a-z0-9]+/gi, '-').slice(0, 60)}.png`), fullPage: true }).catch(() => {});
+  } finally { await ctx.close(); }
+}
+
+// ------------------------------------------------------------------ helpers
+const open = async (page, qs = '') => { await page.goto(`${ORIGIN}${PAGE}${qs ? `?${qs}` : ''}`); await page.waitForFunction(() => window.__ready === true); };
+const shot = async (page, name) => { if (SHOTS) await page.waitForTimeout(900); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true }); };
+const address = (page) => page.getByLabel('Where is it?');
+const scanFor = async (page, text) => { await address(page).fill(text); await page.getByRole('button', { name: 'Scan my property' }).click(); };
+const headingIs = (page, text) => page.waitForFunction((t) => document.querySelector('#mount [data-ap="heading"]')?.textContent === t, text);
+const focused = (page) => page.evaluate(() => { const a = document.activeElement; return a && a !== document.body ? `${a.tagName.toLowerCase()}:${a.textContent.trim().slice(0, 60)}` : null; });
+const liveText = (page, text) => page.waitForFunction((t) => document.querySelector('#mount [data-ap="live"]')?.textContent === t, text);
+const summary = (page) => page.locator('[data-ap="summary"]').innerText();
+const stages = (page) => page.locator('[data-ap="stages"] li').evaluateAll((els) => els.map((li) => [li.querySelector('.ap-stage-text').textContent, li.dataset.state]));
+const next = (page) => page.evaluate(() => window.__next());
+const calls = (page) => page.evaluate(() => ({ scans: window.__scans, done: window.__done, cancelled: window.__cancelled }));
+const paste = (page, lines) => page.getByLabel('Paste your listing links or calendar links, one per line.').fill(lines.join('\n'));
+const rows = (page) => page.locator('[data-ap="link"]').evaluateAll((els) => els.map((li) => ({
+  state: li.dataset.state, site: li.querySelector('.ap-link-site').textContent, chip: li.querySelector('.ap-chip')?.textContent ?? null,
+  url: li.querySelector('.ap-link-url')?.textContent ?? null, space: li.querySelector('select')?.value ?? null })));
+const ideaCards = (scope) => scope.locator('[data-ap="idea"]').evaluateAll((els) => els.map((c) => ({
+  name: c.querySelector('.ap-idea-name').textContent, why: c.querySelector('.ap-idea-why')?.textContent ?? null,
+  range: c.querySelector('.ap-idea-range')?.textContent ?? null, ticked: c.querySelector('input').checked })));
+const css = (page, sel, prop) => page.locator(sel).first().evaluate((el, p) => getComputedStyle(el)[p], prop);
+
+// Plain owner words only: no exclamation marks, no "automatically", no promise of earnings, no data-service names, no failure wording.
+const BANNED = [/!/, /automatically/i, /will earn/i, /\b(county|openstreetmap|overpass|nominatim|google|census|zillow|mapbox|supabase|assessor|api|geocod\w*|server|503)\b/i,
+  /\b(sorry|errors?|failed|failure|could not|couldn't|can't|cannot|unable|went wrong|not found|no results|nothing found|problem|oops|unavailable|invalid)\b/i];
+async function checkWords(page, where) {
+  const t = (await page.locator('#mount').innerText()).replace(/\s+/g, ' ');
+  for (const re of BANNED) assert.doesNotMatch(t, re, `${where}: wording`);
+}
+// Every field has a name a screen reader can say.
+async function checkLabels(page, where) {
+  const bare = await page.locator('#mount input, #mount select, #mount textarea').evaluateAll((els) => els.filter((el) =>
+    !(el.labels?.length || el.getAttribute('aria-label') || [...(el.getAttribute('aria-labelledby') ?? '').split(/\s+/)].some((id) => id && document.getElementById(id)?.textContent.trim()))).map((el) => el.outerHTML.slice(0, 80)));
+  assert.deepEqual(bare, [], `${where}: controls without a label`);
+}
+// No sideways scroll, nothing poking out of the page, and everything you tap is at least 44 px.
+async function checkLayout(page, where) {
+  const m = await page.evaluate(() => {
+    const d = document.documentElement, small = [], out = [];
+    for (const el of document.querySelectorAll('#mount button, #mount input[type=text], #mount select, #mount textarea, #mount summary, #mount label.ap-idea, #mount label.ap-kind')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      const what = `${el.tagName.toLowerCase()} "${(el.textContent || el.id).trim().slice(0, 30)}" ${Math.round(r.width)}x${Math.round(r.height)}`;
+      if (r.height < 44 || r.width < 44) small.push(what);
+      if (r.right > d.clientWidth + 0.5 || r.left < -0.5) out.push(what);
+    }
+    return { sw: d.scrollWidth, cw: d.clientWidth, small, out };
+  });
+  assert.ok(m.sw <= m.cw, `${where}: sideways scroll (${m.sw} > ${m.cw})`);
+  assert.deepEqual(m.out, [], `${where}: controls outside the page`);
+  assert.deepEqual(m.small, [], `${where}: tap targets under 44 px`);
+}
+async function tabTo(page, selector, max = 40) {
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press(tabKey());
+    if (await page.evaluate((s) => document.activeElement?.matches(s) ?? false, selector)) return;
+  }
+  assert.fail(`the keyboard never reached ${selector}`);
+}
+
+const FACTS = [['Home', 'House, built 1954'], ['Inside', '1,480 sq ft, 3 bedrooms'], ['Lot', '6,200 sq ft'], ['Driveway', 'about 540 sq ft'], ['Backyard', 'about 2,100 sq ft'], ['Pool', 'Seen in the photo']];
+const KEPT_IDEAS = [
+  { key: 'parking_spot', label: 'Driveway parking', lowCents: 120000, highCents: 345678 },
+  { key: 'pool', label: 'Pool by the hour', lowCents: 400050, highCents: 1250000 },
+  { key: 'adu', label: 'Guest house', lowCents: 1800000, highCents: 3600000 },
+  { key: 'ev_charging', label: 'Car charging', lowCents: 30000, highCents: 30000 },
+];
+const KINDS = ['Whole home', 'Room', 'ADU / guest house', 'Pool', 'Backyard', 'Parking spot', 'Garage', 'Storage', 'Studio / workspace', 'Other'];
+const AIRBNB = 'https://www.airbnb.com/rooms/12345?check_in=2026-12-01';
+
+console.log(`host add-property e2e (${browserName})`);
+
+await scenario('happy path: type, scan, ticks, tiles, ideas, links, and the exact result handed to the page', async (page) => {
+  await open(page, 'case=happy&gate=1');
+  // moment 1: one box
+  assert.equal(await page.locator('#mount h2').innerText(), 'Where is it?');
+  assert.equal(await page.locator('#mount input').count(), 1, 'one box');
+  assert.equal(await address(page).getAttribute('autocomplete'), 'street-address');
+  assert.deepEqual(await page.evaluate(() => window.__suggest), [await address(page).getAttribute('id')], 'the suggestion list is attached to the box');
+  assert.ok(await address(page).evaluate((el) => !!el.closest('.suggest-wrap')), 'the box sits in the wrapper the suggestions need');
+  await checkWords(page, 'ask'); await checkLabels(page, 'ask');
+  await shot(page, '01-ask-desktop');
+  await page.getByRole('button', { name: 'Scan my property' }).click();
+  assert.equal(await page.locator('[data-ap="ask"] [role="status"]').innerText(), 'Type the address first.');
+  assert.equal((await calls(page)).scans.length, 0, 'an empty box scans nothing');
+  assert.equal(await focused(page), 'input:', 'focus returns to the box');
+
+  // moment 2: progress that ticks off
+  await scanFor(page, '12 Oak St, Venice');
+  await headingIs(page, 'Scanning your property');
+  assert.equal(await focused(page), 'h2:Scanning your property');
+  assert.deepEqual(await stages(page), [['Finding your address', 'working']]);
+  await next(page);
+  assert.deepEqual(await stages(page), [['Finding your address', 'done'], ['Checking public records', 'working']]);
+  assert.equal(await css(page, '.ap-stage[data-state="done"] .ap-stage-mark', 'animationName'), 'ap-pop', 'the tick animates in');
+  assert.equal(await css(page, '.ap-stage[data-state="working"] .ap-stage-mark', 'animationName'), 'ap-spin');
+  assert.equal(await css(page, '.ap-stage', 'animationName'), 'ap-rise');
+  await next(page); await next(page);
+  assert.deepEqual(await stages(page), [['Finding your address', 'done'], ['Checking public records', 'done'], ['Measuring the yard and driveway', 'done'], ['Working out what could earn', 'working']]);
+  assert.equal(await page.locator('[data-ap="stages"] li').last().evaluate((li) => li.textContent), 'Working out what could earn, in progress', 'a screen reader hears the state too');
+  await checkWords(page, 'scanning');
+  await shot(page, '02-scanning-desktop');
+  await next(page);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-ap="stages"] li')].every((li) => li.dataset.state === 'done'));
+
+  // what we found
+  await headingIs(page, "Here's what we found");
+  assert.equal(await focused(page), "h2:Here's what we found", 'focus moves to the heading of the new moment');
+  await liveText(page, 'Found 6 things about your property.');
+  assert.equal(await page.locator('[data-ap="where"] .ap-where-text').innerText(), '12 Oak St, Venice, CA 90291');
+  assert.deepEqual(await page.locator('[data-ap="fact"]').evaluateAll((els) => els.map((li) => [li.querySelector('.ap-fact-label').textContent, li.querySelector('.ap-fact-text').textContent])), FACTS, 'tiles in the scan order');
+  assert.equal(await css(page, '[data-ap="fact"]', 'animationName'), 'ap-rise', 'tiles appear with a small rise');
+  assert.equal(await page.locator('[data-ap="easy"] h3').innerText(), 'Easy to add');
+  assert.deepEqual(await ideaCards(page.locator('[data-ap="easy"]')), [
+    { name: 'Driveway parking', why: 'Your driveway fits two cars and is near the train.', range: 'about $1,200 to $3,457 a year', ticked: false },
+    { name: 'Pool by the hour', why: 'Pools nearby rent on summer weekends.', range: 'about $4,001 to $12,500 a year', ticked: false },
+    { name: 'Garage storage', why: 'A dry garage suits boxes and bikes.', range: null, ticked: false }, // one number missing: no range, never a single number
+  ]);
+  const more = page.locator('[data-ap="more"]');
+  assert.equal(await more.evaluate((d) => d.open), false, '"More ideas" starts collapsed');
+  assert.equal(await more.locator('summary').innerText(), 'More ideas (2)');
+  assert.equal(await more.getByRole('checkbox').first().isVisible(), false);
+  assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0, 'nothing is pre-ticked');
+  assert.equal(await summary(page), 'The property will be added on its own. Tick anything you rent to add it too.');
+  await more.locator('summary').click();
+  assert.deepEqual(await ideaCards(more), [
+    { name: 'Guest house', why: 'The lot is large enough for a small second home.', range: 'about $18,000 to $36,000 a year', ticked: false },
+    { name: 'Car charging', why: 'Drivers pay to charge near the freeway.', range: null, ticked: false }, // both ends the same: not shown as one number
+  ]);
+  assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0);
+  await more.locator('summary').click();
+
+  // tick two: a small state change and a running line
+  await page.getByRole('checkbox', { name: 'Driveway parking' }).check();
+  assert.equal(await summary(page), '1 space will be added');
+  await page.getByRole('checkbox', { name: 'Pool by the hour' }).check();
+  assert.equal(await summary(page), '2 spaces will be added');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-key="pool"]')).borderTopColor === 'rgb(15, 118, 110)');
+  assert.equal(await css(page, '[data-key="pool"] .ap-check', 'backgroundColor'), 'rgb(15, 118, 110)');
+  assert.equal(await css(page, '[data-key="garage_storage"]', 'borderTopColor'), 'rgb(226, 232, 236)', 'an unticked card stays plain');
+
+  // moment 3: paste links
+  assert.equal(await page.locator('[data-ap="renting"] h3').innerText(), 'Already renting it somewhere?');
+  assert.equal(await page.locator('[data-ap="links"]').isVisible(), false);
+  await paste(page, [AIRBNB, 'webcal://www.vrbo.com/icalendar/abc123.ics', 'my place is great']);
+  assert.deepEqual(await rows(page), [
+    { state: 'listing', site: 'Airbnb', chip: 'Listing link', url: AIRBNB, space: 'new:entire_home' },
+    { state: 'calendar', site: 'Vrbo', chip: 'Calendar link', url: 'https://www.vrbo.com/icalendar/abc123.ics', space: 'new:entire_home' },
+    { state: 'ignored', site: 'Not recognised', chip: null, url: 'my place is great', space: null },
+  ]);
+  const selects = page.getByLabel('For which space?');
+  assert.equal(await selects.count(), 2);
+  assert.deepEqual(await selects.first().evaluate((s) => [...s.querySelectorAll('optgroup')].map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.textContent)])),
+    [['What you ticked', ['Driveway parking', 'Pool by the hour']], ['A new space', KINDS]]);
+  assert.equal(await summary(page), '3 spaces and 2 sites will be added');
+  await selects.first().selectOption({ label: 'Pool by the hour' }); // one link at a ticked idea
+  await selects.nth(1).selectOption('new:entire_home');               // the other at a new "Whole home"
+  assert.equal(await summary(page), '3 spaces and 2 sites will be added');
+  await checkWords(page, 'found'); await checkLabels(page, 'found');
+  await shot(page, '03-found-desktop');
+
+  // one button
+  const add = page.locator('[data-ap="add"]');
+  assert.equal(await add.innerText(), 'Add property');
+  await add.click();
+  assert.equal(await add.innerText(), 'Adding…');
+  assert.equal(await add.isDisabled(), true);
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  const c = await calls(page);
+  assert.deepEqual(c.scans, [{ address: '12 Oak St, Venice', picked: null, unit: null, ownerType: null, hasSignal: true, hasProgress: true }]);
+  assert.deepEqual(c.done, [{
+    place: { address: '12 Oak St', city: 'Venice', state: 'CA', zip: '90291', title: '12 Oak St' },
+    spaces: [
+      { ref: 's1', type: 'parking_spot', title: 'Driveway parking', fromIdea: 'parking_spot' },
+      { ref: 's2', type: 'pool', title: 'Pool by the hour', fromIdea: 'pool' },
+      { ref: 's3', type: 'entire_home', title: 'Whole home', fromIdea: null },
+    ],
+    links: [
+      { channel: 'airbnb', kind: 'listing', url: AIRBNB, spaceRef: 's2' },
+      { channel: 'vrbo', kind: 'calendar', url: 'https://www.vrbo.com/icalendar/abc123.ics', spaceRef: 's3' },
+    ],
+    ideas: KEPT_IDEAS,
+  }]);
+  await add.click({ force: true }).catch(() => {});
+  assert.equal((await calls(page)).done.length, 1, 'added once');
+});
+
+await scenario('pasted links: told apart by the host name alone, never fetched, and only the page files are requested', async (page, rec) => {
+  await open(page, 'case=happy');
+  await scanFor(page, '12 Oak St, Venice');
+  await headingIs(page, "Here's what we found");
+  await page.getByRole('checkbox', { name: 'Pool by the hour' }).check();
+  await paste(page, [
+    'airbnb.co.uk/rooms/9',
+    'https://www.airbnb.com/calendar/ical/55.ics?s=abc',
+    'https://www.booking.com/hotel/us/the-oak.html',
+    'https://admin.booking.com/hotel/hoteladmin/ical.html?t=1',
+    'WEBCAL://www.furnishedfinder.com/feed/77',
+    'https://www.swimply.com/pooldetails/123',
+    'http://losangeles.craigslist.org/wst/prk/d/venice/7.html',
+    '',
+    'https://airbnb.com.evil.example/rooms/1',
+    'https://notairbnb.com/rooms/1',
+    'ftp://vrbo.com/listing/1',
+    'javascript:alert(1)',
+    'https://example.com/listing/1',
+    'https://www.vrbo.com/123 and some words',
+    'airbnb.co.uk/rooms/9',
+  ]);
+  const got = await rows(page);
+  assert.deepEqual(got.map((r) => [r.site, r.chip, r.url, r.space]), [
+    ['Airbnb', 'Listing link', 'https://airbnb.co.uk/rooms/9', 'new:entire_home'],
+    ['Airbnb', 'Calendar link', 'https://www.airbnb.com/calendar/ical/55.ics?s=abc', 'new:entire_home'],
+    ['Booking.com', 'Listing link', 'https://www.booking.com/hotel/us/the-oak.html', 'new:entire_home'],
+    ['Booking.com', 'Calendar link', 'https://admin.booking.com/hotel/hoteladmin/ical.html?t=1', 'new:entire_home'],
+    ['Furnished Finder', 'Calendar link', 'https://www.furnishedfinder.com/feed/77', 'new:entire_home'],
+    ['Swimply', 'Listing link', 'https://www.swimply.com/pooldetails/123', 'idea:pool'], // the ticked pool is the natural home for a pool site
+    ['Craigslist', 'Listing link', 'http://losangeles.craigslist.org/wst/prk/d/venice/7.html', 'idea:pool'],
+    ['Not recognised', null, 'https://airbnb.com.evil.example/rooms/1', null],
+    ['Not recognised', null, 'https://notairbnb.com/rooms/1', null],
+    ['Not recognised', null, 'ftp://vrbo.com/listing/1', null],
+    ['Not recognised', null, 'javascript:alert(1)', null],
+    ['Not recognised', null, 'https://example.com/listing/1', null],
+    ['Not recognised', null, 'https://www.vrbo.com/123 and some words', null],
+  ], 'a repeated line makes one row');
+  assert.equal(await summary(page), '2 spaces and 5 sites will be added');
+  // a choice the owner made stays while they keep typing; one that no longer exists falls back
+  await page.getByLabel('For which space?').nth(6).selectOption('new:parking_spot');
+  await page.getByLabel('Paste your listing links or calendar links, one per line.').press('End');
+  await page.getByLabel('Paste your listing links or calendar links, one per line.').pressSequentially('\nhttps://www.spothero.com/spot/5');
+  const after = await rows(page);
+  assert.equal(after.find((r) => r.site === 'Craigslist').space, 'new:parking_spot');
+  assert.equal(after.find((r) => r.site === 'SpotHero').space, 'new:parking_spot');
+  await page.getByRole('checkbox', { name: 'Pool by the hour' }).uncheck();
+  assert.equal((await rows(page)).find((r) => r.site === 'Swimply').space, 'new:pool', 'unticking the idea moves its link to a new space of that kind');
+  assert.equal(await page.locator('#mount a, #mount img, #mount iframe, #mount link, #mount script').count(), 0, 'a pasted link is never made into something that loads');
+  await page.waitForTimeout(500);
+  assert.deepEqual([...new Set(rec.local.map((u) => u.split('?')[0]))].sort(), ['/host/add-property.css', '/host/add-property.js', PAGE], 'only the page, its script and its styles were requested');
+  assert.deepEqual(rec.external, [], 'no pasted link was requested');
+});
+
+await scenario('the scan finds nothing: the same panel asks what you rent, with no failure wording', async (page) => {
+  await open(page, 'case=none');
+  await scanFor(page, '77 Elm Ave, Pasadena, CA 91101');
+  await headingIs(page, 'Add what you rent here.');
+  assert.equal(await focused(page), 'h2:Add what you rent here.');
+  await liveText(page, 'Add what you rent here.');
+  assert.equal(await page.locator('[data-ap="fact"], [data-ap="idea"], [data-ap="more"]').count(), 0);
+  assert.deepEqual([await page.getByLabel('City').inputValue(), await page.getByLabel('State').inputValue(), await page.getByLabel('ZIP').inputValue()], ['Pasadena', 'CA', '91101']);
+  assert.deepEqual(await page.locator('[data-ap="kinds"] label').allInnerTexts(), KINDS);
+  assert.equal(await page.locator('[data-ap="kinds"] legend').innerText(), 'What do you rent here?');
+  assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0);
+  await checkWords(page, 'fill in by hand'); await checkLabels(page, 'fill in by hand');
+  await page.getByRole('checkbox', { name: 'Whole home' }).check();
+  await page.getByRole('checkbox', { name: 'Pool', exact: true }).check();
+  await paste(page, [AIRBNB]);
+  assert.deepEqual(await page.getByLabel('For which space?').evaluate((s) => [...s.querySelectorAll('optgroup')].map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.textContent)])),
+    [['What you ticked', ['Whole home', 'Pool']], ['A new space', KINDS.filter((k) => k !== 'Whole home' && k !== 'Pool')]]);
+  assert.equal(await page.getByLabel('For which space?').inputValue(), 'kind:entire_home');
+  assert.equal(await summary(page), '2 spaces and 1 site will be added');
+  await page.getByLabel('City').fill('South Pasadena');
+  await shot(page, '04-by-hand-desktop');
+  await page.locator('[data-ap="add"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  assert.deepEqual((await calls(page)).done, [{
+    place: { address: '77 Elm Ave', city: 'South Pasadena', state: 'CA', zip: '91101', title: '77 Elm Ave' },
+    spaces: [{ ref: 's1', type: 'entire_home', title: 'Whole home', fromIdea: null }, { ref: 's2', type: 'pool', title: 'Pool', fromIdea: null }],
+    links: [{ channel: 'airbnb', kind: 'listing', url: AIRBNB, spaceRef: 's1' }],
+    ideas: [],
+  }]);
+});
+
+await scenario('the scan throws: still the same calm panel, and a bare address adds on its own', async (page) => {
+  await open(page, 'case=throws');
+  await scanFor(page, '9 Hill Rd');
+  await headingIs(page, 'Add what you rent here.');
+  await checkWords(page, 'scan threw');
+  assert.doesNotMatch(await page.locator('body').innerText(), /503|upstream/);
+  assert.deepEqual([await page.getByLabel('City').inputValue(), await page.getByLabel('State').inputValue(), await page.getByLabel('ZIP').inputValue()], ['', '', '']);
+  await page.locator('[data-ap="add"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  assert.deepEqual((await calls(page)).done, [{ place: { address: '9 Hill Rd', city: null, state: null, zip: null, title: '9 Hill Rd' }, spaces: [], links: [], ideas: [] }]);
+});
+
+await scenario('several homes at the address: "Which one is yours?", a filter over 8, arrow keys, then a second scan', async (page) => {
+  await open(page, 'case=units');
+  await scanFor(page, '500 Main St, Santa Monica');
+  await headingIs(page, 'Which one is yours?');
+  assert.equal(await focused(page), 'h2:Which one is yours?');
+  assert.equal(await page.locator('[data-ap="unit-intro"]').innerText(), 'This address has 12 homes.');
+  const units = page.locator('[data-ap="units"] button');
+  assert.equal(await units.count(), 12);
+  const filter = page.getByLabel('Find yours');
+  assert.equal(await filter.count(), 1, 'more than 8 homes: a filter box');
+  await checkWords(page, 'units'); await checkLabels(page, 'units');
+  await shot(page, '05-units-desktop');
+  await filter.fill('10 7');
+  assert.deepEqual(await units.allInnerTexts(), ['Unit 107']);
+  assert.equal(await page.locator('[data-ap="unit-count"]').innerText(), '1 of 12');
+  await filter.fill('zzz');
+  assert.equal(await units.count(), 0);
+  assert.equal(await page.locator('[data-ap="unit-count"]').innerText(), 'No match. Check the number.');
+  await filter.fill('');
+  assert.equal(await units.count(), 12);
+  // one tab stop for the list; arrows move inside it
+  await filter.focus();
+  await page.keyboard.press(tabKey());
+  assert.equal(await focused(page), 'button:Unit 101');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+  assert.equal(await focused(page), 'button:Unit 103');
+  await page.keyboard.press('End');
+  assert.equal(await focused(page), 'button:Unit 112');
+  await page.keyboard.press(tabKey());
+  assert.equal(await focused(page), 'button:I own the whole building');
+  await page.getByRole('button', { name: 'Unit 105' }).click();
+  await headingIs(page, "Here's what we found");
+  assert.deepEqual((await calls(page)).scans.map((s) => [s.address, s.unit, s.ownerType]), [['500 Main St, Santa Monica', null, null], ['500 Main St, Santa Monica', '105', null]]);
+});
+
+await scenario('"I own the whole building" scans again as the whole building; 8 homes or fewer show no filter', async (page) => {
+  await open(page, 'case=few');
+  await scanFor(page, '500 Main St, Santa Monica');
+  await headingIs(page, 'Which one is yours?');
+  assert.equal(await page.locator('[data-ap="units"] button').count(), 3);
+  assert.equal(await page.locator('[data-ap="unit-filter"]').count(), 0);
+  await page.getByRole('button', { name: 'I own the whole building' }).click();
+  await headingIs(page, "Here's what we found");
+  assert.deepEqual((await calls(page)).scans.map((s) => [s.unit, s.ownerType]), [[null, null], [null, 'building']]);
+});
+
+await scenario('several homes but no list of them: the owner types the unit, and it goes with the second scan', async (page) => {
+  await open(page, 'case=nounits');
+  await scanFor(page, '500 Main St, Santa Monica');
+  await headingIs(page, 'Which one is yours?');
+  assert.equal(await page.locator('[data-ap="units"], [data-ap="unit-filter"], [data-ap="unit-intro"]').count(), 0);
+  await checkWords(page, 'typed unit'); await checkLabels(page, 'typed unit'); await checkLayout(page, 'typed unit');
+  await page.getByRole('button', { name: 'Use this unit' }).click();
+  assert.equal((await calls(page)).scans.length, 1, 'an empty unit scans nothing');
+  await page.getByLabel('Your unit number').fill('4B');
+  await page.getByLabel('Your unit number').press('Enter');
+  await headingIs(page, "Here's what we found");
+  assert.deepEqual((await calls(page)).scans.map((s) => [s.unit, s.ownerType]), [[null, null], ['4B', null]]);
+});
+
+await scenario('facts but no ideas: the tiles show and the owner ticks the standard kinds of space', async (page) => {
+  await open(page, 'case=factsonly');
+  await scanFor(page, '12 Oak St, Venice');
+  await headingIs(page, "Here's what we found");
+  await liveText(page, 'Found 6 things about your property.');
+  assert.equal(await page.locator('[data-ap="fact"]').count(), 6);
+  assert.equal(await page.locator('[data-ap="easy"], [data-ap="more"], [data-ap="place-fields"]').count(), 0);
+  assert.deepEqual(await page.locator('[data-ap="kinds"] label').allInnerTexts(), KINDS);
+  await page.getByRole('checkbox', { name: 'Backyard' }).check();
+  assert.equal(await summary(page), '1 space will be added');
+  await page.locator('[data-ap="add"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  assert.deepEqual((await calls(page)).done, [{ place: { address: '12 Oak St', city: 'Venice', state: 'CA', zip: '90291', title: '12 Oak St' },
+    spaces: [{ ref: 's1', type: 'backyard', title: 'Backyard', fromIdea: null }], links: [], ideas: [] }]);
+});
+
+await scenario('the page refuses the save: its message shows as plain text and the button comes back', async (page) => {
+  await open(page, 'case=happy&reject=1');
+  await scanFor(page, '12 Oak St, Venice');
+  await headingIs(page, "Here's what we found");
+  await page.getByRole('checkbox', { name: 'Driveway parking' }).check();
+  const add = page.locator('[data-ap="add"]');
+  await add.click();
+  assert.equal(await add.innerText(), 'Adding…');
+  await page.waitForFunction(() => document.querySelector('[data-ap="error"]').textContent !== '');
+  const error = page.locator('[data-ap="error"]');
+  assert.equal(await error.innerText(), 'That address is already in your list. <b>Open it</b> to add more.');
+  assert.equal(await error.getAttribute('role'), 'alert');
+  assert.equal(await error.locator('*').count(), 0, 'the message is text, not markup');
+  assert.equal(await add.innerText(), 'Add property');
+  assert.equal(await add.isEnabled(), true);
+  assert.equal(await page.getByRole('checkbox', { name: 'Driveway parking' }).isChecked(), true, 'what was ticked is kept');
+  await add.click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  assert.equal(await error.innerText(), '');
+  assert.equal((await calls(page)).done.length, 2);
+});
+
+await scenario('prefill: the address is in the box, nothing is scanned until the button, and the earlier choices are ticked', async (page) => {
+  await open(page, 'case=happy&prefill=1');
+  assert.equal(await address(page).inputValue(), '12 Oak St, Venice, CA 90291');
+  await page.waitForTimeout(300);
+  assert.equal((await calls(page)).scans.length, 0, 'no scan before the button');
+  await page.getByRole('button', { name: 'Scan my property' }).click();
+  await headingIs(page, "Here's what we found");
+  assert.deepEqual(await page.getByRole('checkbox', { checked: true }).evaluateAll((els) => els.map((el) => el.dataset.idea)), ['pool', 'adu']);
+  assert.equal(await page.locator('[data-ap="more"]').evaluate((d) => d.open), true, '"More ideas" is open because it holds a ticked idea');
+  assert.equal(await summary(page), '2 spaces will be added');
+  await page.locator('[data-ap="add"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  assert.deepEqual((await calls(page)).done[0].spaces, [
+    { ref: 's1', type: 'pool', title: 'Pool by the hour', fromIdea: 'pool' },
+    { ref: 's2', type: 'adu', title: 'Guest house', fromIdea: 'adu' },
+  ]);
+});
+
+await scenario('markup in the scan, in the address and in pasted lines is shown as text', async (page) => {
+  const PWN = '<img src=x onerror="window.__pwn=1">';
+  await open(page, 'case=markup');
+  await scanFor(page, `12 Oak St ${PWN}`);
+  await headingIs(page, 'Scanning your property');
+  assert.equal(await page.locator('[data-ap="where"] .ap-where-text').innerText(), `12 Oak St ${PWN}`);
+  await headingIs(page, "Here's what we found");
+  assert.equal(await page.locator('[data-ap="where"] .ap-where-text').innerText(), `12 Oak St ${PWN}, Venice, CA 90291`);
+  assert.deepEqual(await page.locator('[data-ap="fact"]').first().evaluate((li) => [li.querySelector('.ap-fact-label').textContent, li.querySelector('.ap-fact-text').textContent]), [`Home ${PWN}`, `House ${PWN}`]);
+  assert.deepEqual((await ideaCards(page.locator('[data-ap="easy"]')))[0], { name: `Driveway ${PWN}`, why: `Near the train ${PWN}`, range: 'about $1,200 to $3,457 a year', ticked: false });
+  await page.getByRole('checkbox', { name: `Driveway ${PWN}` }).check();
+  await paste(page, ['<img src=x onerror="window.__pwn=2">', '<script>window.__pwn=3</script>', 'https://www.airbnb.com/rooms/1?x=<svg onload="window.__pwn=4">']);
+  const got = await rows(page);
+  assert.deepEqual(got.map((r) => [r.site, r.url]), [
+    ['Not recognised', '<img src=x onerror="window.__pwn=2">'],
+    ['Not recognised', '<script>window.__pwn=3</script>'],
+    ['Not recognised', 'https://www.airbnb.com/rooms/1?x=<svg onload="window.__pwn=4">'], // a line with spaces is not one link
+  ]);
+  await paste(page, ['https://www.airbnb.com/rooms/1?x=<b>bold</b>']);
+  assert.deepEqual((await rows(page)).map((r) => [r.site, r.url]), [['Airbnb', 'https://www.airbnb.com/rooms/1?x=%3Cb%3Ebold%3C/b%3E']]);
+  assert.equal(await page.getByLabel('For which space?').locator('option').first().innerText(), `Driveway ${PWN}`);
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.__pwn), undefined, 'no pasted or scanned markup ran');
+  assert.equal(await page.locator('#mount img, #mount script, #mount b, #mount svg:not([aria-hidden])').count(), 0);
+  await page.locator('[data-ap="add"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  const done = (await calls(page)).done[0];
+  assert.equal(done.place.title, `12 Oak St ${PWN}`);
+  assert.equal(done.spaces[0].title, `Driveway ${PWN}`);
+});
+
+await scenario('a recogniser from the page is used in place of the built-in one; profile pages and non-web links are ignored', async (page) => {
+  await open(page, 'case=happy&recog=1');
+  await scanFor(page, '12 Oak St, Venice');
+  await headingIs(page, "Here's what we found");
+  await paste(page, ['https://www.airbnb.com/users/show/77', 'https://stays.example/cabin', 'javascript:alert(1)', 'https://www.vrbo.com/123']);
+  assert.deepEqual((await rows(page)).map((r) => [r.state, r.site, r.chip]), [
+    ['ignored', 'Airbnb profile page', null],
+    ['listing', 'Direct booking', 'Listing link'],
+    ['ignored', 'Not recognised', null],
+    ['ignored', 'Not recognised', null],
+  ]);
+  assert.deepEqual([...new Set(await page.evaluate(() => window.__recognised))], ['https://www.airbnb.com/users/show/77', 'https://stays.example/cabin', 'javascript:alert(1)', 'https://www.vrbo.com/123']);
+  await page.locator('[data-ap="add"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  const done = (await calls(page)).done[0];
+  assert.deepEqual(done.links, [{ channel: 'direct', kind: 'listing', url: 'https://stays.example/cabin', spaceRef: 's1' }]);
+  assert.deepEqual(done.spaces, [{ ref: 's1', type: 'entire_home', title: 'Whole home', fromIdea: null }]);
+});
+
+await scenario('progress that names its stages and says when each is done ticks them one by one', async (page) => {
+  await open(page, 'case=objects&gate=1');
+  await scanFor(page, '12 Oak St, Venice');
+  await headingIs(page, 'Scanning your property');
+  assert.deepEqual(await stages(page), [['Finding your address', 'working'], ['Looking at the photo', 'working']]);
+  await next(page);
+  assert.deepEqual(await stages(page), [['Finding your address', 'working'], ['Looking at the photo', 'done']]);
+  await next(page);
+  assert.deepEqual(await stages(page), [['Finding your address', 'done'], ['Looking at the photo', 'done']]);
+  await next(page);
+  await headingIs(page, "Here's what we found");
+});
+
+await scenario('change address, a picked suggestion, cancel and destroy', async (page) => {
+  await open(page, 'case=happy&gate=1');
+  await page.evaluate(() => window.__choose('12 Oak St, Venice, CA 90291', { lat: 33.99, lng: -118.46 }));
+  await page.getByRole('button', { name: 'Scan my property' }).click();
+  await headingIs(page, 'Scanning your property');
+  await page.getByRole('button', { name: 'Change address' }).click();
+  assert.equal(await page.locator('#mount h2').innerText(), 'Where is it?');
+  assert.equal(await address(page).inputValue(), '12 Oak St, Venice, CA 90291', 'the typed address is kept');
+  assert.equal(await focused(page), 'input:');
+  assert.equal(await page.evaluate(() => window.__aborted), 1, 'the scan was told to stop');
+  for (let i = 0; i < 5; i++) await next(page); // the abandoned scan finishes in the background
+  await page.waitForTimeout(700);
+  assert.equal(await page.locator('#mount h2').innerText(), 'Where is it?', 'a scan that was left behind changes nothing');
+  assert.equal(await address(page).evaluate((el) => el.selectionEnd - el.selectionStart), 27, 'the old address is selected, ready to be typed over');
+  await address(page).press('End');
+  await address(page).pressSequentially(' ');
+  await address(page).press('Backspace');
+  await address(page).press('Enter');
+  await headingIs(page, 'Scanning your property');
+  for (let i = 0; i < 4; i++) { await next(page); await page.waitForTimeout(20); }
+  await headingIs(page, "Here's what we found");
+  assert.deepEqual((await calls(page)).scans.map((s) => s.picked), [{ lat: 33.99, lng: -118.46 }, null], 'a picked place goes with the scan until the owner types again');
+  assert.equal(await page.evaluate(() => window.__suggest.length), 2, 'the suggestion list is attached again when the box comes back');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal((await calls(page)).cancelled, 1);
+  await page.evaluate(() => window.__handle.destroy());
+  assert.deepEqual(await page.locator('#mount').evaluate((el) => [el.childNodes.length, el.classList.contains('ap')]), [0, false], 'destroy leaves the element as it was given');
+  await open(page, 'case=happy&cancel=0');
+  assert.equal(await page.getByRole('button', { name: 'Cancel' }).count(), 0, 'no Cancel when the page gives no onCancel');
+  await scanFor(page, '12 Oak St');
+  await headingIs(page, "Here's what we found");
+  assert.equal(await page.getByRole('button', { name: 'Cancel' }).count(), 0);
+});
+
+// Every moment at a phone width: no sideways scroll and 44 px tap targets.
+async function phoneWalk(page, tag) {
+  await open(page, 'case=happy&gate=1');
+  await checkLayout(page, 'ask');
+  await shot(page, `${tag}-1-ask`);
+  await scanFor(page, '1234 North Extremely Long Boulevard Name Apartment 5, Rancho Santa Margarita, CA 92688');
+  await headingIs(page, 'Scanning your property');
+  await next(page); await next(page);
+  await checkLayout(page, 'scanning');
+  await shot(page, `${tag}-2-scanning`);
+  await next(page); await next(page);
+  await headingIs(page, "Here's what we found");
+  await page.locator('[data-ap="more"] summary').click();
+  await page.getByRole('checkbox', { name: 'Driveway parking' }).check();
+  await page.getByRole('checkbox', { name: 'Guest house' }).check();
+  await paste(page, [`${AIRBNB}&a_very_long_parameter=${'x'.repeat(120)}`, 'webcal://www.vrbo.com/icalendar/abc123.ics', `not-a-link-${'y'.repeat(120)}`]);
+  assert.equal(await page.locator('[data-ap="link"]').count(), 3);
+  await checkLayout(page, 'found');
+  const tiles = await page.locator('[data-ap="fact"]').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+  assert.ok(tiles.every((w) => w >= 120), `tiles stay readable (${tiles.map(Math.round).join(', ')})`);
+  await shot(page, `${tag}-3-found`);
+  await open(page, 'case=units');
+  await scanFor(page, '500 Main St, Santa Monica');
+  await headingIs(page, 'Which one is yours?');
+  await checkLayout(page, 'units');
+  await shot(page, `${tag}-4-units`);
+  await open(page, 'case=none');
+  await scanFor(page, '77 Elm Ave, Pasadena, CA 91101');
+  await headingIs(page, 'Add what you rent here.');
+  await page.getByRole('checkbox', { name: 'Whole home' }).check();
+  await paste(page, [AIRBNB]);
+  await checkLayout(page, 'by hand');
+  await shot(page, `${tag}-5-by-hand`);
+}
+await scenario('320 px wide: no sideways scroll and 44 px tap targets in every moment', (page) => phoneWalk(page, 'phone320'), { viewport: { width: 320, height: 640 } });
+await scenario('390 px wide: no sideways scroll and 44 px tap targets in every moment', async (page) => {
+  await phoneWalk(page, 'phone390');
+  const box = await page.locator('[data-ap="add"]').boundingBox();
+  const foot = await page.locator('.ap-foot').boundingBox();
+  assert.ok(box.width >= foot.width * 0.6, 'on a phone the one button takes most of the row');
+}, { viewport: { width: 390, height: 800 } });
+
+await scenario('dark mode: every surface follows the page colours', async (page) => {
+  await open(page, 'case=happy');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(11, 16, 22)');
+  assert.equal(await css(page, '#mount input', 'backgroundColor'), 'rgb(18, 26, 35)');
+  assert.equal(await css(page, '[data-ap="scan"]', 'backgroundColor'), 'rgb(45, 212, 191)');
+  assert.equal(await css(page, '[data-ap="scan"]', 'color'), 'rgb(6, 43, 40)');
+  await scanFor(page, '12 Oak St, Venice');
+  await headingIs(page, "Here's what we found");
+  await page.getByRole('checkbox', { name: 'Pool by the hour' }).check();
+  await paste(page, [AIRBNB, 'nope']);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-key="pool"]')).borderTopColor === 'rgb(45, 212, 191)');
+  assert.equal(await css(page, '#mount h2', 'color'), 'rgb(238, 243, 246)');
+  assert.equal(await css(page, '[data-ap="fact"]', 'backgroundColor'), 'rgb(24, 34, 45)');
+  assert.equal(await css(page, '[data-ap="fact"] .ap-fact-text', 'color'), 'rgb(238, 243, 246)');
+  assert.equal(await css(page, '[data-key="parking_spot"]', 'backgroundColor'), 'rgb(18, 26, 35)');
+  assert.equal(await css(page, '[data-ap="paste"]', 'backgroundColor'), 'rgb(18, 26, 35)');
+  assert.equal(await css(page, '[data-ap="paste"]', 'color'), 'rgb(238, 243, 246)');
+  assert.equal(await css(page, '[data-ap="link-space"]', 'backgroundColor'), 'rgb(18, 26, 35)');
+  assert.equal(await css(page, '[data-ap="add"]', 'backgroundColor'), 'rgb(45, 212, 191)');
+  // nothing in the panel is left with a light background or dark text
+  const stray = await page.locator('#mount *').evaluateAll((els) => els.filter((el) => {
+    const s = getComputedStyle(el), rgb = (v) => (v.match(/[\d.]+/g) ?? []).map(Number);
+    const [r, g, b, a = 1] = rgb(s.backgroundColor), [tr, tg, tb] = rgb(s.color);
+    return (a > 0.5 && r + g + b > 600) || (el.childElementCount === 0 && el.textContent.trim() && tr + tg + tb < 200 && !el.closest('.ap-primary, option, optgroup'));
+  }).map((el) => `${el.tagName.toLowerCase()}.${el.className}`));
+  assert.deepEqual(stray, []);
+  await shot(page, '06-found-dark');
+}, { colorScheme: 'dark' });
+
+await scenario('reduced motion: nothing animates and the flow still works', async (page) => {
+  await open(page, 'case=happy&gate=1');
+  await scanFor(page, '12 Oak St, Venice');
+  await headingIs(page, 'Scanning your property');
+  await next(page);
+  assert.equal(await css(page, '.ap-stage', 'animationName'), 'none');
+  assert.equal(await css(page, '.ap-stage[data-state="done"] .ap-stage-mark', 'animationName'), 'none');
+  assert.equal(await css(page, '.ap-stage[data-state="done"] .ap-stage-mark svg', 'animationName'), 'none');
+  assert.equal(await css(page, '.ap-stage[data-state="done"] .ap-stage-mark svg', 'opacity'), '1', 'the tick still shows');
+  assert.equal(await css(page, '.ap-stage[data-state="working"] .ap-stage-mark', 'animationName'), 'none');
+  await next(page); await next(page); await next(page);
+  await headingIs(page, "Here's what we found");
+  assert.equal(await css(page, '[data-ap="fact"]', 'animationName'), 'none');
+  assert.equal(await css(page, '[data-ap="fact"]', 'opacity'), '1');
+  await page.getByRole('checkbox', { name: 'Driveway parking' }).check();
+  assert.equal(await css(page, '[data-key="parking_spot"]', 'transitionDuration'), '0s');
+  assert.equal(await css(page, '[data-key="parking_spot"] .ap-check', 'transitionDuration'), '0s');
+  assert.equal(await css(page, '[data-key="parking_spot"]', 'borderTopColor'), 'rgb(15, 118, 110)', 'the ticked state shows at once');
+  assert.equal(await css(page, '[data-ap="summary"]', 'animationName'), 'none');
+  await paste(page, [AIRBNB]);
+  assert.equal(await css(page, '[data-ap="link"]', 'animationName'), 'none');
+  const moving = await page.locator('#mount *').evaluateAll((els) => els.filter((el) => { const s = getComputedStyle(el); return s.animationName !== 'none' || s.transitionDuration.split(',').some((d) => parseFloat(d) > 0); }).length);
+  assert.equal(moving, 0);
+  await page.locator('[data-ap="add"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  assert.equal((await calls(page)).done[0].spaces.length, 2);
+}, { reducedMotion: 'reduce' });
+
+await scenario('keyboard only: the whole happy path without a pointer', async (page) => {
+  await open(page, 'case=happy');
+  await page.keyboard.press(tabKey());
+  assert.equal(await page.evaluate(() => document.activeElement?.name), 'address', 'the box is the first stop');
+  await page.keyboard.type('12 Oak St, Venice');
+  await page.keyboard.press('Enter');
+  await headingIs(page, "Here's what we found");
+  assert.equal(await focused(page), "h2:Here's what we found");
+  await tabTo(page, 'input[data-idea="parking_spot"]');
+  assert.notEqual(await css(page, '[data-key="parking_spot"]', 'outlineStyle'), 'none', 'the focused card shows a focus ring');
+  await page.keyboard.press('Space');
+  await tabTo(page, 'input[data-idea="pool"]');
+  await page.keyboard.press('Space');
+  assert.equal(await summary(page), '2 spaces will be added');
+  await tabTo(page, '[data-ap="more"] summary');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('[data-ap="more"]').evaluate((d) => d.open), true);
+  await tabTo(page, 'textarea');
+  await page.keyboard.type(AIRBNB);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('webcal://www.vrbo.com/icalendar/abc123.ics');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('junk');
+  await tabTo(page, 'select');
+  assert.equal(await page.evaluate(() => document.activeElement.value), 'new:entire_home');
+  if (browserName === 'chromium') { // a closed select steps through its options with the arrow keys here; other engines open a native menu
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await page.evaluate(() => document.activeElement.value), 'idea:pool');
+    assert.equal(await summary(page), '3 spaces and 2 sites will be added');
+  }
+  await tabTo(page, '[data-ap="add"]');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
+  const done = (await calls(page)).done;
+  assert.equal(done.length, 1);
+  assert.deepEqual(done[0].spaces.map((s) => s.title), ['Driveway parking', 'Pool by the hour', 'Whole home']);
+  assert.deepEqual(done[0].links.map((l) => [l.channel, l.kind, l.spaceRef]), [['airbnb', 'listing', browserName === 'chromium' ? 's2' : 's3'], ['vrbo', 'calendar', 's3']]);
+});
+
+await browser.close();
+server.close();
+console.log(`\n${passed} scenario(s) passed, ${failures.length} failure(s)`);
+if (allExternal.length) failures.push(`requests that left the local test server: ${allExternal.join(', ')}`);
+if (failures.length) { console.error(failures.join('\n\n')); process.exit(1); }
