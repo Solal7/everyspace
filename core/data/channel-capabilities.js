@@ -61,18 +61,23 @@ export const CHANNEL_CAPABILITIES = {
     },
   },
   vrbo: {
-    // www.vrbo.com answered HTTP 429 and help.vrbo.com was blocked. Nothing confirmed.
+    // help.vrbo.com redirects to www.vrbo.com, which answers HTTP 429, so no help article could be read. Integration Central loaded.
     name: 'Vrbo',
     calendarExport: unk(),
     calendarImport: unk(),
-    listingByApi: unkApi(),
+    listingByApi: {
+      value: 'partner-only',
+      source: 'https://integration-central.vrbo.com/t',
+      quote: 'Integrate your product with Vrbo. Request Access Listings Provide listing details, rental rates, lodging configurations, and availability information.',
+      retrieved: '2026-11-29',
+    },
     startListingUrl: noUrl(),
     titleMax: noLimit(),
     descriptionMax: noLimit(),
     automationRule: noRule(),
   },
   booking_com: {
-    // Only developers.booking.com could be read; its help and extranet hosts were blocked.
+    // Only developers.booking.com could be read; partner.booking.com answered HTTP 202 with an empty page.
     name: 'Booking.com',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -88,7 +93,7 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   expedia: {
-    // Only the Expedia Group developer pages could be read; expedia.com help pages were blocked.
+    // Only the Expedia Group developer pages could be read; www.expedia.com answered HTTP 429 (refused by the site).
     name: 'Expedia',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -104,12 +109,16 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   furnished_finder: {
-    // www.furnishedfinder.com was blocked.
+    // Only the list-your-property page loaded. /faq and the terms pages answered HTTP 403; the help centre (support.furnishedfinder.com) is not reachable.
     name: 'Furnished Finder',
     calendarExport: unk(),
     calendarImport: unk(),
     listingByApi: unkApi(),
-    startListingUrl: noUrl(),
+    startListingUrl: {
+      value: 'https://www.furnishedfinder.com/list-your-property',
+      source: 'https://www.furnishedfinder.com/list-your-property',
+      retrieved: '2026-11-29',
+    },
     titleMax: noLimit(),
     descriptionMax: noLimit(),
     automationRule: noRule(),
@@ -130,7 +139,7 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   peerspace: {
-    // www.peerspace.com answered HTTP 403 (publisher bot protection) on every page tried.
+    // www.peerspace.com answered HTTP 403; help.peerspace.com redirects to support.peerspace.com, which is not reachable.
     name: 'Peerspace',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -141,7 +150,7 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   neighbor: {
-    // www.neighbor.com answered HTTP 403 (publisher bot challenge) on every page tried.
+    // www.neighbor.com answered HTTP 403 (bot challenge). help.neighbor.com loads only a script shell with no readable text.
     name: 'Neighbor',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -171,7 +180,7 @@ export const CHANNEL_CAPABILITIES = {
     },
   },
   sniffspot: {
-    // www.sniffspot.com was blocked.
+    // www.sniffspot.com answered HTTP 403 (publisher bot protection).
     name: 'Sniffspot',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -202,18 +211,26 @@ export const CHANNEL_CAPABILITIES = {
     },
   },
   getmyboat: {
-    // www.getmyboat.com was blocked.
+    // The owners page and terms loaded; neither names a calendar link. The owners page mentions Google Calendar only.
     name: 'Getmyboat',
     calendarExport: unk(),
     calendarImport: unk(),
     listingByApi: unkApi(),
-    startListingUrl: noUrl(),
+    startListingUrl: {
+      value: 'https://www.getmyboat.com/for-owners/',
+      source: 'https://www.getmyboat.com/for-owners/',
+      retrieved: '2026-11-29',
+    },
     titleMax: noLimit(),
     descriptionMax: noLimit(),
-    automationRule: noRule(),
+    automationRule: {
+      quote: 'access, monitor or copy any content or information of the Services using any robot, spider, scraper or other automated means',
+      source: 'https://www.getmyboat.com/legal/terms/',
+      retrieved: '2026-11-29',
+    },
   },
   outdoorsy: {
-    // www.outdoorsy.com was blocked.
+    // www.outdoorsy.com answered HTTP 403 (publisher bot protection).
     name: 'Outdoorsy',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -224,18 +241,26 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   rvshare: {
-    // rvshare.com was blocked.
+    // The list-your-rv page and terms loaded; owner help (rvshare.my.site.com, owner-toolkit.rvshare.com) is not reachable.
     name: 'RVshare',
     calendarExport: unk(),
     calendarImport: unk(),
     listingByApi: unkApi(),
-    startListingUrl: noUrl(),
+    startListingUrl: {
+      value: 'https://rvshare.com/list-your-rv',
+      source: 'https://rvshare.com/list-your-rv',
+      retrieved: '2026-11-29',
+    },
     titleMax: noLimit(),
     descriptionMax: noLimit(),
-    automationRule: noRule(),
+    automationRule: {
+      quote: 'nor any right of use of data mining, robots, spiders or similar data gathering and extraction tools without our prior written permission',
+      source: 'https://rvshare.com/terms-of-service',
+      retrieved: '2026-11-29',
+    },
   },
   craigslist: {
-    // www.craigslist.org was blocked.
+    // Terms and help pages loaded; none mentions calendar links. The posting page itself (post.craigslist.org) was not loaded.
     name: 'Craigslist',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -243,10 +268,14 @@ export const CHANNEL_CAPABILITIES = {
     startListingUrl: noUrl(),
     titleMax: noLimit(),
     descriptionMax: noLimit(),
-    automationRule: noRule(),
+    automationRule: {
+      quote: 'You agree not to copy/collect CL content via robots, spiders, scripts, scrapers, crawlers, or any automated or manual equivalent (e.g., by hand).',
+      source: 'https://www.craigslist.org/about/terms.of.use',
+      retrieved: '2026-11-29',
+    },
   },
   facebook: {
-    // www.facebook.com was blocked.
+    // www.facebook.com loads only a script shell; its terms and Marketplace pages show no readable text.
     name: 'Facebook Marketplace',
     calendarExport: unk(),
     calendarImport: unk(),
