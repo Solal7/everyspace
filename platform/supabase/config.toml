@@ -19,3 +19,8 @@ verify_jwt = true
 # enforces its own CORS allow-list (ALLOWED_ORIGINS), input limits and per-provider daily budgets (reserve_provider_call).
 [functions.property-profile]
 verify_jwt = false
+
+# Host Console assistant: a signed-in host asks about their own spaces and dates. Reads their rows with the caller's own JWT
+# (row-level security) and calls the Claude API with the ANTHROPIC_API_KEY function secret. See docs/assistant.md.
+[functions.assistant]
+verify_jwt = true

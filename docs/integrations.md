@@ -83,3 +83,41 @@ iCal import/export refresh latency: Airbnb documented (every 3 hours; manual Ref
 - Owner and counsel to review the Airbnb API competitive-use and data-retention clauses before any marketplace work. Requires owner approval.
 - Any sandbox signup, partner application or platform contact requires owner approval.
 - Re-run research for Swimply, Neighbor, Peerspace, Vrbo and Booking.com iCal help with an approved method (owner to supply the terms text).
+
+## Calendar links and listing pages per site (2026-11-29)
+
+Source of truth: `core/data/channel-capabilities.js` (each cell there carries its source URL, a verbatim quote and the date fetched). Only pages on each site's own domain were read, with `curl` through the proxy; nothing was logged into, submitted or contacted. A cell is `unknown` unless a fetched page says it. "Export" means the site gives the host a calendar link Everyspace can read; "import" means the site can read an Everyspace calendar link.
+
+| Site | Export | Import | Listing by software | Start-listing page | Source |
+|---|---|---|---|---|---|
+| Airbnb | yes | yes | partner-only | https://www.airbnb.com/host/homes | airbnb.com/help/article/99 (export, import), /help/article/3418 (API programmes) |
+| Vrbo | unknown | unknown | unknown | not found | none loaded (www.vrbo.com answered HTTP 429; help.vrbo.com blocked) |
+| Booking.com | unknown | unknown | partner-only | not found | developers.booking.com/connectivity/docs |
+| Expedia | unknown | unknown | partner-only | not found | developers.expediagroup.com/supply/lodging ("not accepting direct connections from individual properties") |
+| Furnished Finder | unknown | unknown | unknown | not found | none (host blocked) |
+| Swimply | unknown | unknown | unknown | https://swimply.com/become-a-host | swimply.com/become-a-host (no calendar or terms text on it) |
+| Peerspace | unknown | unknown | unknown | not found | none (HTTP 403 from the site) |
+| Neighbor | unknown | unknown | unknown | not found | none (HTTP 403 bot challenge from the site) |
+| SpotHero | unknown | unknown | unknown | https://spothero.com/sell-parking/independent-sellers | spothero.com/legal/terms-of-use (automation rule only) |
+| Sniffspot | unknown | unknown | unknown | not found | none (host blocked) |
+| Hipcamp | unknown | unknown | unknown | https://www.hipcamp.com/en-US/host | hipcamp.com/en-US/host, /terms. The host page says "You can sync your Hipcamp calendar with Airbnb, VRBO, and more", but does not say how or in which direction, so export and import stay unknown |
+| Getmyboat | unknown | unknown | unknown | not found | none (host blocked) |
+| Outdoorsy | unknown | unknown | unknown | not found | none (host blocked) |
+| RVshare | unknown | unknown | unknown | not found | none (host blocked) |
+| Craigslist | unknown | unknown | unknown | not found | none (host blocked) |
+| Facebook Marketplace | unknown | unknown | unknown | not found | none (host blocked) |
+| Direct | no | no | no | n/a | not a website: nothing to link |
+| Other | unknown | unknown | unknown | n/a | not a website: nothing is known |
+
+Automation wording found in terms (verbatim, in the data file): Airbnb ("Do not use bots, crawlers, scrapers, or other automated means to access or collect data..."), SpotHero (bars "data mining, robot, spider, or similar automated or manual data gathering and extraction tools") and Hipcamp (bars "manual or automated software ... spiders, robots, scrapers, crawlers"). These bar automated access to the site; none of them says anything about posting listings by software, so Listing by software stays `unknown` for SpotHero and Hipcamp. No title or description character limit was found on any fetched page (all `null`).
+
+Cells: 16 real sites x 4 key cells (export, import, listing by software, start-listing page) = 64; 9 are confirmed, 55 are `unknown`/not found.
+
+### Not verified, and why
+
+- **Blocked by the network allow-list (proxy answered 403, tunnel refused):** help.vrbo.com, vrbo.com, partner.booking.com, join.booking.com, admin.booking.com, www.booking.com, www.expedia.com, welcome.expediagroup.com, technologypartners.expediagroup.com, integration-central.vrbo.com, www.furnishedfinder.com, furnishedfinder.com, www.sniffspot.com, sniffspot.com, www.getmyboat.com, getmyboat.com, www.outdoorsy.com, outdoorsy.com, rvshare.com, www.rvshare.com, www.craigslist.org, craigslist.org, www.facebook.com, facebook.com, support.hipcamp.com, host.hipcamp.com, help.airbnb.com, help.neighbor.com, help.peerspace.com, help.swimply.com, support.swimply.com, support.spothero.com.
+- **Reachable but refused automated requests by the site itself:** www.vrbo.com (HTTP 429), www.neighbor.com (HTTP 403, "Just a moment..." challenge), www.peerspace.com (HTTP 403 / 502 from the site's front end). Nothing was done to get around this.
+- **Loaded, but no calendar-link or API page located:** Swimply (guessed `/terms`, `/help`, `/legal`, `/tos` returned 404; its help host is blocked), SpotHero (`/faq` returned 404 and its help host is blocked; its "sell parking" pages do not mention calendars), Hipcamp (its host page links help articles on support.hipcamp.com, which is blocked, so no calendar help article could be read).
+- **Vrbo and Expedia listing by software:** the Expedia Group developer hub lists Integration Central for the Vrbo platform, but the Vrbo page itself did not load. Expedia's supply page says it is "not accepting direct connections from individual properties", so Expedia is recorded `partner-only`; Vrbo is left `unknown` because that page does not name Vrbo.
+- **Airbnb title and description limits:** no page stating them was found among the pages fetched.
+- Hosts listed under "Blocked" can be allowed by the owner and this research re-run.

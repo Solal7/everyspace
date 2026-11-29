@@ -187,6 +187,7 @@ async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn
 const SHOTS = process.env.HOST_SHOTS; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `places-${name}.png`), fullPage: true }); };
 const view = (page) => page.locator('main').innerText();
+const expected = (re) => { for (let i = errors.length - 1; i >= 0; i--) if (re.test(errors[i])) errors.splice(i, 1); };
 const goPlaces = async (page) => { await page.click('button[data-tab="places"]'); await page.waitForSelector('button[data-tab="places"][aria-current="page"]'); };
 const posts = (b, table) => b.log.filter((l) => l.method === 'POST' && l.path === `/rest/v1/${table}`).map((l) => JSON.parse(l.body));
 const patches = (b, table) => b.log.filter((l) => l.method === 'PATCH' && l.path === `/rest/v1/${table}`).map((l) => ({ query: l.query, body: JSON.parse(l.body) }));
@@ -357,6 +358,130 @@ try {
     await out.page.goto(PAGE); await out.page.waitForSelector('#authForm');
     check(await out.page.locator('header a.logo').getAttribute('href') === '../' && (await out.page.locator('header a[data-nav=estimate]').innerText()) === 'Estimate a property' && await out.page.locator('[data-pending]').count() === 0, 'signed out: the header leads back to the estimator, and no note is shown without a hand-over');
     await out.context.close();
+  }
+
+  // ---------------------------------------------------------------- 7. the other way in: see what the address could earn first
+  {
+    const b = new Backend(empty()); const { context, page } = await open(b);
+    await page.route((url) => url.pathname.endsWith('/estimate/'), (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>estimator stand-in</title>' })); // only where it leads is checked here
+    await page.goto(PAGE); await page.waitForSelector('.tabs'); await goPlaces(page);
+    await page.click('[data-act=estimatefirst]');
+    check((await page.locator('[data-place-msg]').innerText()) === 'Enter the street address.', 'see-what-it-could-earn needs an address first');
+    await page.fill('#place-address', '12 Elm St'); await page.fill('form[data-form=place] [name=city]', 'Pasadena'); await page.fill('form[data-form=place] [name=postal_code]', '91101');
+    await page.click('[data-act=estimatefirst]'); await page.waitForURL(/\/estimate\/#address=/);
+    check(decodeURIComponent(new URL(page.url()).hash) === '#address=12 Elm St, Pasadena, CA 91101' && b.count('POST', '/rest/v1/properties') === 0, `it opens the estimator for that address and saves nothing (${decodeURIComponent(new URL(page.url()).hash)})`);
+    await context.close();
+  }
+
+  // ---------------------------------------------------------------- 8. the assistant on Today, and one listing prepared for each site
+  {
+    const day = 86400000; const at = (n, h = 20) => { const d = new Date(now + n * day); d.setUTCHours(h, 0, 0, 0); return d.toISOString(); };
+    const data = onePlace();
+    data.channel_listings = [{ id: 'l1', space_id: 's1', channel: 'airbnb', status: 'live', booking_mode: 'request', url: null, created_at: iso(now - 5e9) }];
+    data.calendar_imports = [{ id: 'i1', space_id: 's1', channel: 'airbnb', url: 'https://www.airbnb.com/calendar/ical/1.ics?s=SECRET', last_synced_at: iso(now - 600000), last_status: 'ok', last_error: null, event_count: 1 }];
+    data.calendar_feeds = [{ id: 'f1', space_id: 's1', for_channel: 'airbnb', token: 'a'.repeat(64), last_fetched_at: iso(now - 1e6) }];
+    data.reservations = [{ id: 'r1', space_id: 's1', channel: 'airbnb', kind: 'booking', status: 'confirmed', starts_at: at(40), ends_at: at(42), all_day: true, guest_name: 'Sam', summary: null, payout_cents: null }];
+    const b = new Backend(data); const { context, page } = await open(b);
+    // ideas from this place's estimate, as the hand-over leaves them in this browser
+    await context.addInitScript(() => { try { localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000 }] })); } catch {} });
+    await page.goto(PAGE); await page.waitForSelector('#assistant .item');
+    const advice = await page.locator('#assistant .item').evaluateAll((els) => els.map((e) => [e.dataset.advice, e.querySelector('b').textContent, e.querySelector('.grow').textContent]));
+    check(advice.some(([k, t, d]) => k === 'idea-not-added' && t === 'Add “Garage storage” at Maple House' && /about \$1,200 to \$3,400 a year/.test(d)), `the assistant points at an idea from the estimate that is not a space yet, with the estimate's own range (${JSON.stringify(advice)})`);
+    check(!advice.some(([k, t]) => k === 'idea-not-added' && /Private room/.test(t)), 'an idea that is already a space is not suggested');
+    check(advice.some(([k, t]) => k === 'mostly-open' && /^“Guest room” has 0 booked nights in the next 30\.$/.test(t)), 'it reads the calendar: how booked a connected space is');
+    check(advice.every(([k]) => !['sync-error', 'no-calendar', 'feed-not-read', 'no-site', 'no-space'].includes(k)), 'what “Finish setting up” already lists is not repeated');
+    check(await page.locator('#ask').count() === 0, 'the question box is not shown while it is switched off');
+    await shot(page, 'assistant');
+    // act on the idea: the space is added and its listing opens
+    await page.locator('#assistant .item', { hasText: 'Garage storage' }).locator('button').click();
+    await page.waitForSelector('dialog[open] form[data-form=listing]');
+    const sp = posts(b, 'spaces')[0];
+    check(sp.title === 'Garage storage' && sp.category === 'garage' && sp.property_id === 'p1', `the idea becomes a space (${JSON.stringify(sp)})`);
+    const dialogText = () => page.locator('dialog').innerText();
+    check(/Everyspace cannot post to these sites for you\./.test(await dialogText()) && !/automatic/i.test(await dialogText()), 'the dialog says plainly that Everyspace does not post for you');
+    check(JSON.stringify(await page.locator('dialog .picks').first().locator('.pick').allInnerTexts().then((a) => a.map((t) => t.trim()))) === JSON.stringify(['Neighbor', 'Peerspace', 'Craigslist', 'Facebook Marketplace']), 'sites that suit a garage are offered first');
+    check(/Still to add: a headline, a description, a price\./.test(await page.locator('[data-kit-missing]').innerText()), 'it says what the listing still needs');
+    await page.fill('dialog [name=headline]', 'Dry, lockable garage storage'); await page.fill('dialog [name=description]', 'Half of a clean two-car garage. Ground level, easy to load.');
+    await page.fill('dialog [name=price]', '150'); await page.fill('dialog [name=rules]', 'No fuel or paint\nAccess by appointment');
+    await page.waitForFunction(() => !document.querySelector('[data-kit-missing]') && document.querySelectorAll('.draft').length === 3 && /Access by appointment/.test(document.querySelector('.draft[data-draft=neighbor] [data-kit-description]')?.textContent ?? ''));
+    const nb = page.locator('.draft[data-draft=neighbor]');
+    check((await nb.locator('[data-kit-title]').innerText()) === 'Dry, lockable garage storage' && /Half of a clean two-car garage[\s\S]*Where: Los Angeles, CA[\s\S]*Good to know:\s*- No fuel or paint\s*- Access by appointment/.test(await nb.locator('[data-kit-description]').innerText()), 'each site gets the title and a description built from what was typed, with the city and never the street');
+    check(!/1 Maple St/.test(await dialogText()) && /\$150 per month/.test(await nb.innerText()), 'the street address is not in any version; the price is shown the way it was entered');
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    await nb.locator('button', { hasText: 'Copy title' }).click();
+    check(/^(Copied\.|Selected\. Copy it from here\.)$/.test(await toastText(page)), 'Copy puts the text on the clipboard (or selects it and says so), and the note shows above the dialog');
+    await page.evaluate(() => document.querySelector('.toast')?.remove());
+    await nb.locator('[data-listing-url]').fill('not a link'); await nb.locator('[data-act=marklisted]').click();
+    check(/does not look right/.test(await toastText(page)) && b.count('POST', '/rest/v1/channel_listings') === 0, 'a listing web address that is not one is refused');
+    await page.evaluate(() => document.querySelector('.toast')?.remove());
+    await nb.locator('[data-listing-url]').fill('https://www.neighbor.com/storage/123'); await nb.locator('[data-act=marklisted]').click();
+    await page.waitForSelector('.draft[data-draft=neighbor] .chip.ok');
+    const listing = posts(b, 'channel_listings')[0]; const feed = posts(b, 'calendar_feeds')[0];
+    check(listing.channel === 'neighbor' && listing.status === 'live' && listing.booking_mode === 'request' && listing.url === 'https://www.neighbor.com/storage/123' && feed.for_channel === 'neighbor', `“I posted it” records the site on the space with its web address and makes its Everyspace link (${JSON.stringify(listing)})`);
+    await shot(page, 'listing-kit');
+    check(await hscroll(page) <= 0, 'the listing dialog does not scroll sideways');
+    await page.click('dialog [data-act=close]'); await page.waitForSelector('dialog:not([open])', { state: 'attached' });
+    const newSpace = b.db.spaces.find((x) => x.title === 'Garage storage');
+    check(/Neighbor/.test(await page.locator(`#space-${newSpace.id}`).innerText()), 'back on Places the space shows the site, ready for its calendar');
+    // the draft is kept in this browser, and reopening shows it
+    await page.locator(`#space-${newSpace.id} [data-act=listspace]`).click(); await page.waitForSelector('dialog[open] form[data-form=listing]');
+    check(await page.locator('dialog [name=headline]').inputValue() === 'Dry, lockable garage storage' && await page.locator('dialog .pick', { hasText: 'Neighbor' }).count() === 0, 'reopening shows the draft; a site the space is already on is not offered again');
+    await page.click('dialog [data-act=close]');
+    // adding a site says what connecting means for that site
+    await page.locator(`#space-${newSpace.id} [data-act=addsite]`).click(); await page.waitForSelector('dialog[open] #siteCap');
+    const cap1 = await page.locator('#siteCap').innerText();
+    await page.selectOption('dialog select[name=channel]', 'craigslist');
+    const cap2 = await page.locator('#siteCap').innerText();
+    check(/Airbnb/.test(cap1) && /Craigslist/.test(cap2) && cap1 !== cap2, `the add-a-site dialog says what that site's calendar can do (“${cap1}” / “${cap2}”)`);
+    await context.close();
+    // phone
+    const ph = await open(new Backend(data), { viewport: { width: 390, height: 844 } });
+    await ph.page.goto(PAGE); await ph.page.waitForSelector('#assistant'); check(await hscroll(ph.page) <= 0, 'phone: Today with the assistant does not scroll sideways');
+    await goPlaces(ph.page); await ph.page.click('#space-s1 [data-act=listspace]'); await ph.page.waitForSelector('dialog[open] form[data-form=listing]');
+    check(await ph.page.evaluate(() => { const d = document.querySelector('dialog').getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth; }) && await hscroll(ph.page) <= 0, 'phone: the listing dialog fits the screen');
+    await ph.context.close();
+  }
+
+  // ---------------------------------------------------------------- 9. ideas travel with the hand-over and stay with the place
+  {
+    const b = new Backend(onePlace()); const { context, page } = await open(b);
+    const withIdeas = `${HANDOFF}&ideas=${encodeURIComponent('backyard:Backyard:249700:700100|private_room:Private room:434400:1218000|garden_plot:Garden bed space:11500:32200|garage_storage:Garage storage:120000:340000|bad key:x:1:2|pool:Pool:abc:5')}`;
+    await page.goto(PAGE + withIdeas); await page.waitForSelector('dialog[open] [data-from-estimate]');
+    await page.click('dialog [type=submit]'); await page.waitForSelector('dialog:not([open])', { state: 'attached' });
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('everyspace.ideas')));
+    const placeId = b.db.properties[1].id;
+    check(JSON.stringify(Object.keys(kept)) === JSON.stringify([placeId]) && JSON.stringify(kept[placeId].map((x) => [x.key, x.lowCents, x.highCents])) === JSON.stringify([['backyard', 249700, 700100], ['private_room', 434400, 1218000], ['garden_plot', 11500, 32200], ['garage_storage', 120000, 340000], ['pool', null, 5]]), `the estimate's ideas are kept for that place in this browser; junk is dropped (${JSON.stringify(kept)})`);
+    await page.click('button[data-tab="today"]'); await page.waitForSelector('#assistant .item');
+    const titles = await page.locator('#assistant .item b').allInnerTexts();
+    check(JSON.stringify(titles.filter((t) => t.startsWith('Add “')).sort()) === JSON.stringify(['Add “Garage storage” at 1829 South Cochran Avenue', 'Add “Pool” at 1829 South Cochran Avenue']), `only the ideas that were not added are suggested (${JSON.stringify(titles)})`);
+    // removing the place forgets its ideas
+    await goPlaces(page); page.once('dialog', (d) => d.accept()); await page.click(`#place-${placeId} [data-act=delplace]`); await page.waitForFunction((id) => !document.getElementById(`place-${id}`), placeId);
+    check(JSON.stringify(await page.evaluate(() => JSON.parse(localStorage.getItem('everyspace.ideas')))) === '{}', 'removing a place forgets its ideas');
+    await context.close();
+  }
+
+  // ---------------------------------------------------------------- 10. questions in the host's own words: only when switched on
+  {
+    const b = new Backend(onePlace());
+    const asked = [];
+    b.fn.assistant = async (body) => { asked.push(body); return asked.length === 1 ? { body: { answer: 'Your guest room has no bookings in the next 30 nights.', model: 'm', usage: { input_tokens: 1, output_tokens: 1 } } } : { status: 503, body: { error: 'assistant_not_configured' } }; };
+    const { context, page } = await open(b);
+    await context.addInitScript(() => { window.EVERYSPACE_FLAGS = { assistantChat: true }; });
+    await page.goto(PAGE); await page.waitForSelector('#ask form');
+    check(/It has no market prices and cannot change anything on other sites\./.test(await page.locator('#ask').innerText()), 'switched on: the box says what the assistant reads and what it cannot do');
+    await page.fill('#ask input', 'When is my guest room free?'); await page.click('#ask button[type=submit]');
+    await page.waitForFunction(() => document.querySelectorAll('#ask .ask-turns p').length === 2);
+    check(JSON.stringify(await page.locator('#ask .ask-turns p').allInnerTexts()) === JSON.stringify(['When is my guest room free?', 'Your guest room has no bookings in the next 30 nights.']), 'a question is sent and its answer shown');
+    check(JSON.stringify(asked[0]) === JSON.stringify({ question: 'When is my guest room free?', history: [] }), `only the question and the earlier turns are sent (${JSON.stringify(asked[0])})`);
+    await page.fill('#ask input', 'And the pool?'); await page.click('#ask button[type=submit]');
+    await page.waitForFunction(() => !document.getElementById('ask'));
+    check(asked[1].history.length === 2 && /aren.t switched on yet/.test(await toastText(page)), 'if the server side is not set up, the box goes away and says so once');
+    expected(/status of 503/);
+    await context.close();
+    const off = new Backend(onePlace()); const o = await open(off);
+    await o.page.goto(PAGE); await o.page.waitForSelector('#assistant');
+    check(await o.page.locator('#ask').count() === 0 && off.log.every((l) => !l.path.includes('/functions/v1/assistant')), 'switched off (as on the live site today): no box and no request');
+    await o.context.close();
   }
 
   check(errors.length === 0, `zero console errors and unhandled rejections${errors.length ? ': ' + errors.join(' | ') : ''}`);
