@@ -420,10 +420,13 @@ try {
     check((await p.locator('[data-setup-progress]').innerText()) === '0 of 1 done' && await p.locator('.progress').getAttribute('aria-valuemax') === '1', 'setup progress starts at 0 of 1: adding a place');
     await pick(p, 'arriving'); await shot(p, 'today-empty-1280');
     await goTab(p, 'calendar'); check(await p.locator('main .blank svg.art').count() === 1 && await p.locator('#month').count() === 0 && (await p.locator('main [data-tab=places]').innerText()) === 'Go to Listings', 'empty account: Calendar shows a drawing and a button to Listings, no grid');
-    await goTab(p, 'places'); check(await p.locator('main svg.art').count() === 1 && (await p.locator('main h1').innerText()) === 'Listings' && await p.locator('form[data-form=place]').count() === 1, 'empty account: Listings shows a drawing beside the unchanged add-a-place form');
+    // Adding a place is now the "Add a property" panel; its lookup is replaced by a stand-in that finds nothing (the page's test seam), so nothing outside is asked.
+    await p.evaluate(() => { window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), scanProperty: async (address) => ({ ok: false, needsUnit: null, address, parts: {}, type: null, facts: [], ideas: [] }) }; });
+    await goTab(p, 'places'); await p.waitForSelector('[data-add-slot] .ap input[name=address]');
+    check(await p.locator('main svg.art').count() === 1 && (await p.locator('main h1').innerText()) === 'Listings' && await p.locator('[data-add-slot] .ap').count() === 1, 'empty account: Listings shows a drawing beside the add-a-place panel');
     await shot(p, 'listings-empty-1280');
-    await p.fill('#place-address', '12 Elm St'); await p.locator('.pick', { hasText: 'Pool' }).click(); await p.click('form[data-form=place] button[type=submit]'); await p.waitForSelector('.toast.done svg');
-    check(/^Place added with 1 space\./.test(await p.locator('.toast').textContent()) && (await p.locator('.lcard .lstatus').innerText()) === 'Not listed yet', 'adding the first place ends with the check, and its space shows as a card that is not listed yet');
+    await p.fill('[data-add-slot] input[name=address]', '12 Elm St'); await p.click('[data-add-slot] [data-ap=scan]'); await p.locator('[data-add-slot] [data-kind=pool]').check(); await p.click('[data-add-slot] [data-ap=add]'); await p.waitForSelector('.toast.done svg');
+    check(/^Property added with 1 space\./.test(await p.locator('.toast').textContent()) && (await p.locator('.lcard .lstatus').innerText()) === 'Not listed yet', 'adding the first place ends with the check, and its space shows as a card that is not listed yet');
     await goTab(p, 'today'); check((await p.locator('[data-setup-progress]').innerText()) === '1 of 2 done', 'setup progress moves to 1 of 2 once the place exists');
     await em.context.close();
     // reduced motion: the same note, with no movement

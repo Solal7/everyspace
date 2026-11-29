@@ -1,7 +1,9 @@
 // Host Console: adding and editing places e2e with a fully mocked backend. Never touches a real Supabase project:
 // every request to *.supabase.co is answered by the in-test Backend below, and anything unknown is aborted and fails the run.
-// Covers: the add-a-place form (address suggestions, parts of the address, what is rented there), editing a place and a
-// space, the quick "what do you rent here" buttons, the place handed over from the estimator, and the header links.
+// Covers: the "Add a property" panel as the page mounts it (on the page for a first place, in the dialog, and for a place handed
+// over from the estimator), what it saves to which table, the panel surviving a redraw, the plain form that takes its place when
+// the panel cannot be loaded, editing a place and a space, the quick "what do you rent here" buttons, and the header links.
+// The lookup is a stand-in inside the test page (FAKE_SCAN below); one section runs the page's own lookup against services that all answer 503.
 // Run: node tests/host-places.e2e.mjs
 import http from 'node:http';
 import fs from 'node:fs';
@@ -98,7 +100,7 @@ class Backend {
     if (rm) {
       if (this.jwtExpired) return json(401, { code: 'PGRST301', message: 'JWT expired' });
       if (this.restDown) return json(this.restDown, { message: 'upstream unavailable', code: 'XX000' });
-      const t = rm[1]; const f = this.fail[`${method} ${t}`]; if (f) return json(f.status ?? 500, { message: f.message ?? 'boom', code: f.code });
+      const t = rm[1]; const f0 = this.fail[`${method} ${t}`]; const f = typeof f0 === 'function' ? f0(req.postDataJSON?.() ?? {}) : f0; if (f) return json(f.status ?? 500, { message: f.message ?? 'boom', code: f.code });
       if (p.includes('/rpc/')) { if (t === 'dismiss_alert') { const id = req.postDataJSON().p_alert; this.db.booking_alerts = (this.db.booking_alerts ?? []).filter((a) => a.id !== id); return json(200, true); } return json(404, { message: 'function not found' }); }
       if (!(t in this.db)) return json(404, { message: `relation "${t}" does not exist`, code: '42P01' });
       const rows = this.db[t]; const match = (r) => [...u.searchParams].every(([k, v]) => {
@@ -147,6 +149,7 @@ async function wire(context, backend, seen) {
     const u = new URL(route.request().url());
     if (u.hostname.endsWith('.supabase.co')) { seen.supabase++; return backend.handle(route); }
     if (u.hostname === 'cdn.jsdelivr.net' && u.pathname.includes('@supabase/supabase-js')) { if (seen.blockCdn) return route.abort(); return route.fulfill({ contentType: 'application/javascript', body: STUB }); }
+    if (seen.lookup) { seen.lookup.push(u.hostname); return route.fulfill({ status: 503, contentType: 'application/json', headers: CORS_H, body: '{}' }); } // the section that runs the page's own lookup
     if (u.hostname === 'public.gis.lacounty.gov' && u.pathname.includes('CAMS_Locator')) { // the address suggestions and their check
       seen.county.push(u.pathname.split('/').pop() + ':' + (u.searchParams.get('text') ?? u.searchParams.get('Single Line Input')));
       const body = u.pathname.endsWith('/suggest') ? { suggestions: seen.suggest(u.searchParams.get('text') ?? '').map((text) => ({ text })) } : { candidates: seen.candidates(u.searchParams.get('Single Line Input') ?? '') };
@@ -170,17 +173,44 @@ const onePlace = () => ({ ...empty(),
   properties: [{ id: 'p1', title: 'Maple House', address: '1 Maple St', city: 'Los Angeles', state: 'CA', postal_code: '90001', timezone: 'America/Los_Angeles', created_at: iso(now - 9e9) }],
   spaces: [{ id: 's1', property_id: 'p1', parent_space_id: null, category: 'private_room', title: 'Guest room', quantity: 1, created_at: iso(now - 8e9) }] });
 
+// The lookup is replaced by this fake in every test page (window.EVERYSPACE_FLAGS.scanProperty, the page's own test seam), so no
+// test here looks up a real address. window.__scan records the calls; __scan.hold() makes the next answers wait for __scan.release().
+const FAKE_SCAN = () => {
+  const split = (t) => { const m = /^(.*?),\s*([^,]+?),\s*([A-Za-z]{2})\b,?\s*(\d{5})?\s*$/.exec(t); return m ? { street: m[1].trim(), city: m[2].trim(), state: m[3].toUpperCase(), zip: m[4] ?? null } : { street: t, city: null, state: null, zip: null }; };
+  const X = window.__scan = { calls: [], gate: null, release: () => {} };
+  X.hold = () => { X.gate = new Promise((r) => { X.release = () => { X.gate = null; r(); }; }); };
+  const idea = (key, label, easy, lowCents, highCents) => ({ key, label, basis: easy ? 'existing' : 'permit', easy, lowCents, highCents, why: '' });
+  const fact = (key, label, text) => ({ key, label, value: null, unit: null, text, tag: 'record', source: 'test' });
+  const HOUSE = [idea('entire_home', 'Whole home', true, 2400000, 5200000), idea('private_room', 'Private room', true, 434400, 1218000), idea('pool', 'Pool by the hour', true, 400000, 1250000),
+    idea('parking_spot', 'Driveway parking', true, 60000, 180000), idea('adu', 'Guest house', false, 1800000, 3600000)];
+  const COCHRAN = [idea('backyard', 'Backyard', true, 249700, 700100), idea('private_room', 'Private room', true, 434400, 1218000), idea('parking_spot', 'Driveway parking', true, 60000, 180000),
+    idea('garden_plot', 'Garden bed space', false, 11500, 32200), idea('pool', 'Pool', true, null, 5)];
+  const EVIL = [idea('pool', '<b>Pool</b><img src=x onerror=window.__x=2>', true, 400000, 1250000), idea('backyard', 'Backyard', true, 249700, 700100), idea('parking_spot', 'Driveway parking', true, 60000, 180000)];
+  window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), scanProperty: async (address, opts = {}) => {
+    X.calls.push({ address, picked: opts.picked ?? null, unit: opts.unit ?? null });
+    opts.onProgress?.({ key: 'address', label: 'Finding the address', done: false });
+    if (X.gate) await X.gate;
+    opts.onProgress?.({ key: 'address', label: 'Finding the address', done: true });
+    if (/nowhere/i.test(address)) return { ok: false, needsUnit: null, address, parts: split(address), type: null, facts: [], ideas: [] };
+    const evil = address.includes('<');
+    return { ok: true, needsUnit: null, address, parts: split(address), type: 'house',
+      facts: [fact('lot_area_sqft', 'Lot size', evil ? '<i>6,200</i> sq ft<img src=x onerror=window.__x=3>' : '6,200 sq ft'), fact('bedrooms', 'Bedrooms', '3')],
+      ideas: evil ? EVIL : /cochran/i.test(address) ? COCHRAN : HOUSE };
+  } };
+};
+
 const { server, base } = await startServer();
 const PAGE = `${base}/everyspace/host/`;
 const errors = [];
 const CORBIN = '5741 Corbin Avenue';
-const seen = { supabase: 0, other: [], blockCdn: false, county: [],
+const seen = { supabase: 0, other: [], blockCdn: false, county: [], lookup: null,
   suggest: (q) => (/^5741/.test(q) ? [`${CORBIN}, Chatsworth, CA`, `${CORBIN}, Los Angeles, CA`] : []),
   candidates: (street) => (street === CORBIN ? [{ address: `${CORBIN}, Los Angeles, CA, 91356`, score: 100, location: { x: -118.56, y: 34.17 } }, { address: `${CORBIN}, Tarzana, CA, 91356`, score: 100, location: { x: -118.56, y: 34.17 } }] : []) };
 const browser = await launchBrowser();
 const session = JSON.stringify({ access_token: 'mock-token', refresh_token: 'r', user: { id: U, email: EMAIL } });
-async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn = true } = {}) {
+async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn = true, fake = true } = {}) {
   const context = await browser.newContext({ viewport }); await wire(context, backend, seen);
+  if (fake) await context.addInitScript(FAKE_SCAN);
   if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', s); } catch {} }, session);
   const page = await context.newPage(); watch(page, errors); return { context, page };
 }
@@ -193,85 +223,192 @@ const posts = (b, table) => b.log.filter((l) => l.method === 'POST' && l.path ==
 const patches = (b, table) => b.log.filter((l) => l.method === 'PATCH' && l.path === `/rest/v1/${table}`).map((l) => ({ query: l.query, body: JSON.parse(l.body) }));
 const toastText = async (page) => { await page.waitForSelector('.toast'); return page.locator('.toast').innerText(); };
 const HANDOFF = `#add=1&address=${encodeURIComponent('1829 South Cochran Avenue, Los Angeles, CA, 90019')}&spaces=${encodeURIComponent('backyard:Backyard|private_room:Private room|garden_plot:Garden bed space')}`;
+const COCHRAN = '1829 South Cochran Avenue, Los Angeles, CA 90019';
+// ---- the "Add a property" panel (host/add-property.js) as the page mounts it
+const heading = (page, text, scope = '') => page.waitForFunction(([t, s]) => document.querySelector(`${s} .ap [data-ap="heading"]`)?.textContent === t, [text, scope]);
+const found = (page, scope = '') => heading(page, "Here's what we found", scope);
+const scans = (page) => page.evaluate(() => window.__scan.calls);
+const ticked = (page) => page.locator('.ap [data-ap=idea]:has(input:checked) .ap-idea-name').allInnerTexts();
+const linkRows = (page) => page.locator('.ap [data-ap=link]').evaluateAll((els) => els.map((li) => [li.dataset.state, li.dataset.channel ?? null, li.querySelector('select')?.value ?? null]));
+// the dialog is closed and its `close` event (which ends the panel and drops a handed-over place) has been handled
+const closed = async (page) => { await page.waitForSelector('dialog:not([open])', { state: 'attached' }); await page.evaluate(() => new Promise((r) => setTimeout(r, 30))); };
+const noToast = (page) => page.evaluate(() => document.querySelector('.toast')?.remove());
+// one minute passes on the page's clock: true when the background refresh ran (it reads every table again)
+const minute = async (page, b) => {
+  const n = b.count('GET', '/rest/v1/earnings_ledger'); await page.clock.fastForward(125000);
+  for (let i = 0; i < 30 && b.count('GET', '/rest/v1/earnings_ledger') === n; i++) await page.waitForTimeout(50);
+  await page.waitForTimeout(250); return b.count('GET', '/rest/v1/earnings_ledger') > n;
+};
 
 try {
-  // ---------------------------------------------------------------- 1. first place: suggestions fill the address parts; ticked spaces are added with it
+  // ---------------------------------------------------------------- 1. first place: the panel is on the page; address, scan, ticks and links are saved with one button
   {
-    const b = new Backend(empty()); const { context, page } = await open(b);
-    await page.goto(PAGE); await page.waitForSelector('.tabs'); await goPlaces(page);
-    check(/Add your first place/.test(await view(page)) && await page.locator('form[data-form=place] #place-address').count() === 1, 'empty account: the add-a-place form is on the page');
-    check(await page.locator('form[data-form=place] [data-act=close]').count() === 0, 'the first-place form has no Cancel (there is nothing to go back to)');
-    check(await page.locator('.pick input[type=checkbox]').count() === 9 && await page.locator('.pick input:checked').count() === 0, 'nine kinds of space are offered, none ticked');
-    await page.locator('#place-address').pressSequentially('5741 Corbin', { delay: 15 });
+    const b = new Backend(empty()); const syncs = []; b.fn['calendar-sync'] = async (body) => { syncs.push(body); return { body: { synced: 1, results: [{ ok: true }] } }; };
+    const { context, page } = await open(b);
+    const asked = []; page.on('request', (r) => asked.push(new URL(r.url()).pathname));
+    const mods = () => asked.filter((p) => /\/(host\/add-property\.js|estimate\/quick-scan\.js|estimate\/address-suggest\.js)$/.test(p));
+    await page.goto(PAGE); await page.waitForSelector('.tabs'); await page.waitForSelector('#assistant');
+    check(mods().length === 0 && asked.some((p) => p.endsWith('/host/add-property.css')), `on load the panel's styles are linked and none of its scripts is asked for (${mods()})`);
+    await goPlaces(page); await page.waitForSelector('[data-add-slot] .ap input[name=address]');
+    check(mods().length === 3, `opening Listings on an empty account loads the panel, the lookup and the suggestions, each once (${mods()})`);
+    check(/Add your first place/.test(await view(page)) && await page.locator('form[data-form=place]').count() === 0, 'empty account: the add panel is on the page, in place of the old form');
+    check(await page.locator('.ap [data-ap=cancel]').count() === 0 && await page.locator('[data-act=estimatefirst]').count() === 0, 'the first-place panel has no Cancel (there is nothing to go back to), and no “See what it could earn first”');
+    check(seen.county.length === 0 && seen.other.length === 0 && (await scans(page)).length === 0, 'nothing is looked up before the host types');
+    const addr = page.locator('[data-add-slot] input[name=address]');
+    await addr.pressSequentially('5741 Corbin', { delay: 15 });
     await page.waitForSelector('[role="option"]');
-    check(JSON.stringify(await page.locator('[role="option"]').allInnerTexts()) === JSON.stringify([`${CORBIN}, Los Angeles, CA 91356`, `${CORBIN}, Tarzana, CA 91356`]), 'the address field offers the checked county suggestions');
+    check(JSON.stringify(await page.locator('[role="option"]').allInnerTexts()) === JSON.stringify([`${CORBIN}, Los Angeles, CA 91356`, `${CORBIN}, Tarzana, CA 91356`]), `the address box offers the checked county suggestions (${JSON.stringify(await page.locator('[role="option"]').allInnerTexts())})`);
     await page.locator('[role="option"]').first().click();
-    const f = (n) => page.locator(`form[data-form=place] [name="${n}"]`).inputValue();
-    check(await f('address') === CORBIN && await f('city') === 'Los Angeles' && await f('state') === 'CA' && await f('postal_code') === '91356' && await f('timezone') === 'America/Los_Angeles', 'choosing one fills street, city, state, ZIP and time zone');
-    check(b.count('POST', '/rest/v1/properties') === 0, 'choosing a suggestion saves nothing');
-    await page.locator('.pick', { hasText: 'Whole home' }).click(); await page.locator('.pick', { hasText: /^\s*Room\s*$/ }).click(); await page.locator('.pick', { hasText: 'Pool' }).click();
-    await shot(page, 'first-place-form');
-    await page.click('form[data-form=place] button[type=submit]');
+    check(await addr.inputValue() === `${CORBIN}, Los Angeles, CA 91356` && (await scans(page)).length === 0 && b.count('POST', '/rest/v1/properties') === 0, 'choosing a suggestion fills the box; nothing is scanned or saved yet');
+    await page.click('.ap [data-ap=scan]'); await found(page);
+    check(JSON.stringify((await scans(page)).map((c) => c.address)) === JSON.stringify([`${CORBIN}, Los Angeles, CA 91356`]), 'pressing “Scan my property” looks that address up once');
+    check(await page.locator('.ap [data-ap=fact]').count() === 2 && await page.locator('.ap [data-ap=idea]').count() === 5 && (await ticked(page)).length === 0, 'what the scan found is shown, and nothing starts ticked');
+    for (const k of ['entire_home', 'private_room', 'pool']) await page.locator(`.ap [data-idea=${k}]`).check();
+    const ICAL = 'https://www.airbnb.com/calendar/ical/12345.ics?s=abc';
+    await page.locator('.ap [data-ap=paste]').fill(['https://www.airbnb.com/rooms/12345', ICAL, 'https://www.airbnb.com/rooms/99999', 'https://swimply.com/pooldetails/777', 'not a link', 'https://www.vrbo.com/555'].join('\n'));
+    check(JSON.stringify(await linkRows(page)) === JSON.stringify([['listing', 'airbnb', 'idea:entire_home'], ['calendar', 'airbnb', 'idea:entire_home'], ['listing', 'airbnb', 'idea:entire_home'], ['listing', 'swimply', 'idea:pool'], ['ignored', null, null], ['listing', 'vrbo', 'idea:entire_home']]), `each pasted link is recognised and pointed at a ticked space (${JSON.stringify(await linkRows(page))})`);
+    check((await page.locator('.ap [data-ap=summary]').innerText()) === '3 spaces and 3 sites will be added', 'the panel says what will be added');
+    check(['properties', 'spaces', 'channel_listings', 'calendar_feeds', 'calendar_imports'].every((t) => b.count('POST', `/rest/v1/${t}`) === 0) && syncs.length === 0, 'nothing is saved before “Add property”');
+    await shot(page, 'first-place-panel');
+    await page.click('.ap [data-ap=add]');
     const toast = await toastText(page);
-    check(/Place added with 3 spaces\. Now add the sites each one is listed on\./.test(toast), `the toast says what was added (${toast})`);
-    const [place] = posts(b, 'properties');
-    check(place.host_id === U && place.title === CORBIN && place.address === CORBIN && place.city === 'Los Angeles' && place.state === 'CA' && place.postal_code === '91356' && place.timezone === 'America/Los_Angeles', `the place is saved with its parts; the name defaults to the street (${JSON.stringify(place)})`);
-    const sp = posts(b, 'spaces'); const home = b.db.spaces.find((s) => s.category === 'entire_home');
-    check(sp.length === 3 && sp[0].category === 'entire_home' && sp.every((s) => s.property_id === b.db.properties[0].id && s.quantity === 1), 'three spaces are saved for that place, the whole home first');
-    check(sp.find((s) => s.category === 'private_room').parent_space_id === home.id && sp.find((s) => s.category === 'pool').parent_space_id === null, 'the room sits inside the whole home; the pool does not');
-    const card = page.locator(`#place-${b.db.properties[0].id}`);
-    check((await card.locator('[data-place-address]').innerText()) === `${CORBIN}, Los Angeles, CA 91356`, 'the place card shows the whole address');
-    check(await card.locator('a[data-earn]').getAttribute('href') === `../estimate/#address=${encodeURIComponent(`${CORBIN}, Los Angeles, CA 91356`)}`, 'the place links to its estimate');
+    check(toast === 'Property added with 3 spaces and 3 sites.' && await page.locator('.toast.done svg').count() === 1, `the note counts what was added (${toast})`);
+    const [place] = posts(b, 'properties'); const placeId = b.db.properties[0].id;
+    check(posts(b, 'properties').length === 1 && JSON.stringify(place) === JSON.stringify({ host_id: U, title: CORBIN, address: CORBIN, city: 'Los Angeles', state: 'CA', postal_code: '91356', timezone: 'America/Los_Angeles' }), `the place is saved with its parts; the name is the street (${JSON.stringify(place)})`);
+    const sp = posts(b, 'spaces'); const id = (cat) => b.db.spaces.find((s) => s.category === cat).id;
+    check(JSON.stringify(sp.map((s) => [s.category, s.title])) === JSON.stringify([['entire_home', 'Whole home'], ['private_room', 'Private room'], ['pool', 'Pool by the hour']]) && sp.every((s) => s.property_id === placeId && s.quantity === 1), 'three spaces are saved for that place, the whole home first');
+    check(sp[1].parent_space_id === id('entire_home') && sp[0].parent_space_id === null && sp[2].parent_space_id === null, 'the room sits inside the whole home; the pool does not');
+    const ls = posts(b, 'channel_listings');
+    check(JSON.stringify(ls) === JSON.stringify([{ space_id: id('entire_home'), channel: 'airbnb', status: 'live', booking_mode: 'request', url: 'https://www.airbnb.com/rooms/12345' }, { space_id: id('pool'), channel: 'swimply', status: 'live', booking_mode: 'request', url: 'https://swimply.com/pooldetails/777' }, { space_id: id('entire_home'), channel: 'vrbo', status: 'live', booking_mode: 'request', url: 'https://www.vrbo.com/555' }]), `the first link for a space and site adds the site, with the listing's address (${JSON.stringify(ls)})`);
+    check(JSON.stringify(posts(b, 'calendar_feeds')) === JSON.stringify([{ space_id: id('entire_home'), for_channel: 'airbnb' }, { space_id: id('pool'), for_channel: 'swimply' }, { space_id: id('entire_home'), for_channel: 'vrbo' }]), 'each added site gets its Everyspace calendar link');
+    const lp = patches(b, 'channel_listings');
+    check(lp.length === 1 && lp[0].query.includes(`space_id=eq.${id('entire_home')}`) && lp[0].query.includes('channel=eq.airbnb') && JSON.stringify(lp[0].body) === JSON.stringify({ url: 'https://www.airbnb.com/rooms/99999' }), `a later listing link for the same space and site updates its address (${JSON.stringify(lp)})`);
+    const imp = b.log.filter((l) => l.method === 'POST' && l.path === '/rest/v1/calendar_imports');
+    check(imp.length === 1 && imp[0].query.includes('on_conflict=space_id%2Cchannel') && JSON.stringify(JSON.parse(imp[0].body)) === JSON.stringify({ space_id: id('entire_home'), channel: 'airbnb', url: ICAL }), `the calendar link is saved for its space and site (${imp.map((l) => l.query + l.body)})`);
+    check(JSON.stringify(syncs) === JSON.stringify([{ space_id: id('entire_home') }]), `the calendar that was connected is read once, for its space only (${JSON.stringify(syncs)})`);
+    const card = page.locator(`#place-${placeId}`);
+    check(await page.locator('[data-add-slot]').count() === 0 && (await card.locator('[data-place-address]').innerText()) === `${CORBIN}, Los Angeles, CA 91356`, 'the panel gives way to the place card, which shows the whole address');
+    check(await card.locator('a[data-earn]').getAttribute('href') === `../estimate/#address=${encodeURIComponent(`${CORBIN}, Los Angeles, CA 91356`)}`, 'the place still links to its estimate');
     check(await card.locator('h3').count() === 3 && await card.locator('[data-act=editspace]').count() === 3, 'each space is listed with an Edit button');
-    await shot(page, 'after-add');
+    check(/Listed on Airbnb and Vrbo/.test(await page.locator(`#space-${id('entire_home')} .lstatus`).innerText()) && /Listed on Swimply/.test(await page.locator(`#space-${id('pool')} .lstatus`).innerText()) && await page.locator(`#space-${id('entire_home')} form[data-form=import] input`).first().inputValue() === ICAL, 'each space shows the sites it was added with, and the calendar link that was pasted');
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('everyspace.ideas')));
+    check(JSON.stringify(kept) === JSON.stringify({ [placeId]: [{ key: 'entire_home', label: 'Whole home', lowCents: 2400000, highCents: 5200000 }, { key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'pool', label: 'Pool by the hour', lowCents: 400000, highCents: 1250000 }, { key: 'parking_spot', label: 'Driveway parking', lowCents: 60000, highCents: 180000 }, { key: 'adu', label: 'Guest house', lowCents: 1800000, highCents: 3600000 }] }), `the scan's ideas are kept for that place in this browser (${JSON.stringify(kept)})`);
+    await page.evaluate(() => scrollTo(0, 0)); await shot(page, 'listings-after-add');
     await context.close();
   }
 
-  // ---------------------------------------------------------------- 2. another place by dialog: a typed whole address is split; no spaces ticked -> quick buttons
+  // ---------------------------------------------------------------- 1b. the panel on the page survives the page redrawing itself
+  {
+    const b = new Backend(empty()); const { context, page } = await open(b); await page.clock.install();
+    await page.goto(PAGE); await page.waitForSelector('.tabs'); await page.waitForSelector('#assistant'); await goPlaces(page);
+    await page.waitForSelector('[data-add-slot] .ap input[name=address]');
+    const mark = () => page.evaluate(() => { document.querySelector('[data-add-slot] .ap').__kept = 'same'; document.querySelector('main h1').__old = true; });
+    const same = () => page.evaluate(() => document.querySelector('#app [data-add-slot] .ap')?.__kept === 'same');
+    const redrawn = () => page.evaluate(() => document.querySelector('main h1').__old === undefined);
+    await page.evaluate(() => window.__scan.hold()); await mark();
+    await page.fill('[data-add-slot] input[name=address]', '12 Elm St, Pasadena, CA 91101'); await page.click('.ap [data-ap=scan]'); await heading(page, 'Scanning your property');
+    check(await minute(page, b) && await redrawn() && await same() && (await page.locator('.ap [data-ap=heading]').innerText()) === 'Scanning your property' && await page.locator('.ap [data-ap=stages] li').count() === 1, 'a redraw during a scan puts the same panel back, still scanning');
+    await page.evaluate(() => window.__scan.release()); await found(page);
+    check((await scans(page)).length === 1 && await same(), 'the scan that was running finishes in that panel; it is not started again');
+    await page.locator('.ap [data-idea=parking_spot]').check(); await page.locator('.ap [data-ap=more] summary').click(); await page.locator('.ap [data-idea=adu]').check();
+    await page.locator('.ap [data-ap=paste]').fill('https://www.airbnb.com/rooms/1\nmy own notes'); await page.locator('.ap [data-ap=link-space]').selectOption('new:studio');
+    const state = () => page.evaluate(() => ({ ticks: [...document.querySelectorAll('.ap [data-idea]')].filter((i) => i.checked).map((i) => i.dataset.idea), text: document.querySelector('.ap [data-ap=paste]').value,
+      rows: [...document.querySelectorAll('.ap [data-ap=link]')].map((li) => [li.dataset.state, li.querySelector('select')?.value ?? null]), more: document.querySelector('.ap [data-ap=more]').open, summary: document.querySelector('.ap [data-ap=summary]').textContent }));
+    const before = JSON.stringify(await state());
+    await page.locator('.ap [data-ap=paste]').focus();
+    check(!(await minute(page, b)), 'the background refresh waits while the caret is in the links box');
+    await page.locator('.ap [data-idea=pool]').focus(); await mark();
+    check(await minute(page, b) && await redrawn() && await same(), 'the minute refresh redraws the page and puts the same panel back');
+    check(JSON.stringify(await state()) === before && before === JSON.stringify({ ticks: ['parking_spot', 'adu'], text: 'https://www.airbnb.com/rooms/1\nmy own notes', rows: [['listing', 'new:studio'], ['ignored', null]], more: true, summary: '3 spaces and 1 site will be added' }), `the ticks, the pasted text, the link rows and the chosen space are all as they were (${JSON.stringify(await state())})`);
+    check(await page.evaluate(() => document.activeElement?.dataset.idea) === 'pool', 'the keyboard focus is back where it was');
+    await mark(); await page.evaluate(() => render()); // any other redraw (a helper module arriving, a note's follow-up) goes the same way
+    check(await redrawn() && await same() && JSON.stringify(await state()) === before, 'a redraw from anywhere else in the page keeps it too');
+    await page.click('button[data-tab="today"]'); await page.waitForSelector('button[data-tab="today"][aria-current="page"]'); await goPlaces(page);
+    check(await same() && JSON.stringify(await state()) === before, 'going to another tab and back keeps it as well');
+    await page.click('.ap [data-ap=add]'); await page.waitForSelector('.place');
+    check(JSON.stringify(posts(b, 'spaces').map((s) => [s.category, s.title])) === JSON.stringify([['parking_spot', 'Driveway parking'], ['adu', 'Guest house'], ['studio', 'Studio / workspace']]) && posts(b, 'channel_listings')[0].space_id === b.db.spaces.find((s) => s.category === 'studio').id, 'and what is saved afterwards is exactly what was ticked and chosen');
+    await context.close();
+  }
+
+  // ---------------------------------------------------------------- 2. another place by dialog: nothing found -> filled in by hand; what cannot be saved is named
   {
     const b = new Backend(onePlace()); const { context, page } = await open(b);
     await page.goto(PAGE); await page.waitForSelector('.tabs'); await goPlaces(page);
-    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] #place-address');
-    check(await page.evaluate(() => document.activeElement.id) === 'place-address', 'the dialog opens with the address field focused');
-    await page.click('dialog [type=submit]');
-    check((await page.locator('dialog [data-place-msg]').innerText()) === 'Enter the street address.' && b.count('POST', '/rest/v1/properties') === 0, 'an empty address is refused in plain words and nothing is sent');
-    await page.fill('dialog #place-address', '12 Elm St, Pasadena, CA 91101');
-    await page.fill('dialog [name=state]', 'C1'); await page.click('dialog [type=submit]');
-    check((await page.locator('dialog [data-place-msg]').innerText()) === 'Use the two-letter state, like CA.', 'a state that is not two letters is refused');
-    await page.fill('dialog [name=state]', ''); await page.fill('dialog [name=title]', 'Elm cottage');
-    await page.click('dialog [type=submit]'); await page.waitForSelector('dialog:not([open])', { state: 'attached' });
+    check(await page.locator('[data-add-slot]').count() === 0 && await page.locator('#place-p1 a[data-earn]').count() === 1 && (await page.locator('#place-p1 a[data-earn]').innerText()) === 'See what it could earn', 'an account with a place has no panel on the page; each place keeps “See what it could earn”');
+    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] .ap input[name=address]');
+    check(await page.evaluate(() => document.activeElement.name === 'address' && Boolean(document.activeElement.closest('dialog[open] .ap'))), 'the dialog opens with the address box focused');
+    check(await page.locator('dialog form[data-form=place]').count() === 0 && await page.locator('dialog [data-act=estimatefirst]').count() === 0 && await page.locator('dialog .ap [data-ap=cancel]').count() === 1, 'the dialog holds the add panel, with Cancel, and no “See what it could earn first”');
+    await page.click('dialog [data-ap=scan]');
+    check((await page.locator('dialog .ap-note').innerText()) === 'Type the address first.' && (await scans(page)).length === 0 && b.count('POST', '/rest/v1/properties') === 0, 'an empty address is refused in plain words; nothing is looked up or sent');
+    await page.fill('dialog input[name=address]', '99 Nowhere Rd, Pasadena, CA 91101'); await page.click('dialog [data-ap=scan]'); await heading(page, 'Add what you rent here.', 'dialog');
+    const pv = (n) => page.locator(`dialog [data-ap=place-fields] input[name=${n}]`).inputValue();
+    check(await pv('city') === 'Pasadena' && await pv('state') === 'CA' && await pv('zip') === '91101' && await page.locator('dialog [data-ap=kinds] input').count() === 10 && await page.locator('dialog [data-ap=kinds] input:checked').count() === 0, 'when the lookup finds nothing, the typed address is split into its parts and the kinds of space are offered, none ticked');
+    await page.fill('dialog input[name=state]', 'c1');
+    await page.click('dialog [data-ap=add]'); await closed(page);
     const place = posts(b, 'properties')[0];
-    check(place.title === 'Elm cottage' && place.address === '12 Elm St' && place.city === 'Pasadena' && place.state === 'CA' && place.postal_code === '91101', `a whole address typed into the street box is split into its parts (${JSON.stringify(place)})`);
-    check(/Place added\. Now add what you rent there\./.test(await toastText(page)) && b.count('POST', '/rest/v1/spaces') === 0, 'with nothing ticked only the place is added');
+    check(JSON.stringify(place) === JSON.stringify({ host_id: U, title: '99 Nowhere Rd', address: '99 Nowhere Rd', city: 'Pasadena', postal_code: '91101', timezone: 'America/Los_Angeles' }), `the place is saved with its parts; a state that is not two letters is left out (${JSON.stringify(place)})`);
+    check((await toastText(page)) === 'Property added. Now add what you rent there.' && b.count('POST', '/rest/v1/spaces') === 0, 'with nothing ticked only the place is added');
     const card = page.locator(`#place-${b.db.properties[1].id}`);
     check(await card.locator('[data-act=quickspace]').count() === 9, 'a place with no spaces offers quick buttons');
     await shot(page, 'quick-buttons');
     await card.locator('[data-act=quickspace][data-type=pool]').click(); await page.waitForFunction((id) => document.querySelectorAll(`#place-${id} h3`).length === 1, b.db.properties[1].id);
     const pool = posts(b, 'spaces')[0];
     check(pool.title === 'Pool' && pool.category === 'pool' && pool.property_id === b.db.properties[1].id && await card.locator('[data-act=quickspace]').count() === 0, 'one tap adds that space, and the quick buttons give way to it');
-    // a place can have a name and no street address (a field, a dock): no estimate link for it
-    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open]'); await page.fill('dialog [name=title]', 'North field'); await page.click('dialog [type=submit]'); await page.waitForSelector('dialog:not([open])', { state: 'attached' });
-    const field = posts(b, 'properties')[1]; const fieldCard = page.locator(`#place-${b.db.properties[2].id}`);
-    check(field.title === 'North field' && field.address === null && (await fieldCard.locator('[data-place-address]').innerText()) === 'No address yet' && await fieldCard.locator('a[data-earn]').count() === 0, `a place can be added by name alone, and then has no estimate link (${JSON.stringify(field)})`);
-    await page.evaluate(() => document.querySelector('.toast')?.remove());
-    // Cancel closes the dialog without saving
-    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open]'); await page.fill('dialog #place-address', '99 Nowhere Rd'); await page.click('dialog [data-act=close]');
-    check(await page.locator('dialog[open]').count() === 0 && b.count('POST', '/rest/v1/properties') === 2, 'Cancel closes the form and saves nothing');
+    await noToast(page);
+    // Cancel closes the dialog without saving, whatever was ticked or pasted
+    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] .ap input[name=address]');
+    check(await page.locator('dialog input[name=address]').inputValue() === '', 'each “Add a place” starts with an empty panel');
+    await page.fill('dialog input[name=address]', '12 Elm St, Pasadena, CA 91101'); await page.click('dialog [data-ap=scan]'); await found(page, 'dialog');
+    await page.locator('dialog [data-idea=pool]').check(); await page.locator('dialog [data-idea=parking_spot]').check(); await page.locator('dialog [data-ap=paste]').fill('https://swimply.com/pooldetails/777\nhttps://www.airbnb.com/rooms/12345');
+    const box = await page.locator('dialog[open]').boundingBox();
+    check(box.x >= 0 && box.x + box.width <= 1280 && box.width > 700 && await hscroll(page) <= 0, `the dialog is wide enough for what was found and fits the screen (${Math.round(box.width)} px)`);
+    await shot(page, 'dialog-after-scan-1280');
+    await page.click('dialog [data-ap=cancel]'); await closed(page);
+    check(b.count('POST', '/rest/v1/properties') === 1 && b.count('POST', '/rest/v1/spaces') === 1 && await page.locator('dialog [data-ap]').count() === 0, 'Cancel closes the panel, ends it, and saves nothing');
+    // the place itself cannot be saved: the panel says so and its button works again
+    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] .ap input[name=address]');
+    await page.fill('dialog input[name=address]', '12 Elm St, Pasadena, CA 91101'); await page.click('dialog [data-ap=scan]'); await found(page, 'dialog');
+    for (const k of ['pool', 'parking_spot', 'entire_home']) await page.locator(`dialog [data-idea=${k}]`).check();
+    await page.locator('dialog [data-ap=paste]').fill('https://swimply.com/pooldetails/777\nhttps://www.airbnb.com/rooms/12345');
+    b.fail['POST properties'] = { status: 500, message: 'upstream unavailable' };
+    await page.click('dialog [data-ap=add]'); await page.waitForFunction(() => document.querySelector('dialog [data-ap=error]')?.textContent);
+    check((await page.locator('dialog [data-ap=error]').innerText()) === 'upstream unavailable' && await page.locator('dialog[open]').count() === 1 && await page.locator('dialog [data-ap=add]').isEnabled() && (await page.locator('dialog [data-ap=add]').innerText()) === 'Add property', 'when the place cannot be saved the panel stays open, says why in the page\'s words, and the button works again');
+    check(b.db.properties.length === 2 && b.count('POST', '/rest/v1/spaces') === 1 && JSON.stringify(await ticked(page)) === JSON.stringify(['Whole home', 'Pool by the hour', 'Driveway parking']), 'nothing else was sent, and the ticks are still there');
+    expected(/status of 500/);
+    // a space that cannot be saved is named; the place, the other spaces and their sites are added
+    delete b.fail['POST properties']; b.fail['POST spaces'] = (body) => (body.title === 'Pool by the hour' ? { status: 500, message: 'boom' } : null);
+    await page.click('dialog [data-ap=add]'); await closed(page); await page.waitForSelector('.toast.bad');
+    const said = await page.locator('.toast').innerText();
+    check(said === 'Property added with 2 spaces and 1 site, but Pool by the hour couldn\'t be added. Use “Add a space”.', `a space that fails to save is named and the rest are counted (${said})`);
+    const elm = b.db.properties[2]; const saved = b.db.spaces.filter((s) => s.property_id === elm.id);
+    check(elm.address === '12 Elm St' && JSON.stringify(saved.map((s) => s.category)) === JSON.stringify(['entire_home', 'parking_spot']) && JSON.stringify(posts(b, 'channel_listings')) === JSON.stringify([{ space_id: saved[0].id, channel: 'airbnb', status: 'live', booking_mode: 'request', url: 'https://www.airbnb.com/rooms/12345' }]), `the place and the other spaces are added; the link for the space that failed is left out, the other is saved (${JSON.stringify(posts(b, 'channel_listings'))})`);
+    check(await page.locator(`#place-${elm.id} h3`).count() === 2, 'the new place shows the spaces that were added');
+    expected(/status of 500/); delete b.fail['POST spaces']; await noToast(page);
 
-    // ---- 3. edit a place and a space
+    // ---- 3. edit a place and a space (the plain form, as before)
     await page.click('#place-p1 [data-act=editplace]'); await page.waitForSelector('dialog[open] #place-address');
     const dv = (n) => page.locator(`dialog [name="${n}"]`).inputValue();
     check(await dv('address') === '1 Maple St' && await dv('city') === 'Los Angeles' && await dv('title') === 'Maple House' && await dv('postal_code') === '90001' && await page.locator('dialog .picks-set').count() === 0, 'Edit opens the place with its values and no space tick-list');
     await page.fill('dialog [name=title]', 'Maple bungalow'); await page.fill('dialog [name=city]', 'Tarzana'); await page.selectOption('dialog [name=timezone]', 'America/Denver');
-    await page.click('dialog [type=submit]'); await page.waitForSelector('dialog:not([open])', { state: 'attached' });
+    await page.click('dialog [type=submit]'); await closed(page);
     const pp = patches(b, 'properties')[0];
     check(pp.query.includes('id=eq.p1') && pp.body.title === 'Maple bungalow' && pp.body.city === 'Tarzana' && pp.body.address === '1 Maple St' && pp.body.timezone === 'America/Denver', `the edit is saved to that place only (${JSON.stringify(pp)})`);
     check(/Maple bungalow/.test(await page.locator('#place-p1 h2').innerText()) && (await page.locator('#place-p1 [data-place-address]').innerText()) === '1 Maple St, Tarzana, CA 90001', 'the card shows the edited place');
     await page.click('#space-s1 [data-act=editspace]'); await page.waitForSelector('dialog[open] [name=title]');
-    await page.fill('dialog [name=title]', 'Back bedroom'); await page.fill('dialog [name=quantity]', '2'); await page.click('dialog [type=submit]'); await page.waitForSelector('dialog:not([open])', { state: 'attached' });
+    await page.fill('dialog [name=title]', 'Back bedroom'); await page.fill('dialog [name=quantity]', '2'); await page.click('dialog [type=submit]'); await closed(page);
     const sp = patches(b, 'spaces')[0];
     check(sp.query.includes('id=eq.s1') && sp.body.title === 'Back bedroom' && sp.body.quantity === 2 && sp.body.category === 'private_room', `a space can be renamed (${JSON.stringify(sp)})`);
     check(/Back bedroom/.test(await page.locator('#space-s1 h3').innerText()), 'the space shows its new name');
+    await context.close();
+  }
+  { // the sign-in ran out while the panel was open: pressing the button ends the session, as elsewhere in the page
+    const b = new Backend(onePlace()); const { context, page } = await open(b);
+    await page.goto(PAGE); await page.waitForSelector('.tabs'); await goPlaces(page);
+    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] .ap input[name=address]');
+    await page.fill('dialog input[name=address]', '12 Elm St, Pasadena, CA 91101'); await page.click('dialog [data-ap=scan]'); await found(page, 'dialog');
+    b.jwtExpired = true; await page.click('dialog [data-ap=add]'); await page.waitForSelector('#authForm');
+    check((await page.locator('#authMsg').innerText()) === 'Your session ended. Please sign in again.' && await page.locator('dialog[open]').count() === 0 && b.db.properties.length === 1, 'an expired sign-in ends the session with the usual sentence, and nothing is added');
+    expected(/status of 401/);
     await context.close();
   }
 
@@ -280,45 +417,52 @@ try {
     const b = new Backend(onePlace()); const { context, page } = await open(b);
     await page.goto(PAGE + HANDOFF); await page.waitForSelector('dialog[open] [data-from-estimate]');
     check(await page.evaluate(() => location.hash) === '', 'the address is taken out of the address bar');
-    const dv = (n) => page.locator(`dialog [name="${n}"]`).inputValue();
-    check(await dv('address') === '1829 South Cochran Avenue' && await dv('city') === 'Los Angeles' && await dv('state') === 'CA' && await dv('postal_code') === '90019', 'the form arrives filled in from the estimate');
-    check(JSON.stringify(await page.locator('dialog .pick:has(input:checked)').allInnerTexts().then((a) => a.map((t) => t.trim()))) === JSON.stringify(['Backyard', 'Private room', 'Garden bed space']), 'the ideas in the estimate are ticked');
-    check(await page.locator('dialog .pick').count() === 10 && await page.locator('dialog .pick', { hasText: /^\s*Room\s*$/ }).count() === 0, 'the other kinds of space are offered too; a kind the estimate already brought is not offered twice');
+    await found(page, 'dialog');
+    check(JSON.stringify(await scans(page)) === JSON.stringify([{ address: COCHRAN, picked: null, unit: null }]) && (await page.locator('dialog [data-ap=where] .ap-where-text').innerText()) === COCHRAN, 'the address from the estimate is scanned straight away, once, without another press');
+    check(JSON.stringify(await ticked(page)) === JSON.stringify(['Backyard', 'Private room', 'Garden bed space']) && await page.locator('dialog [data-ap=idea]').count() === 5 && await page.locator('dialog [data-ap=more]').evaluate((d) => d.open), `the ideas ticked in the estimate arrive ticked, and only those (${JSON.stringify(await ticked(page))})`);
+    check(/Nothing is saved until you press “Add property”\./.test(await page.locator('dialog [data-from-estimate]').innerText()), 'the dialog says where the address came from and that nothing is saved yet');
     await shot(page, 'handoff-dialog');
     check(b.count('POST', '/rest/v1/properties') === 0 && b.count('POST', '/rest/v1/spaces') === 0, 'arriving saves nothing');
-    await page.click('dialog [type=submit]'); await page.waitForSelector('dialog:not([open])', { state: 'attached' });
+    await page.click('dialog [data-ap=add]'); await closed(page);
     const place = posts(b, 'properties')[0]; const sp = posts(b, 'spaces');
-    check(place.address === '1829 South Cochran Avenue' && place.title === '1829 South Cochran Avenue' && place.postal_code === '90019', 'the place is added once the host presses the button');
+    check(place.address === '1829 South Cochran Avenue' && place.title === '1829 South Cochran Avenue' && place.city === 'Los Angeles' && place.state === 'CA' && place.postal_code === '90019', 'the place is added once the host presses the button');
     check(JSON.stringify(sp.map((s) => [s.category, s.title])) === JSON.stringify([['backyard', 'Backyard'], ['private_room', 'Private room'], ['other', 'Garden bed space']]) && sp.every((s) => s.parent_space_id === null), `its ideas become spaces (an idea with no matching kind is "Other"); with no whole home the room stands alone (${JSON.stringify(sp.map((s) => [s.category, s.title]))})`);
     check(await page.evaluate(() => sessionStorage.length) === 0, 'the handed-over address is dropped once used');
     await page.reload(); await page.waitForSelector('.tabs'); await page.waitForTimeout(300);
-    check(await page.locator('dialog[open]').count() === 0 && b.count('POST', '/rest/v1/properties') === 1, 'a reload does not offer it again');
+    check(await page.locator('dialog[open]').count() === 0 && b.count('POST', '/rest/v1/properties') === 1 && (await scans(page)).length === 0, 'a reload does not offer it again');
     await context.close();
   }
   { // Escape drops it
     const b = new Backend(onePlace()); const { context, page } = await open(b);
-    await page.goto(PAGE + HANDOFF); await page.waitForSelector('dialog[open] [data-from-estimate]');
-    await page.keyboard.press('Escape'); await page.waitForSelector('dialog:not([open])', { state: 'attached' });
-    check(await page.evaluate(() => sessionStorage.length) === 0 && b.count('POST', '/rest/v1/properties') === 0, 'closing the form drops the handed-over address and saves nothing');
+    await page.goto(PAGE + HANDOFF); await page.waitForSelector('dialog[open] [data-from-estimate]'); await found(page, 'dialog');
+    await page.keyboard.press('Escape'); await closed(page);
+    check(await page.evaluate(() => sessionStorage.length) === 0 && b.count('POST', '/rest/v1/properties') === 0, `closing the panel drops the handed-over address and saves nothing (${await page.evaluate(() => JSON.stringify(Object.entries(sessionStorage)))}, ${b.count('POST', '/rest/v1/properties')})`);
+    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] .ap input[name=address]');
+    check(await page.locator('dialog input[name=address]').inputValue() === '' && await page.locator('dialog [data-from-estimate]').count() === 0, 'the next “Add a place” starts empty');
     await context.close();
   }
 
-  // ---------------------------------------------------------------- 5. handed over while signed out: the sign-in screen says so, and the form follows sign-in
+  // ---------------------------------------------------------------- 5. handed over while signed out: the sign-in screen says so, and the panel follows sign-in
   {
     const b = new Backend(empty()); const { context, page } = await open(b, { signedIn: false, viewport: { width: 390, height: 844 } });
     await page.goto(PAGE + HANDOFF); await page.waitForSelector('#authForm');
     const note = await page.locator('[data-pending]').innerText();
-    check(/^Sign in to add 1829 South Cochran Avenue, Los Angeles, CA 90019 to your places\. Nothing is saved until you press “Add place”\./.test(note), `the sign-in screen says what is waiting (${note})`);
+    check(/^Sign in to add 1829 South Cochran Avenue, Los Angeles, CA 90019 to your places\. Nothing is saved until you press “Add property”\./.test(note), `the sign-in screen says what is waiting (${note})`);
     check(await hscroll(page) <= 0, 'phone: the sign-in screen with the note does not scroll sideways');
     await shot(page, 'signin-note-390');
+    await page.reload(); await page.waitForSelector('#authForm [name=email]'); // the address is no longer in the link: it and the ticked ideas come back from this tab's storage
+    check(JSON.stringify(await page.evaluate(() => JSON.parse(sessionStorage.getItem('everyspace.pendingPlace')).keys)) === JSON.stringify(['backyard', 'private_room', 'garden_plot']) && await page.locator('[data-pending]').count() === 1, 'the ideas ticked in the estimate are kept with the address while the host signs in');
+    check((await scans(page)).length === 0 && seen.other.length === 0, 'nothing is looked up before sign-in');
     await page.fill('#authForm [name=email]', EMAIL); await page.fill('#authForm [name=password]', PASSWORD); await page.click('#authForm [type=submit]');
-    await page.waitForSelector('button[data-tab="places"][aria-current="page"]');
-    check(await page.locator('form[data-form=place] #place-address').inputValue() === '1829 South Cochran Avenue' && await page.locator('.pick input:checked').count() === 3, 'after sign-in an empty account lands on the filled-in first-place form');
-    check(await page.locator('form[data-form=place] [data-act=close]').count() === 1 && b.count('POST', '/rest/v1/properties') === 0, 'it can still be cancelled, and nothing is saved yet');
-    check(await hscroll(page) <= 0, 'phone: the filled-in form does not scroll sideways');
-    await shot(page, 'first-place-390');
-    await page.click('form[data-form=place] [data-act=close]');
-    check(await page.locator('#place-address').inputValue() === '' && await page.evaluate(() => sessionStorage.length) === 0, 'Cancel empties the form and drops the address');
+    await page.waitForSelector('button[data-tab="places"][aria-current="page"]'); await found(page, '[data-add-slot]');
+    check(JSON.stringify((await scans(page)).map((c) => c.address)) === JSON.stringify([COCHRAN]) && JSON.stringify(await ticked(page)) === JSON.stringify(['Backyard', 'Private room', 'Garden bed space']), 'after sign-in an empty account lands on the panel, already scanned, with the estimate\'s ideas ticked');
+    check(await page.locator('[data-add-slot] [data-ap=cancel]').count() === 1 && b.count('POST', '/rest/v1/properties') === 0, 'it can still be cancelled, and nothing is saved yet');
+    check(await hscroll(page) <= 0, 'phone: the panel with what was found does not scroll sideways');
+    await shot(page, 'inline-found-390');
+    await page.click('[data-add-slot] [data-ap=cancel]'); await page.waitForSelector('[data-add-slot] input[name=address]');
+    check(await page.locator('[data-add-slot] input[name=address]').inputValue() === '' && await page.evaluate(() => sessionStorage.length) === 0 && await page.locator('[data-add-slot] [data-ap=cancel]').count() === 0, 'Cancel empties the panel and drops the address');
+    check(await hscroll(page) <= 0, 'phone: the empty panel does not scroll sideways');
+    await shot(page, 'inline-empty-390');
     await context.close();
   }
   { // "Not now" on the sign-in screen
@@ -326,20 +470,28 @@ try {
     await page.goto(PAGE + HANDOFF); await page.waitForSelector('[data-pending]');
     await page.click('[data-act=droppending]');
     check(await page.locator('[data-pending]').count() === 0 && await page.evaluate(() => sessionStorage.length) === 0, '“Not now” removes the note and drops the address');
+    await page.fill('#authForm [name=email]', EMAIL); await page.fill('#authForm [name=password]', PASSWORD); await page.click('#authForm [type=submit]'); await page.waitForSelector('.tabs'); await page.waitForTimeout(300);
+    check(await page.locator('button[data-tab="today"][aria-current="page"]').count() === 1 && (await scans(page)).length === 0, 'and signing in afterwards offers nothing');
     await context.close();
   }
-  { // what arrives in the link is text, never markup, and junk is ignored
+  { // what arrives in the link, what the lookup returns and what is pasted are text, never markup; junk is ignored
     const b = new Backend(onePlace()); const { context, page } = await open(b);
     const evil = `#add=1&address=${encodeURIComponent('<img src=x onerror=window.__x=1> 5 Elm St, Pasadena, CA 91101')}&spaces=${encodeURIComponent('pool:<b>Pool</b>|../../x:Bad|javascript:alert(1)|:nokey|backyard')}`;
-    await page.goto(PAGE + evil); await page.waitForSelector('dialog[open] #place-address');
-    check(await page.evaluate(() => window.__x) === undefined && await page.locator('dialog img, dialog b').count() === 0, 'markup in the link is shown as text');
-    check(JSON.stringify(await page.locator('dialog .pick:has(input:checked)').allInnerTexts().then((a) => a.map((t) => t.trim()))) === JSON.stringify(['<b>Pool</b>', 'alert(1)', 'Backyard']), 'only well-formed ideas are kept');
+    await page.goto(PAGE + evil); await page.waitForSelector('dialog[open] [data-from-estimate]'); await found(page, 'dialog');
+    check(JSON.stringify(await page.evaluate(() => JSON.parse(sessionStorage.getItem('everyspace.pendingPlace')).keys)) === JSON.stringify(['pool', 'javascript', 'backyard']), 'only well-formed idea keys are kept');
+    await page.locator('dialog [data-ap=paste]').fill('https://airbnb.com/rooms/1"><img src=x onerror=window.__x=4>\njavascript:alert(1)\nhttps://www.airbnb.com/rooms/7?x=<b>');
+    check(await page.evaluate(() => window.__x) === undefined && await page.locator('dialog img, dialog b, dialog i').count() === 0, 'markup in the link, in what the lookup returns and in what is pasted is shown as text');
+    check(JSON.stringify(await ticked(page)) === JSON.stringify(['<b>Pool</b><img src=x onerror=window.__x=2>', 'Backyard']) && /<img src=x onerror=window\.__x=1> 5 Elm St/.test(await page.locator('dialog [data-ap=where]').innerText()), 'the ticked ideas and the address read exactly as they arrived');
+    check(JSON.stringify((await linkRows(page)).map((r) => r[0])) === JSON.stringify(['ignored', 'ignored', 'listing']), 'a pasted line that is not a plain link to a known site is set aside');
+    await page.click('dialog [data-ap=add]'); await closed(page); await page.waitForSelector('.toast');
+    check(await page.evaluate(() => window.__x) === undefined && await page.locator('main img, main h2 b, main h3 b, .toast b, .toast img').count() === 0 && /<b>Pool<\/b>/.test(await page.locator('main').innerText()), 'once saved, the place and its spaces still show it as text');
+    check(posts(b, 'channel_listings')[0].url === 'https://www.airbnb.com/rooms/7?x=%3Cb%3E', `a saved listing address is the link itself, encoded (${posts(b, 'channel_listings')[0].url})`);
     await context.close();
   }
   { // an empty or missing address in the link is ignored
     const b = new Backend(onePlace()); const { context, page } = await open(b);
     await page.goto(PAGE + '#add=1&address=%20%20'); await page.waitForSelector('.tabs'); await page.waitForTimeout(300);
-    check(await page.locator('dialog[open]').count() === 0 && await page.evaluate(() => sessionStorage.length) === 0, 'a link with no address does nothing');
+    check(await page.locator('dialog[open]').count() === 0 && await page.evaluate(() => sessionStorage.length) === 0 && (await scans(page)).length === 0, 'a link with no address does nothing');
     await context.close();
   }
 
@@ -350,9 +502,13 @@ try {
     check(await page.locator('header a.logo').getAttribute('href') === '../' && await page.locator('header a[data-nav=estimate]').getAttribute('href') === '../', 'signed in: the name and “Estimate a property” lead to the estimator');
     await goPlaces(page);
     check(await hscroll(page) <= 0, '320 px: Places with the new buttons does not scroll sideways');
-    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open]');
-    const fits = await page.evaluate(() => { const d = document.querySelector('dialog').getBoundingClientRect(); const s = document.querySelector('dialog [type=submit]'); s.scrollIntoView(); const r = s.getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; });
-    check(fits && await hscroll(page) <= 0, '320 px: the add-a-place dialog fits and its button can be reached');
+    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] .ap [data-ap=scan]');
+    const fits = () => page.evaluate((sel) => { const d = document.querySelector('dialog').getBoundingClientRect(); const s = document.querySelector(sel); s.scrollIntoView(); const r = s.getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }, 'dialog [data-ap=scan], dialog [data-ap=add]');
+    check(await fits() && await hscroll(page) <= 0, '320 px: the add-a-place dialog fits and its button can be reached');
+    await page.fill('dialog input[name=address]', '12 Elm St, Pasadena, CA 91101'); await page.click('dialog [data-ap=scan]'); await found(page, 'dialog');
+    await page.locator('dialog [data-idea=pool]').check(); await page.locator('dialog [data-ap=paste]').fill('https://swimply.com/pooldetails/777');
+    check(await fits() && await hscroll(page) <= 0 && await page.evaluate(() => { const d = document.querySelector('dialog'); return d.scrollWidth <= d.clientWidth; }), '320 px: with what was found the dialog still fits, scrolls only up and down, and “Add property” can be reached');
+    await shot(page, 'dialog-after-scan-320');
     await context.close();
     const out = await open(new Backend(empty()), { signedIn: false });
     await out.page.goto(PAGE); await out.page.waitForSelector('#authForm');
@@ -360,16 +516,44 @@ try {
     await out.context.close();
   }
 
-  // ---------------------------------------------------------------- 7. the other way in: see what the address could earn first
+  // ---------------------------------------------------------------- 7. the panel cannot be loaded: the plain form adds the place instead
   {
     const b = new Backend(empty()); const { context, page } = await open(b);
-    await page.route((url) => url.pathname.endsWith('/estimate/'), (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>estimator stand-in</title>' })); // only where it leads is checked here
+    await page.route('**/host/add-property.js', (r) => r.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' }));
     await page.goto(PAGE); await page.waitForSelector('.tabs'); await goPlaces(page);
-    await page.click('[data-act=estimatefirst]');
-    check((await page.locator('[data-place-msg]').innerText()) === 'Enter the street address.', 'see-what-it-could-earn needs an address first');
-    await page.fill('#place-address', '12 Elm St'); await page.fill('form[data-form=place] [name=city]', 'Pasadena'); await page.fill('form[data-form=place] [name=postal_code]', '91101');
-    await page.click('[data-act=estimatefirst]'); await page.waitForURL(/\/estimate\/#address=/);
-    check(decodeURIComponent(new URL(page.url()).hash) === '#address=12 Elm St, Pasadena, CA 91101' && b.count('POST', '/rest/v1/properties') === 0, `it opens the estimator for that address and saves nothing (${decodeURIComponent(new URL(page.url()).hash)})`);
+    await page.waitForSelector('form[data-form=place] #place-address');
+    check(/Add your first place/.test(await view(page)) && await page.locator('.ap').count() === 0 && await page.locator('.pick input[type=checkbox]').count() === 9 && await page.locator('[data-act=estimatefirst]').count() === 0, 'without the panel, an empty account gets the plain add-a-place form (and no “See what it could earn first”)');
+    await page.fill('#place-address', '12 Elm St, Pasadena, CA 91101'); await page.locator('.pick', { hasText: 'Whole home' }).click(); await page.locator('.pick', { hasText: /^\s*Room\s*$/ }).click();
+    await page.click('form[data-form=place] button[type=submit]');
+    check(/Place added with 2 spaces\. Now add the sites each one is listed on\./.test(await toastText(page)), 'the plain form adds the place and what was ticked');
+    const place = posts(b, 'properties')[0]; const sp = posts(b, 'spaces');
+    check(place.title === '12 Elm St' && place.address === '12 Elm St' && place.city === 'Pasadena' && place.state === 'CA' && place.postal_code === '91101' && sp.length === 2 && sp[0].category === 'entire_home' && sp[1].parent_space_id === b.db.spaces[0].id, `with the same values as before (${JSON.stringify(place)})`);
+    await noToast(page);
+    await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] form[data-form=place] #place-address');
+    check(await page.locator('dialog .ap').count() === 0 && !(await page.locator('dialog').evaluate((d) => d.classList.contains('wide'))), '“Add a place” opens the plain form in its dialog');
+    await page.fill('dialog [name=title]', 'North field'); await page.click('dialog [type=submit]'); await closed(page);
+    check(posts(b, 'properties')[1].title === 'North field' && posts(b, 'properties')[1].address === null, 'and that form still adds a place by name alone');
+    check((await scans(page)).length === 0, 'nothing was looked up');
+    expected(/status of 404/);
+    await context.close();
+    // a hand-over without the panel: the plain form, filled in from the estimate
+    const b2 = new Backend(onePlace()); const h = await open(b2);
+    await h.page.route('**/host/add-property.js', (r) => r.abort());
+    await h.page.goto(PAGE + HANDOFF); await h.page.waitForSelector('dialog[open] form[data-form=place] #place-address');
+    check(await h.page.locator('dialog #place-address').inputValue() === '1829 South Cochran Avenue' && JSON.stringify(await h.page.locator('dialog .pick:has(input:checked)').allInnerTexts().then((a) => a.map((t) => t.trim()))) === JSON.stringify(['Backyard', 'Private room', 'Garden bed space']) && await h.page.locator('dialog [data-from-estimate]').count() === 1, 'a hand-over then arrives in the plain form, filled in, with the estimate\'s ideas ticked');
+    await h.page.keyboard.press('Escape'); await closed(h.page);
+    check(await h.page.evaluate(() => sessionStorage.length) === 0 && b2.count('POST', '/rest/v1/properties') === 0, 'and closing it drops the address as before');
+    expected(/Failed to load resource|ERR_FAILED|add-property\.js/);
+    await h.context.close();
+  }
+  { // without the test's stand-in, the page's own lookup is the one that runs, and only once the host presses the button
+    const b = new Backend(empty()); const { context, page } = await open(b, { fake: false });
+    await page.goto(PAGE); await page.waitForSelector('.tabs'); await goPlaces(page); await page.waitForSelector('[data-add-slot] .ap input[name=address]');
+    seen.lookup = []; await page.waitForTimeout(400);
+    check(seen.lookup.length === 0, `with the panel open and untouched, no lookup service is asked anything (${seen.lookup})`);
+    await page.fill('[data-add-slot] input[name=address]', '12 Elm St, Pasadena, CA 91101'); await page.click('.ap [data-ap=scan]'); await heading(page, 'Add what you rent here.');
+    check(seen.lookup.length > 0 && b.count('POST', '/rest/v1/properties') === 0, `pressing “Scan my property” runs the real lookup (${[...new Set(seen.lookup)].join(', ')}); with every service answering “unavailable” the host adds what they rent by hand`);
+    seen.lookup = null; expected(/status of 503|Failed to load resource/);
     await context.close();
   }
 
@@ -442,22 +626,31 @@ try {
     await ph.context.close();
   }
 
-  // ---------------------------------------------------------------- 9. ideas travel with the hand-over and stay with the place
+  // ---------------------------------------------------------------- 9. the scan's ideas stay with the place
   {
     const b = new Backend(onePlace()); const { context, page } = await open(b);
-    const withIdeas = `${HANDOFF}&ideas=${encodeURIComponent('backyard:Backyard:249700:700100|private_room:Private room:434400:1218000|garden_plot:Garden bed space:11500:32200|garage_storage:Garage storage:120000:340000|bad key:x:1:2|pool:Pool:abc:5')}`;
-    await page.goto(PAGE + withIdeas); await page.waitForSelector('dialog[open] [data-from-estimate]');
-    await page.click('dialog [type=submit]'); await page.waitForSelector('dialog:not([open])', { state: 'attached' });
+    const withIdeas = `${HANDOFF}&ideas=${encodeURIComponent('backyard:Backyard:1:2|garage_storage:Garage storage:120000:340000|bad key:x:1:2|pool:Pool:abc:5')}`;
+    await page.goto(PAGE + withIdeas); await page.waitForSelector('dialog[open] [data-from-estimate]'); await found(page, 'dialog');
+    await page.click('dialog [data-ap=add]'); await closed(page);
     const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('everyspace.ideas')));
     const placeId = b.db.properties[1].id;
-    check(JSON.stringify(Object.keys(kept)) === JSON.stringify([placeId]) && JSON.stringify(kept[placeId].map((x) => [x.key, x.lowCents, x.highCents])) === JSON.stringify([['backyard', 249700, 700100], ['private_room', 434400, 1218000], ['garden_plot', 11500, 32200], ['garage_storage', 120000, 340000], ['pool', null, 5]]), `the estimate's ideas are kept for that place in this browser; junk is dropped (${JSON.stringify(kept)})`);
+    check(JSON.stringify(Object.keys(kept)) === JSON.stringify([placeId]) && JSON.stringify(kept[placeId].map((x) => [x.key, x.label, x.lowCents, x.highCents])) === JSON.stringify([['backyard', 'Backyard', 249700, 700100], ['private_room', 'Private room', 434400, 1218000], ['parking_spot', 'Driveway parking', 60000, 180000], ['garden_plot', 'Garden bed space', 11500, 32200]]), `the ideas the scan found here are kept for that place in this browser, each with both ends of its range (${JSON.stringify(kept)})`);
     await page.click('button[data-tab="today"]'); await page.waitForSelector('#assistant .item');
     const titles = await page.locator('#assistant .item b').allInnerTexts();
-    check(JSON.stringify(titles.filter((t) => t.startsWith('Add “')).sort()) === JSON.stringify(['Add “Garage storage” at 1829 South Cochran Avenue', 'Add “Pool” at 1829 South Cochran Avenue']), `only the ideas that were not added are suggested (${JSON.stringify(titles)})`);
+    check(JSON.stringify(titles.filter((t) => t.startsWith('Add “'))) === JSON.stringify(['Add “Driveway parking” at 1829 South Cochran Avenue']), `only the idea that was not added is suggested (${JSON.stringify(titles)})`);
     // removing the place forgets its ideas
     await goPlaces(page); page.once('dialog', (d) => d.accept()); await page.click(`#place-${placeId} [data-act=delplace]`); await page.waitForFunction((id) => !document.getElementById(`place-${id}`), placeId);
     check(JSON.stringify(await page.evaluate(() => JSON.parse(localStorage.getItem('everyspace.ideas')))) === '{}', 'removing a place forgets its ideas');
     await context.close();
+    // when the lookup finds nothing here, the ideas that came with the estimate are the ones kept
+    const b2 = new Backend(onePlace()); const n = await open(b2);
+    await n.page.goto(`${PAGE}#add=1&address=${encodeURIComponent('7 Nowhere Lane, Ojai, CA 93023')}&spaces=${encodeURIComponent('pool:Pool')}&ideas=${encodeURIComponent('pool:Pool:400000:1250000|garage_storage:Garage storage:120000:340000|bad key:x:1:2')}`);
+    await n.page.waitForSelector('dialog[open] [data-from-estimate]'); await heading(n.page, 'Add what you rent here.', 'dialog');
+    check(JSON.stringify(await n.page.locator('dialog [data-ap=kinds] input:checked').evaluateAll((els) => els.map((i) => i.dataset.kind))) === JSON.stringify(['pool']), 'nothing found: the kind of space ticked in the estimate arrives ticked');
+    await n.page.click('dialog [data-ap=add]'); await closed(n.page);
+    const kept2 = await n.page.evaluate(() => JSON.parse(localStorage.getItem('everyspace.ideas')));
+    check(JSON.stringify(Object.values(kept2)[0]?.map((x) => [x.key, x.lowCents, x.highCents])) === JSON.stringify([['pool', 400000, 1250000], ['garage_storage', 120000, 340000]]) && posts(b2, 'spaces')[0].category === 'pool', `then the estimate's own ideas stay with the place; junk is dropped (${JSON.stringify(kept2)})`);
+    await n.context.close();
   }
 
   // ---------------------------------------------------------------- 10. questions in the host's own words: only when switched on

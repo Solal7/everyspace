@@ -227,6 +227,7 @@ a.logo { color: inherit; text-decoration: none; }
 .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .place-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .pending-note { margin-bottom: 14px; }
+.add-slot { margin-top: 14px; min-width: 0; }
 
 /* the assistant on Today, and the listing kit */
 textarea { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; width: 100%; min-height: 5.5rem; resize: vertical; }
@@ -345,6 +346,7 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
   .toast.done svg path { stroke-dashoffset: 0; }
 }
 </style>
+<link rel="stylesheet" href="./add-property.css">
 </head>
 <body>
 <div id="app">
@@ -526,7 +528,8 @@ function saveDraft(spaceId, d) { try { localStorage.setItem(draftKey(spaceId), J
 
 // ------------------------------------------------------------------ a place handed over from the estimator
 // The estimator's "Add this property to my Host Console" button opens this page with #add=1&address=…&spaces=key:Label|key:Label.
-// Nothing is written from that link alone: it only pre-fills the "Add a place" form, and the host presses "Add place".
+// Nothing is written from that link alone: it opens the "Add a property" panel with the address, the address is looked up again
+// here, the ideas ticked in the estimate arrive ticked, and the host presses "Add property".
 // The address is kept for this browser tab (sessionStorage) so it survives signing in, and is dropped once used or cancelled.
 const PENDING_KEY = 'everyspace.pendingPlace';
 // which kind of space each of the estimator's ideas becomes here (anything else is added as "Other")
@@ -546,15 +549,16 @@ function ideasFrom(text) {
 function pendingFrom(address, spacesText) {
   const a = clean(address, 200).replace(/,\s*(\d{5}(?:-\d{4})?)$/, ' $1'); // "…, CA, 90019" reads better as "…, CA 90019"
   if (!a) return null;
-  const spaces = [];
+  const spaces = [], keys = []; // keys: the estimator's own idea keys, so the same ideas arrive ticked in the panel
   for (const part of String(spacesText ?? '').split('|').slice(0, 12)) {
     const i = part.indexOf(':'); const key = (i < 0 ? part : part.slice(0, i)).trim();
     if (!/^[a-z_]{2,40}$/.test(key)) continue;
+    if (!keys.includes(key)) keys.push(key);
     const type = IDEA_TYPES[key] ?? 'other';
     const title = clean(i < 0 ? '' : part.slice(i + 1), 60) || SPACE_TYPES[type];
     if (!spaces.some((x) => x.type === type && x.title === title)) spaces.push({ type, title });
   }
-  return { address: a, spaces };
+  return { address: a, spaces, keys };
 }
 function readPending() {
   try {
@@ -569,7 +573,8 @@ function readPending() {
     const address = clean(kept?.address, 200);
     if (!address) return null;
     const spaces = (Array.isArray(kept.spaces) ? kept.spaces : []).filter((x) => x && SPACE_TYPES[x.type]).slice(0, 12).map((x) => ({ type: x.type, title: clean(x.title, 60) || SPACE_TYPES[x.type] }));
-    return { address, spaces, ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).slice(0, 24) };
+    const keys = [...new Set((Array.isArray(kept.keys) ? kept.keys : []).filter((k) => typeof k === 'string' && /^[a-z_]{2,40}$/.test(k)))].slice(0, 12);
+    return { address, spaces, keys, ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).slice(0, 24) };
   } catch { return null; }
 }
 function clearPending() { S.pending = null; try { sessionStorage.removeItem(PENDING_KEY); } catch { /* nothing kept */ } }
@@ -657,8 +662,9 @@ const ART = {
 };
 function render() {
   const app = $('#app');
+  noteInlineFocus(); // the add panel on the page is kept across this redraw (see inlinePanel)
   if (S.recovering && S.user) { showAuth(); return; } // a reset link must never be replaced by the dashboard
-  if (!S.user) { if (dlg().open) dlg().close(); showAuth(); return; }
+  if (!S.user) { dropInline(); if (dlg().open) dlg().close(); showAuth(); return; }
   if (!S.ready) { app.innerHTML = statusView(); return; }
   const alertCount = S.alerts.length + S.conflicts.length;
   const waiting = S.holds.filter((h) => h.status === 'holding' && Date.parse(h.expires_at) > Date.now()).length;
@@ -670,6 +676,7 @@ function render() {
     </div></header>
     <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
   enhanceAddress();
+  inlinePanel();
 }
 
 function statusView() {
@@ -695,7 +702,7 @@ function authView() {
     </div></div>`;
   }
   const up = S.authMode === 'signup';
-  const waiting = S.pending ? `<div class="callout ok small pending-note" data-pending>${up ? 'Create your account' : 'Sign in'} to add <strong>${esc(S.pending.address)}</strong> to your places. Nothing is saved until you press “Add place”. <a href="#" data-act="droppending">Not now</a></div>` : '';
+  const waiting = S.pending ? `<div class="callout ok small pending-note" data-pending>${up ? 'Create your account' : 'Sign in'} to add <strong>${esc(S.pending.address)}</strong> to your places. Nothing is saved until you press “Add property”. <a href="#" data-act="droppending">Not now</a></div>` : '';
   return `${authHeader}<div class="wrap auth auth-layout">
     <div class="card">
       ${waiting}<h1>${up ? 'Create your host account' : 'Sign in'}</h1>
@@ -987,7 +994,10 @@ function calendarView() {
 
 function placesView() {
   if (!S.properties.length) return `<div class="section-title"><h1>Listings</h1></div>
-    <div class="card"><div class="row" style="gap:16px;flex-wrap:nowrap;align-items:center">${ART.listings}<div><h2>Add your first place</h2><p class="muted small" style="margin:6px 0 0">A place is an address. Tick what you rent there (the whole home, rooms, the pool, parking); next you'll add the sites each one is listed on.</p></div></div>${placeForm(S.pending ?? {})}</div>`;
+    <div class="card"><div class="row" style="gap:16px;flex-wrap:nowrap;align-items:center">${ART.listings}<div><h2>Add your first place</h2><p class="muted small" style="margin:6px 0 0">${ADD.failed
+      ? "A place is an address. Tick what you rent there (the whole home, rooms, the pool, parking); next you'll add the sites each one is listed on."
+      : 'A place is an address. Start with the address, then tick what you rent there (the whole home, rooms, the pool, parking) and add the sites it is listed on.'}</p></div></div>
+      ${ADD.failed ? placeForm(S.pending ?? {}) : '<div class="add-slot" data-add-slot><p class="muted small" role="status" style="margin:0">Loading…</p></div>'}</div>`;
   return `<div class="section-title"><div><h1>Listings</h1><p class="muted small" style="margin:4px 0 0">Connect each site's calendar both ways, and choose the one site that books instantly.</p></div><button class="btn primary" data-act="addplace">Add a place</button></div>
     ${S.properties.map((p) => `<section class="place" id="place-${p.id}">
       <div class="place-head"><div><h2>${esc(p.title)}</h2><div class="small muted" data-place-address>${esc(fullAddress(p) || 'No address yet')}</div></div>
@@ -1066,7 +1076,8 @@ function earningsView() {
 
 // ------------------------------------------------------------------ forms & dialogs
 const QUICK_TYPES = ['entire_home', 'private_room', 'adu', 'pool', 'backyard', 'parking_spot', 'garage', 'storage', 'studio'];
-// One form adds a place (address, optional name, what is rented there) or edits one. `pre` = {address, spaces:[{type,title}]} from the estimator, or the place being edited.
+// One form edits a place. It also adds one (address, optional name, what is rented there), but only when the "Add a property"
+// panel could not be loaded. `pre` = {address, spaces:[{type,title}]} from the estimator.
 function placeForm(pre = {}, place = null) {
   const sp = place ? { street: place.address ?? '', city: place.city ?? '', state: place.state ?? '', zip: place.postal_code ?? '' } : splitAddress(pre.address ?? '');
   const tz = place?.timezone ?? zoneForState(sp.state);
@@ -1086,19 +1097,176 @@ function placeForm(pre = {}, place = null) {
       <div class="picks">${offered.map((x) => `<label class="pick"><input type="checkbox" name="space" data-type="${x.type}" data-title="${esc(x.title)}" ${x.on ? 'checked' : ''}> ${esc(x.title)}</label>`).join('')}</div>
       <p class="tiny muted" style="margin:8px 0 0">A room is set inside the whole home when you tick both, so a booking of one blocks the other.</p></fieldset>`}
     <p class="small" data-place-msg role="alert" style="margin:0;color:var(--bad)"></p>
-    <div class="row">${place || S.properties.length || pre.address ? '<button class="btn" type="button" data-act="close">Cancel</button>' : ''}<button class="btn primary" type="submit">${place ? 'Save' : 'Add place'}</button>${place || pre.address ? '' : '<button class="btn" type="button" data-act="estimatefirst">See what it could earn first</button>'}</div>
-    ${place || pre.address ? '' : '<p class="tiny muted" style="margin:0">Already renting here? Tick what you rent and add the place. Not sure what you could rent? “See what it could earn first” checks the address and brings the ideas back here.</p>'}</form>`;
+    <div class="row">${place || S.properties.length || pre.address ? '<button class="btn" type="button" data-act="close">Cancel</button>' : ''}<button class="btn primary" type="submit">${place ? 'Save' : 'Add place'}</button></div></form>`;
 }
 function placeDialog(pre = {}, place = null) {
   openDialog(`<div class="dh"><h2>${place ? 'Edit this place' : 'Add a place'}</h2>${!place && pre.address ? '<p class="small muted" style="margin:4px 0 0" data-from-estimate>From your estimate. Check it, then press “Add place”.</p>' : ''}</div><div class="db" style="padding-top:0">${placeForm(pre, place)}</div>`);
   enhanceAddress();
 }
-// A place handed over from the estimator: once the host's data has loaded, show the filled-in form (once).
+// A place handed over from the estimator: once the host's data has loaded, show the add panel with its address (once).
 function offerPending() {
-  if (!S.pending || !S.user || !S.ready || S.recovering || dlg().open) return;
-  S.tab = 'places'; render();
-  if (S.properties.length) { placeDialog(S.pending); dlg().dataset.pending = '1'; }
-  else $('#place-address')?.focus(); // an empty account already shows the form on the page, filled in
+  if (!S.pending || S.pending.offered || !S.user || !S.ready || S.recovering || dlg().open) return;
+  S.pending.offered = true;
+  S.tab = 'places'; render(); // an empty account shows the panel on the page, with the address (inlinePanel)
+  if (S.properties.length) addDialog(S.pending);
+  else if (ADD.failed) $('#place-address')?.focus();
+}
+
+// ------------------------------------------------------------------ "Add a property": one panel for the dialog, the first place and a place handed over
+// The panel (host/add-property.js), the lookup it runs (estimate/quick-scan.js) and the address suggestions are loaded the first
+// time the host opens the panel, once. If the panel or the lookup cannot be loaded, the plain form (placeForm) adds the place instead.
+const ADD = { loading: null, mods: null, failed: false, inline: null, dialog: null };
+// Test seam: when window.EVERYSPACE_FLAGS.scanProperty is a function it is used instead of the real lookup.
+const scanSeam = () => (typeof window.EVERYSPACE_FLAGS?.scanProperty === 'function' ? window.EVERYSPACE_FLAGS.scanProperty : null);
+function loadAddMods() {
+  ADD.loading ??= Promise.all([import('./add-property.js'), import('../estimate/quick-scan.js').catch(() => null), import('../estimate/address-suggest.js').catch(() => null)])
+    .then(([panel, scan, suggest]) => (typeof panel?.mountAddProperty === 'function' && (typeof scan?.scanProperty === 'function' || scanSeam()) ? { panel, scan, suggest } : null), () => null)
+    .then((m) => { ADD.mods = m; ADD.failed = !m; return m; });
+  return ADD.loading;
+}
+/** @param {HTMLElement} root @param {{pending?: object|null, onCancel?: (() => void)|null}} how  `pending` = the place handed over from the estimator */
+function mountAdd(root, { pending = null, onCancel = null } = {}) {
+  const m = ADD.mods;
+  const handle = m.panel.mountAddProperty(root, {
+    scan: (address, opts) => (scanSeam() ?? m.scan?.scanProperty)(address, opts),
+    ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
+    siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
+    prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [] } : null,
+    onDone: (result) => saveProperty(result, pending),
+    ...(onCancel ? { onCancel } : {}),
+  });
+  // An address that arrives from the estimator is scanned straight away. The panel has no option for that, so its address form is sent as if the host had pressed "Scan my property".
+  const ask = pending?.address ? root.querySelector('form[data-ap="ask"]') : null;
+  if (ask) { if (ask.requestSubmit) ask.requestSubmit(); else ask.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }
+  return handle;
+}
+function addDialog(pending = null) {
+  const plain = () => { dlg().classList.remove('wide'); placeDialog(pending ?? {}); if (pending) dlg().dataset.pending = '1'; };
+  if (ADD.failed) return plain();
+  dlg().classList.add('wide');
+  openDialog(`<div class="dh"><h2>Add a place</h2>${pending ? '<p class="small muted" style="margin:4px 0 0" data-from-estimate>From your estimate. Nothing is saved until you press “Add property”.</p>' : ''}</div>
+    <div class="db"><div data-add-panel><p class="muted small" role="status" style="margin:0">Loading…</p></div></div>`);
+  if (pending) dlg().dataset.pending = '1'; // closing this dialog drops the handed-over place
+  const root = dlg().querySelector('[data-add-panel]');
+  loadAddMods().then((m) => {
+    if (!root.isConnected || !dlg().open) return; // closed while it was loading
+    if (!m) return plain();
+    root.replaceChildren();
+    ADD.dialog = { root, handle: mountAdd(root, { pending, onCancel: closeDialog }) };
+    if (!pending) root.querySelector('input')?.focus();
+  });
+}
+// The panel on the page (an account with no places yet). render() rebuilds the page, so the mounted element is kept and put back
+// into the new page: a scan in progress, what is ticked and what is pasted all stay. It is dropped once it is no longer wanted:
+// the account has a place, the host signed out, or the handed-over address it was opened for is gone.
+function dropInline() { if (!ADD.inline) return; try { ADD.inline.handle.destroy(); } catch { /* already gone */ } ADD.inline = null; }
+function noteInlineFocus() {
+  const p = ADD.inline; if (!p) return;
+  const a = document.activeElement;
+  p.focus = a && a !== p.root && p.root.contains(a) ? a : null; p.caret = null;
+  if (p.focus) { try { if (typeof a.selectionStart === 'number') p.caret = [a.selectionStart, a.selectionEnd]; } catch { /* not a text field */ } }
+}
+function inlinePanel() {
+  const want = Boolean(S.user && S.ready && !S.recovering && !S.properties.length && !ADD.failed);
+  const key = S.pending?.address ?? '';
+  if (ADD.inline && (!want || ADD.inline.key !== key)) dropInline();
+  const slot = $('#app [data-add-slot]');
+  if (!slot || !want) return; // on another tab a mounted panel waits for the host to come back
+  const p = ADD.inline;
+  if (p) {
+    slot.replaceChildren(p.root);
+    if (p.focus?.isConnected) { try { p.focus.focus({ preventScroll: true }); if (p.caret) p.focus.setSelectionRange(p.caret[0], p.caret[1]); } catch { /* focus is a convenience */ } }
+    p.focus = null;
+    return;
+  }
+  if (!ADD.mods) { // first use: load, then come back here (or, if it cannot be loaded, redraw with the plain form)
+    if (!ADD.waiting) { ADD.waiting = true; loadAddMods().then((m) => { ADD.waiting = false; if (m) inlinePanel(); else if (S.user && S.ready) render(); }); }
+    return;
+  }
+  const pending = S.pending;
+  const root = document.createElement('div');
+  slot.replaceChildren(root);
+  ADD.inline = { root, key, handle: null, focus: null, caret: null };
+  ADD.inline.handle = mountAdd(root, { pending, onCancel: pending ? () => { clearPending(); render(); } : null }); // with nothing handed over there is nothing to go back to, so no Cancel
+}
+// "Add property" was pressed. Saves the place, each space, and where each is already listed. Once the place itself is saved this
+// never rejects for something the host could only fix by pressing again (that would add the place twice): what could not be added is named instead.
+async function saveProperty(result, pending = null) {
+  const sessionOver = async () => { await endSession(); throw new Error(SESSION_ENDED); };
+  if (!S.user) throw new Error(SESSION_ENDED);
+  // a. the place
+  const pl = result?.place ?? {};
+  const street = clean(pl.address, 200), st = clean(pl.state, 2).toUpperCase(), state = /^[A-Z]{2}$/.test(st) ? st : null;
+  const row = { host_id: S.user.id, title: clean(pl.title, 120) || street.slice(0, 120) || 'My place', address: street || null, city: clean(pl.city, 80) || null, ...(state ? { state } : {}), postal_code: clean(pl.zip, 10) || null, timezone: zoneForState(state) };
+  let place;
+  try { place = must(await sb.from('properties').insert(row).select('id').single()); }
+  catch (e) { if (isAuthError(e)) await sessionOver(); throw e; } // the panel shows the message and its button works again
+  // b. what is rented there, the whole home first so that rooms can sit inside it
+  const spaces = (Array.isArray(result.spaces) ? result.spaces : []).filter((x) => x && typeof x.ref === 'string')
+    .map((x) => { const category = Object.hasOwn(SPACE_TYPES, x.type) ? x.type : 'other'; return { ref: x.ref, category, title: clean(x.title, 120) || SPACE_TYPES[category] }; })
+    .sort((x, y) => (y.category === 'entire_home') - (x.category === 'entire_home'));
+  const idOf = new Map(), noSpace = [], noSite = [], noCalendar = []; let home = null;
+  for (const x of spaces) {
+    const r = await sb.from('spaces').insert({ property_id: place.id, title: x.title, category: x.category, parent_space_id: x.category === 'private_room' ? home : null, quantity: 1 }).select('id').single();
+    if (r.error) { if (isAuthError(r.error)) await sessionOver(); noSpace.push(x.title); continue; } // skipped and named at the end; the rest go on
+    idOf.set(x.ref, r.data.id); if (x.category === 'entire_home' && !home) home = r.data.id;
+  }
+  // c. where each space is already listed, and the calendar links to read
+  const pairs = new Map(), sites = new Set(), toSync = new Set(); // pairs: "space channel" -> whether its site was added
+  for (const l of Array.isArray(result.links) ? result.links : []) {
+    const space_id = idOf.get(l?.spaceRef), channel = l?.channel, url = typeof l?.url === 'string' ? l.url : '';
+    if (!space_id || typeof channel !== 'string' || !Object.hasOwn(SITES, channel) || !['listing', 'calendar'].includes(l.kind) || !/^https?:\/\//i.test(url)) continue;
+    const pair = `${space_id} ${channel}`;
+    if (!pairs.has(pair)) {
+      const r = await sb.from('channel_listings').insert({ space_id, channel, status: 'live', booking_mode: 'request', ...(l.kind === 'listing' ? { url } : {}) });
+      if (r.error && isAuthError(r.error)) await sessionOver();
+      pairs.set(pair, !r.error);
+      if (r.error) { noSite.push(`${siteName(channel)} for “${spaces.find((x) => x.ref === l.spaceRef).title}”`); continue; }
+      sites.add(channel);
+      const feed = await sb.from('calendar_feeds').insert({ space_id, for_channel: channel }); // if this one fails, the site's row offers “Create link”
+      if (feed.error && isAuthError(feed.error)) await sessionOver();
+    } else if (!pairs.get(pair)) continue;
+    else if (l.kind === 'listing') {
+      const r = await sb.from('channel_listings').update({ url }).eq('space_id', space_id).eq('channel', channel);
+      if (r.error && isAuthError(r.error)) await sessionOver();
+    }
+    if (l.kind === 'calendar') {
+      const r = await sb.from('calendar_imports').upsert({ space_id, channel, url }, { onConflict: 'space_id,channel' });
+      if (r.error && isAuthError(r.error)) await sessionOver();
+      if (r.error) noCalendar.push(`the ${siteName(channel)} calendar link`); else toSync.add(space_id);
+    }
+  }
+  // d. the scan's ideas stay with the place in this browser, for the assistant (the estimate's own, if the scan found none)
+  const ideas = (Array.isArray(result.ideas) ? result.ideas : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).slice(0, 24)
+    .map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null }));
+  saveIdeas(place.id, ideas.length ? ideas : (pending?.ideas ?? []));
+  // e. show it
+  delete dlg().dataset.pending; clearPending();
+  if (ADD.inline) ADD.inline.key = ''; // the panel that is saving stays until the new place is on the page
+  if (dlg().open) closeDialog();
+  S.tab = 'places';
+  const show = async () => {
+    try { await loadAll(); }
+    catch (e) {
+      if (isAuthError(e)) await sessionOver();
+      if (!S.properties.some((p) => p.id === place.id)) S.properties.push({ id: place.id, state: null, ...row, created_at: new Date().toISOString() }); // saved, but the list could not be read again: show it anyway
+    }
+    render();
+  };
+  await show(); $(`#place-${place.id}`)?.scrollIntoView({ block: 'start' });
+  // f. read the calendars that were just connected (the regular sync reads them later if this try does not)
+  if (toSync.size) {
+    const answers = await Promise.all([...toSync].map((space_id) => callFn('calendar-sync', { space_id }).catch(() => null)));
+    if (answers.some((r) => r?.expired)) await sessionOver();
+    await show();
+  }
+  // g. say what was added
+  const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  const added = idOf.size ? ` with ${count(idOf.size, 'space')}${sites.size ? ` and ${count(sites.size, 'site')}` : ''}` : '';
+  const missed = [...noSpace, ...noSite, ...noCalendar];
+  const how = [noSpace.length ? '“Add a space”' : '', noSite.length ? '“Add a site”' : ''].filter(Boolean).join(' and ');
+  if (missed.length) toast(`Property added${added}, but ${andList(missed)} couldn't be added.${how ? ` Use ${how}.` : ''}${noCalendar.length ? ' Paste the calendar link under “Calendar connection”.' : ''}`, true);
+  else toast(idOf.size ? `Property added${added}.` : 'Property added. Now add what you rent there.', false, true);
 }
 // The address field gets the estimator's suggestions (loaded on first use; the field works as plain text without them).
 let suggestModule = null;
@@ -1193,10 +1361,14 @@ function kitChanged() {
   if (out._html !== html) { const urls = Object.fromEntries([...out.querySelectorAll('[data-listing-url]')].map((i) => [i.dataset.listingUrl, i.value])); out.innerHTML = html; out._html = html; for (const i of out.querySelectorAll('[data-listing-url]')) if (urls[i.dataset.listingUrl]) i.value = urls[i.dataset.listingUrl]; }
 }
 const dlg = () => $('#dlg');
-function openDialog(html) { const d = dlg(); delete d.dataset.pending; d.innerHTML = html; d.showModal(); d.querySelector('input, select, button')?.focus(); }
+function openDialog(html) { const d = dlg(); delete d.dataset.pending; d.innerHTML = html; if (!d.open) d.showModal(); d.querySelector('input, select, button')?.focus(); }
 function closeDialog() { dlg().close(); }
-// Closing the form that came from the estimator (Cancel or Escape) drops the handed-over address.
-$('#dlg').addEventListener('close', () => { dlg().classList.remove('wide'); if (dlg().dataset.pending) { delete dlg().dataset.pending; clearPending(); } });
+// Closing the dialog ends the add panel in it. Closing the one that came from the estimator (Cancel or Escape) drops the handed-over address.
+$('#dlg').addEventListener('close', () => {
+  dlg().classList.remove('wide');
+  if (ADD.dialog) { try { ADD.dialog.handle.destroy(); } catch { /* already gone */ } ADD.dialog = null; }
+  if (dlg().dataset.pending) { delete dlg().dataset.pending; clearPending(); }
+});
 $('#dlg').addEventListener('input', (e) => { if (e.target.closest('form[data-form="listing"]')) kitChanged.soon(); });
 kitChanged.soon = () => { clearTimeout(kitChanged.t); kitChanged.t = setTimeout(kitChanged, 120); };
 
@@ -1309,13 +1481,7 @@ document.addEventListener('click', async (e) => {
     if (!confirm('Mark this request as declined? The held dates are freed for other requests.')) return;
     await busy(t, async () => { const r = await callFn('booking-guard', { action: 'release', hold_id: t.dataset.id }); if (r.expired) { await endSession(); return; } if (r.error) throw new Error(r.error); S.verdict = null; await loadAll(); render(); toast('Request released.'); });
   }
-  else if (a === 'addplace') { placeDialog(); }
-  else if (a === 'estimatefirst') { // the other way in: check what the address could earn, then come back with the ideas
-    const f = t.closest('form'); const sp = splitAddress(f.elements.address.value);
-    const street = clean(sp.street, 200), city = clean(f.elements.city.value, 80) || sp.city, st = (clean(f.elements.state.value, 2) || sp.state || '').toUpperCase(), zip = clean(f.elements.postal_code.value, 10) || sp.zip;
-    if (!street) { f.querySelector('[data-place-msg]').textContent = 'Enter the street address.'; f.elements.address.focus(); return; }
-    location.href = `../estimate/#address=${encodeURIComponent([street, city, [st, zip].filter(Boolean).join(' ')].filter(Boolean).join(', '))}`;
-  }
+  else if (a === 'addplace') { addDialog(); }
   else if (a === 'listspace') { listingDialog(t.dataset.id); }
   else if (a === 'advice') {
     const x = S.advice[Number(t.dataset.i)]; const act = x?.action; if (!act) return;
@@ -1528,6 +1694,7 @@ function start() {
     if (!S.user) {
       if (was && !S.signingOut) notify(SESSION_ENDED); // signed out by the server (expired or revoked), not by the host
       if (S.authMode === 'newpw') S.authMode = 'signin';
+      if (S.pending) S.pending.offered = false; // offered again after the next sign-in
       S.recovering = false; resetData(); render(); return;
     }
     if (S.recovering) { render(); return; }
@@ -1537,6 +1704,7 @@ function start() {
     if (!S.user || S.recovering || document.hidden || dlg().open) return;
     // Don't redraw under someone who is typing: it would wipe what they've entered.
     if ([...document.querySelectorAll('#app input:not([type=radio]):not([type=checkbox])')].some((i) => i === document.activeElement || (i.type !== 'hidden' && i.value !== i.defaultValue))) return;
+    if (document.activeElement?.matches?.('#app textarea')) return; // the links box of the add panel
     refresh();
   }, 60000);
 }
