@@ -22,6 +22,28 @@ Verified live **2026-11-29**. Every dataset below is an official city, county, o
 | LADBS Electrical Permits Issued 2010–2019 (`yaaf-cyfa`) | `https://data.lacity.org/resource/yaaf-cyfa.json` | [City of LA Terms](https://data.lacity.org/stories/s/Terms-of-Use/5w74-h9p6) | City of LA (41,882 `solar='Y'` permits) | Historical 2010–2019 companion to `ysqd-apz7` (`la-city-solar-permits.js`). |
 | LADBS Temporary Special Event (TSE) Permits (`8spw-3fhx`) | `https://data.lacity.org/resource/8spw-3fhx.json` | CC0 1.0 | City of LA (22,741 rows; 15,369 with `lat_lon`) | Counts temporary special event permits (fairs, tents, stages), i.e. event activity, **not** permanent rentable event-space supply. |
 
+## Browser Cross-Origin (CORS) & Response Time
+
+Tested live **2026-11-29** with `GET` requests carrying `Origin: https://milessilverman.github.io` (3 timed calls per endpoint; `maps.lacity.org` and `caltrans-gis.dot.ca.gov` also tested with `Origin: https://example.com` and dynamically reflected the request origin). All 8 provider endpoints use simple `GET` requests without custom headers (no CORS preflight required).
+
+| Provider | Host | HTTP | `Access-Control-Allow-Origin` | `Vary` | Typical Response Time (3-run median / range) | Browser-Callable? |
+|---|---|---|---|---|---|---|
+| `la-county-str` | `services.arcgis.com` | 200 | `*` | `X-Esri-Authorization` | 24 ms (21–406 ms) | Yes |
+| `la-city-solar-permits` | `data.lacity.org` | 200 | `*` | `Accept-Encoding` | 171 ms (159–510 ms) | Yes |
+| `la-county-solar-permits` | `services.arcgis.com` | 200 | `*` | `X-Esri-Authorization` | 113 ms (87–147 ms) | Yes |
+| `la-city-metered-parking` | `data.lacity.org` | 200 | `*` | `Accept-Encoding` | 165 ms (157–273 ms) | Yes |
+| `la-city-parking-lots` | `maps.lacity.org` | 200 | `<request Origin>` (e.g. `https://milessilverman.github.io`) | `Origin` | 61 ms (58–129 ms) | Yes |
+| `la-county-parking-lots` | `services.arcgis.com` | 200 | `*` | `X-Esri-Authorization` | 86 ms (82–169 ms) | Yes |
+| `la-city-parking-businesses` | `data.lacity.org` | 200 | `*` | `Accept-Encoding` | 203 ms (194–246 ms) | Yes |
+| `caltrans-park-and-ride` | `caltrans-gis.dot.ca.gov` | 200 | `<request Origin>` (e.g. `https://milessilverman.github.io`) | `Origin` | 508 ms (457–615 ms) | Yes |
+
+### What Cannot Be Called From a Web Page
+
+- **LA City Home-Sharing Records Portal** (`https://planning.lacity.gov/homesharing`): interactive web lookup UI with no public CORS JSON/GIS API.
+- **CPUC California Distributed Generation Statistics** (`https://www.californiadgstats.ca.gov/`): bulk CSV/Excel downloads only, no browser-callable per-address JSON API.
+- **US Census Geocoder** (`geocoding.geo.census.gov`, existing `census-address.js`): no CORS headers (server-side only; `nearYou` relies on coordinates/city/ZIP already resolved by the caller or `la-cams-address.js`).
+- **Unauthenticated `data.lacity.org` rate limits**: Socrata allows cross-origin requests without an app token, but shared unauthenticated traffic from a single IP is subject to Socrata throttling.
+
 ## Questions With No Official Open Source
 
 - **1a. Registered STRs in City of Los Angeles and the other 87 incorporated cities:** LA City Planning's Home-Sharing Records Portal (`https://planning.lacity.gov/homesharing`) is an interactive web lookup UI with no public JSON/GIS API or open dataset on `data.lacity.org` or `geohub.lacity.org`; Santa Monica, Pasadena, Long Beach, and West Hollywood open-data portals also publish no STR registry dataset. Even unincorporated LA County's `TTC_Short-Term_Rental` table lacks coordinates for a radius query.

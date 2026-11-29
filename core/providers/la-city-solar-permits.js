@@ -24,7 +24,7 @@ export function cleanApn(raw) {
 }
 
 /**
- * Parse an address into validated street parts matching LADBS `primary_address` (e.g. "3854 N ENCINO HILLS PL").
+ * Parse an address into validated street parts matching LADBS `primary_address` (e.g. "4321 N EXAMPLE AVE").
  * @param {string} address
  */
 export function parseLadbsAddress(address) {
