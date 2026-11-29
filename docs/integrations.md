@@ -84,30 +84,58 @@ iCal import/export refresh latency: Airbnb documented (every 3 hours; manual Ref
 - Any sandbox signup, partner application or platform contact requires owner approval.
 - Re-run research for Swimply, Neighbor, Peerspace, Vrbo and Booking.com iCal help with an approved method (owner to supply the terms text).
 
-## Calendar links and listing pages per site (2026-11-29)
+## Pasted links and calendar settings by site (2026-11-29)
 
-Source of truth: `core/data/channel-capabilities.js` (each cell there carries its source URL, a verbatim quote and the date fetched). Two passes on 2026-11-29: the first with most hosts blocked, the second after the owner allowed more hosts. Only pages on each site's own domain were read, with `curl` through the proxy; nothing was logged into, submitted or contacted, and no bot challenge was worked around. A cell is `unknown` unless a fetched page says it. "Export" means the site gives the host a calendar link Everyspace can read; "import" means the site can read an Everyspace calendar link.
+This section updates the November 24 calendar findings above. The calendar facts in `core/data/channel-capabilities.js` cite public help pages, with a verbatim excerpt and the date reviewed. Export means copying a subscribable calendar link from the service. Import means the host can add an Everyspace iCalendar link. `unknown` records an unconfirmed direction.
 
-| Site | Export | Import | Listing by software | Start-listing page | Source |
-|---|---|---|---|---|---|
-| Airbnb | yes | yes | partner-only | https://www.airbnb.com/host/homes | airbnb.com/help/article/99 (export, import), /help/article/3418 (API programmes) |
-| Vrbo | unknown | unknown | partner-only | not found | integration-central.vrbo.com/t ("Request Access"; for software companies and property managers with their own system). Help pages redirect to www.vrbo.com, which answers HTTP 429 |
-| Booking.com | unknown | unknown | partner-only | not found | developers.booking.com/connectivity/docs |
-| Expedia | unknown | unknown | partner-only | not found | developers.expediagroup.com/supply/lodging ("not accepting direct connections from individual properties"). www.expedia.com answers HTTP 429 |
-| Furnished Finder | unknown | unknown | unknown | https://www.furnishedfinder.com/list-your-property | the list-your-property page (no calendar text). /faq and terms answered HTTP 403 |
-| Swimply | unknown | unknown | unknown | https://swimply.com/become-a-host | swimply.com/become-a-host (no calendar or terms text on it) |
-| Peerspace | unknown | unknown | unknown | not found | none (www.peerspace.com HTTP 403; help site redirects to a host that is not reachable) |
-| Neighbor | unknown | unknown | unknown | not found | none (www.neighbor.com HTTP 403 bot challenge; help.neighbor.com loads but shows no readable text) |
-| SpotHero | unknown | unknown | unknown | https://spothero.com/sell-parking/independent-sellers | spothero.com/legal/terms-of-use (automation rule only) |
-| Sniffspot | unknown | unknown | unknown | not found | none (www.sniffspot.com HTTP 403) |
-| Hipcamp | unknown | unknown | unknown | https://www.hipcamp.com/en-US/host | hipcamp.com/en-US/host, /terms. The host page says "You can sync your Hipcamp calendar with Airbnb, VRBO, and more", but does not say how or in which direction, so export and import stay unknown. support.hipcamp.com answers HTTP 403 |
-| Getmyboat | unknown | unknown | unknown | https://www.getmyboat.com/for-owners/ | getmyboat.com/for-owners/ (mentions Google Calendar, not a calendar link), /legal/terms/ (automation rule) |
-| Outdoorsy | unknown | unknown | unknown | not found | none (www.outdoorsy.com HTTP 403) |
-| RVshare | unknown | unknown | unknown | https://rvshare.com/list-your-rv | rvshare.com/list-your-rv, /terms-of-service (automation rule). Terms mention keeping the owner's calendar up to date, not links |
-| Craigslist | unknown | unknown | unknown | not found | craigslist.org/about/terms.of.use (automation rule only) |
-| Facebook Marketplace | unknown | unknown | unknown | not found | none (pages load as a script shell with no readable text) |
-| Direct | no | no | no | n/a | not a website: nothing to link |
-| Other | unknown | unknown | unknown | n/a | not a website: nothing is known |
+`splitPasted` finds links in pasted text. `recogniseLink` uses the hostname, path and identifying query parameters to classify each link. An identifier can be a number, a slug or a property-and-unit identifier. Profiles, such as Airbnb user pages and Facebook Marketplace profiles, have no listing ID. Calendar links carry an ID when the feed path identifies a listing. A bare domain uses HTTPS, and unsupported share routes return `unknown`. Recognition makes no network requests.
+
+| Site | Listing link pattern | iCal export | iCal import | Listing by software | Start-listing page | Calendar help |
+|---|---|---|---|---|---|---|
+| Airbnb | `/rooms/{id}`, `/rooms/plus/{id}`, `/h/{slug}` | yes | yes | partner-only | [Start listing](https://www.airbnb.com/host/homes) | [Airbnb Help](https://www.airbnb.com/help/article/99) |
+| Vrbo | `/{id}` or `/p{id}`, optional locale prefix and `ha`/`vb` suffix | yes | yes | partner-only | unknown | [Vrbo Help](https://help.vrbo.com/articles/How-do-I-import-my-iCal-or-Google-calendar) |
+| Booking.com | `/hotel/{country}/{slug}[.{locale}].html` | yes, eligible properties | yes, eligible properties | partner-only | unknown | [Booking.com Partner Hub](https://partner.booking.com/en-us/help/rates-availability/extranet-calendar/how-synchronize-your-calendars-across-channels) |
+| Expedia | `/{name}.h{id}.Hotel-Information` | unknown | unknown | partner-only | unknown | [Expedia Group guide for Vrbo](https://partner.expediagroup.com/content/dam/unified/partner/documents/one-pagers/iCal_onepager_en-au.pdf) |
+| Furnished Finder | `/property/{id}` or `/property/{id}_{unit}` | unknown | no iCal link | unknown | [Start listing](https://www.furnishedfinder.com/list-your-property) | [Furnished Finder Help](https://support.furnishedfinder.com/hc/en-us/articles/35107733754779-How-Do-I-Link-Another-Calendar) |
+| Swimply | `/pooldetails/{id}` | yes | yes | unknown | [Start listing](https://swimply.com/become-a-host) | [Swimply Help Center](https://swimply.zendesk.com/hc/en-us/articles/30133735282451-Syncing-Calendar) |
+| Peerspace | `/pages/listings/{id}` or `/l/{slug}`, optional locale prefix | yes | yes | unknown | unknown | [Peerspace export](https://support.peerspace.com/en/articles/10119392-how-to-sync-google-icloud-office-365-exchange-or-outlook), [import](https://support.peerspace.com/en/articles/10119394-how-to-sync-with-airbnb-vrbo-and-other-calendars-that-provide-an-icalendar-or-ics-url-link) |
+| Neighbor | `/storage-units/rentals/{id}` or `/listing/{id}` | unknown | unknown | unknown | unknown | [Neighbor Move-In Calendar](https://help.neighbor.com/en_us/managing-your-move-in-calendar-ry5kOtOTJe) |
+| SpotHero | `/facility/{id}` or `/search?spot-id={id}` | unknown | unknown | unknown | [Start listing](https://spothero.com/sell-parking/independent-sellers) | [SpotHero Operator Help](https://operator-help.spothero.com/en/articles/9319808-control-panel-overview) |
+| Sniffspot | `/listings/{area}/{slug}-{id}` | unknown | unknown | unknown | unknown | [Sniffspot Host Help](https://help.sniffspot.com/article/375-reservation-notifications-for-hosts) |
+| Hipcamp | `/land/{slug}-{id}`, optional locale prefix | yes, live listings | yes, live listings | unknown | [Start listing](https://www.hipcamp.com/en-US/host) | [Hipcamp Help](https://support.hipcamp.com/hc/en-us/articles/360038626712-Can-I-sync-my-Hipcamp-calendar-with-multiple-other-calendars-Desktop) |
+| Getmyboat | `/trips/{id}` | unknown | unknown | unknown | [Start listing](https://www.getmyboat.com/for-owners/) | [Getmyboat Calendar Integration](https://support.getmyboat.com/calendar-integration-with-getmyboat) |
+| Outdoorsy | `/rv-rental/{location}/{slug}_{id}-listing` | yes | yes for listed platforms. Everyspace link unconfirmed | unknown | unknown | [Outdoorsy Host Help](https://support.outdoorsy.com/hc/en-us/articles/37985661024027-What-is-calendar-sync-How-does-it-work) |
+| RVshare | `/rvs/details/{id}` | yes | yes | unknown | [Start listing](https://rvshare.com/list-your-rv) | [RVshare export](https://rvshare.my.site.com/s/article/How-do-I-sync-my-RVshare-calendar-with-another-calendar), [import](https://rvshare.my.site.com/s/article/Can-I-connect-external-calendars-to-my-RVshare-listing-calendar) |
+| Craigslist | `/[{area}/]{category}/d/{slug}/{id}.html` on the city subdomain | unknown | unknown | unknown | unknown | [Craigslist Posting Help](https://www.craigslist.org/about/help/posting/create) |
+| Facebook Marketplace | `/marketplace/item/{id}` | unknown | unknown | unknown | unknown | [Selling on Marketplace](https://www.facebook.com/help/153832041692242/) |
+| Direct | — | no | no | no | — | — |
+| Other | — | unknown | unknown | unknown | — | — |
+
+### Where to find calendar controls
+
+- For **Airbnb**, go to Calendar → select listing → Availability → Connect calendars → Connect to another website. Copy the Airbnb link or paste the external `.ics` URL and choose **Add calendar**. [Airbnb Help](https://www.airbnb.com/help/article/99)
+- For **Vrbo**, go to Owner Dashboard → Calendar → Availability → Connect calendars. Choose **Export calendar** → **Copy URL**, or paste the external URL in **Calendar link** and save. Listings managed by third-party software use that software’s sync settings. [Vrbo Help](https://help.vrbo.com/articles/How-do-I-import-my-iCal-or-Google-calendar)
+- For **Booking.com**, go to Extranet → Rates & Availability → Sync calendars → choose room or unit → Add calendar connection. Paste the external link to import. For export, use **Skip to export** and **Copy link**. The property must be open for bookings, have at most 20 room types with one unit each, and use no connectivity provider. The Extranet user needs Rates & Availability permissions. [Booking.com Partner Hub](https://partner.booking.com/en-us/help/rates-availability/extranet-calendar/how-synchronize-your-calendars-across-channels)
+- **Furnished Finder** links Airbnb or Vrbo calendars from Calendar → Add. The guide excludes iCal links. [Furnished Finder Help](https://support.furnishedfinder.com/hc/en-us/articles/35107733754779-How-Do-I-Link-Another-Calendar)
+- For **Swimply**, go to Host Calendar → Availability → Sync external calendars → iCalendar. Copy the Swimply subscription URL for export or paste the external iCalendar link for import. [Swimply Help Center](https://swimply.zendesk.com/hc/en-us/articles/30133735282451-Syncing-Calendar)
+- For **Peerspace**, select the space in Calendar. Use **Share Calendar** to copy a link. To import, choose **Get Started** → **Continue** → **Import iCalendar (iCal) URL**. [Peerspace export](https://support.peerspace.com/en/articles/10119392-how-to-sync-google-icloud-office-365-exchange-or-outlook), [import](https://support.peerspace.com/en/articles/10119394-how-to-sync-with-airbnb-vrbo-and-other-calendars-that-provide-an-icalendar-or-ics-url-link)
+- On **Hipcamp** desktop, go to Calendar → Options → Sync external calendars → Add Calendar. Copy **Export Link** or paste your external feed under **Import Link**. The listing must be live. [Hipcamp Help](https://support.hipcamp.com/hc/en-us/articles/360038626712-Can-I-sync-my-Hipcamp-calendar-with-multiple-other-calendars-Desktop)
+- On the **Outdoorsy** website, go to Host Dashboard → Calendar → Calendar sync → Copy URL. **Add calendar** imports `.ics` links from the platforms listed in the guide. Everyspace feed compatibility remains unconfirmed. [Outdoorsy Host Help](https://support.outdoorsy.com/hc/en-us/articles/37985661024027-What-is-calendar-sync-How-does-it-work)
+- For **RVshare**, go to Owner Calendar → select **Update Calendar** for the listing → **Export Listing Link**. To import, choose the listing calendar → **Calendar Sync** → **Add Calendar**. The guide says imported events appear on the calendar and calls them read-only. It leaves automatic date blocking unspecified. [RVshare export](https://rvshare.my.site.com/s/article/How-do-I-sync-my-RVshare-calendar-with-another-calendar), [import](https://rvshare.my.site.com/s/article/Can-I-connect-external-calendars-to-my-RVshare-listing-calendar)
+
+### What the public help leaves unconfirmed
+
+The help pages below describe other controls. Host iCalendar links in either direction remain unconfirmed for these seven sites.
+
+- The **Expedia Group** calendar guide covers the Vrbo Owner Dashboard. Calendar-link settings in Expedia Partner Central remain unconfirmed. [Expedia Group guide for Vrbo](https://partner.expediagroup.com/content/dam/unified/partner/documents/one-pagers/iCal_onepager_en-au.pdf)
+- **Neighbor** lets hosts set move-in dates manually in Listings dashboard → Calendar. [Neighbor Move-In Calendar](https://help.neighbor.com/en_us/managing-your-move-in-calendar-ry5kOtOTJe)
+- **SpotHero** documents a Control Panel for managing inventory and availability. [SpotHero Operator Help](https://operator-help.spothero.com/en/articles/9319808-control-panel-overview)
+- **Sniffspot** documents sending reservations to Google Calendar from Spot preferences. [Sniffspot Host Help](https://help.sniffspot.com/article/375-reservation-notifications-for-hosts)
+- **Getmyboat** documents adding individual confirmed bookings to an external calendar. [Getmyboat Calendar Integration](https://support.getmyboat.com/calendar-integration-with-getmyboat)
+- The **Craigslist** posting guide covers creating and publishing a listing. [Craigslist Posting Help](https://www.craigslist.org/about/help/posting/create)
+- **Facebook Marketplace** seller help covers creating and managing listings. [Selling on Marketplace](https://www.facebook.com/help/153832041692242/)
+
+Furnished Finder’s export remains unconfirmed. Outdoorsy documents imports from a named set of platforms, and Everyspace’s feed is unconfirmed there.
 
 Automation wording found in terms (verbatim, in the data file):
 - Airbnb: "Do not use bots, crawlers, scrapers, or other automated means to access or collect data or other content..."
@@ -119,15 +147,4 @@ Automation wording found in terms (verbatim, in the data file):
 
 These bar automated access to the site. None says anything about posting listings by software, so Listing by software stays `unknown` unless a partner page says otherwise. No title or description character limit was found on any fetched page (all `null`).
 
-Cells: 16 real sites x 4 key cells (export, import, listing by software, start-listing page) = 64; 13 are confirmed, 51 are `unknown`/not found. No site other than Airbnb is confirmed to offer a calendar link in either direction.
-
-### Not verified, and why
-
-- **Calendar links (export and import) for every site except Airbnb:** no fetched page on the site's own domain states them. Where a help centre exists, it was either unreachable or showed no readable text (list below).
-- **Reachable but refused automated requests by the site itself** (nothing was done to get around this): www.vrbo.com and help.vrbo.com (redirects there; HTTP 429), www.expedia.com (HTTP 429), www.neighbor.com (HTTP 403 challenge), www.peerspace.com (HTTP 403), www.sniffspot.com (HTTP 403), www.outdoorsy.com (HTTP 403), support.hipcamp.com (HTTP 403 challenge), www.furnishedfinder.com/faq and its terms pages (HTTP 403), partner.booking.com (HTTP 202 with an empty page).
-- **Loads, but only as a script shell with no readable text:** help.neighbor.com, www.facebook.com (home, Marketplace, terms and commerce-policy pages).
-- **Hosts that were allowed but did not answer (HTTP 502 from the proxy, probably names that do not exist; they were guesses):** help.swimply.com, support.swimply.com, support.spothero.com. Retried once after the first try. Help hosts that redirect somewhere not allowed: help.peerspace.com (to support.peerspace.com).
-- **Still not on the allow-list, named by the pages themselves:** support.furnishedfinder.com, support.getmyboat.com, owner-toolkit.rvshare.com, rvshare.my.site.com, support.peerspace.com, post.craigslist.org (not tried).
-- **Loaded, but no calendar or API text on the pages read:** Swimply (guessed `/terms`, `/help`, `/legal`, `/tos` returned 404), SpotHero (`/faq` returned 404), Getmyboat, RVshare, Furnished Finder (list-your-property), Craigslist (terms, posting and legal help pages).
-- **Vrbo listing by software:** recorded `partner-only` from Integration Central ("Request Access"); its start-listing and calendar pages are on www.vrbo.com, which refused the request.
-- **Airbnb title and description limits:** no page stating them was found among the pages fetched.
+The partner-only and start-listing cells above come from the listing sources in `core/data/channel-capabilities.js`.

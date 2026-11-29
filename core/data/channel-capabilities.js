@@ -4,8 +4,8 @@
 // fetched on the date in `retrieved`, with a short verbatim quote. A cell that could not be
 // confirmed is 'unknown' (or null) with source null. Never fill a gap from memory.
 //
-// Fetch notes (2026-11-29): many hosts were blocked by the network allow-list or by the
-// site's own bot protection. Those sites stay 'unknown'. See docs/integrations.md.
+// Calendar import means a host can paste an Everyspace iCalendar link. See the
+// calendar settings and provider restrictions in docs/integrations.md.
 
 /** @typedef {{value:'yes'|'no'|'unknown', source:string|null, quote:string|null, retrieved:string|null}} Fact */
 /** @typedef {{value:'partner-only'|'no'|'unknown', source:string|null, quote:string|null, retrieved:string|null}} ApiFact */
@@ -32,14 +32,14 @@ export const CHANNEL_CAPABILITIES = {
     calendarExport: {
       value: 'yes',
       source: 'https://www.airbnb.com/help/article/99',
-      quote: 'To export, we’ll give you a URL that you’ll paste into the other website’s calendar',
+      quote: 'To export your calendar, copy the Airbnb calendar link',
       retrieved: '2026-11-29',
     },
     calendarImport: {
       value: 'yes',
       source: 'https://www.airbnb.com/help/article/99',
       quote: 'Make sure the URL ends in .ics, because other URLs won’t work.',
-      retrieved: '2026-11-24',
+      retrieved: '2026-11-29',
     },
     listingByApi: {
       value: 'partner-only',
@@ -61,10 +61,19 @@ export const CHANNEL_CAPABILITIES = {
     },
   },
   vrbo: {
-    // help.vrbo.com redirects to www.vrbo.com, which answers HTTP 429, so no help article could be read. Integration Central loaded.
     name: 'Vrbo',
-    calendarExport: unk(),
-    calendarImport: unk(),
+    calendarExport: {
+      value: 'yes',
+      source: 'https://help.vrbo.com/articles/How-do-I-import-my-iCal-or-Google-calendar',
+      quote: 'Select Export calendar.',
+      retrieved: '2026-11-29',
+    },
+    calendarImport: {
+      value: 'yes',
+      source: 'https://help.vrbo.com/articles/How-do-I-import-my-iCal-or-Google-calendar',
+      quote: 'Paste the copied calendar link into the Calendar link field.',
+      retrieved: '2026-11-29',
+    },
     listingByApi: {
       value: 'partner-only',
       source: 'https://integration-central.vrbo.com/t',
@@ -77,10 +86,20 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   booking_com: {
-    // Only developers.booking.com could be read; partner.booking.com answered HTTP 202 with an empty page.
+    // Calendar sync is only available to properties that meet the guide's eligibility rules.
     name: 'Booking.com',
-    calendarExport: unk(),
-    calendarImport: unk(),
+    calendarExport: {
+      value: 'yes',
+      source: 'https://partner.booking.com/en-us/help/rates-availability/extranet-calendar/how-synchronize-your-calendars-across-channels',
+      quote: 'Copy link to copy your Booking.com calendar link',
+      retrieved: '2026-11-29',
+    },
+    calendarImport: {
+      value: 'yes',
+      source: 'https://partner.booking.com/en-us/help/rates-availability/extranet-calendar/how-synchronize-your-calendars-across-channels',
+      quote: 'add the link to the external calendar you want to import reservations from.',
+      retrieved: '2026-11-29',
+    },
     listingByApi: {
       value: 'partner-only',
       source: 'https://developers.booking.com/connectivity/docs',
@@ -93,7 +112,7 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   expedia: {
-    // Only the Expedia Group developer pages could be read; www.expedia.com answered HTTP 429 (refused by the site).
+    // The Expedia Group iCalendar guide describes the Vrbo Owner Dashboard.
     name: 'Expedia',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -109,10 +128,14 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   furnished_finder: {
-    // Only the list-your-property page loaded. /faq and the terms pages answered HTTP 403; the help centre (support.furnishedfinder.com) is not reachable.
     name: 'Furnished Finder',
     calendarExport: unk(),
-    calendarImport: unk(),
+    calendarImport: {
+      value: 'no',
+      source: 'https://support.furnishedfinder.com/hc/en-us/articles/35107733754779-How-Do-I-Link-Another-Calendar',
+      quote: 'iCal links are not supported.',
+      retrieved: '2026-11-29',
+    },
     listingByApi: unkApi(),
     startListingUrl: {
       value: 'https://www.furnishedfinder.com/list-your-property',
@@ -124,10 +147,19 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   swimply: {
-    // Only /become-a-host and the home page could be read. No terms or help page was found.
     name: 'Swimply',
-    calendarExport: unk(),
-    calendarImport: unk(),
+    calendarExport: {
+      value: 'yes',
+      source: 'https://swimply.zendesk.com/hc/en-us/articles/30133735282451-Syncing-Calendar',
+      quote: 'paste the Swimply link into your calendar client.',
+      retrieved: '2026-11-29',
+    },
+    calendarImport: {
+      value: 'yes',
+      source: 'https://swimply.zendesk.com/hc/en-us/articles/30133735282451-Syncing-Calendar',
+      quote: 'paste your external calendar’s iCalendar link.',
+      retrieved: '2026-11-29',
+    },
     listingByApi: unkApi(),
     startListingUrl: {
       value: 'https://swimply.com/become-a-host',
@@ -139,10 +171,19 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   peerspace: {
-    // www.peerspace.com answered HTTP 403; help.peerspace.com redirects to support.peerspace.com, which is not reachable.
     name: 'Peerspace',
-    calendarExport: unk(),
-    calendarImport: unk(),
+    calendarExport: {
+      value: 'yes',
+      source: 'https://support.peerspace.com/en/articles/10119392-how-to-sync-google-icloud-office-365-exchange-or-outlook',
+      quote: 'To share your Peerspace calendar with an external calendar, click the “Share Calendar” button',
+      retrieved: '2026-11-29',
+    },
+    calendarImport: {
+      value: 'yes',
+      source: 'https://support.peerspace.com/en/articles/10119394-how-to-sync-with-airbnb-vrbo-and-other-calendars-that-provide-an-icalendar-or-ics-url-link',
+      quote: 'Import iCalendar (iCal) URL',
+      retrieved: '2026-11-29',
+    },
     listingByApi: unkApi(),
     startListingUrl: noUrl(),
     titleMax: noLimit(),
@@ -150,7 +191,7 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   neighbor: {
-    // www.neighbor.com answered HTTP 403 (bot challenge). help.neighbor.com loads only a script shell with no readable text.
+    // Host Standards describe blocking unavailable move-in dates.
     name: 'Neighbor',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -180,7 +221,7 @@ export const CHANNEL_CAPABILITIES = {
     },
   },
   sniffspot: {
-    // www.sniffspot.com answered HTTP 403 (publisher bot protection).
+    // Host help documents a Google Calendar connection for reservations.
     name: 'Sniffspot',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -191,11 +232,19 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   hipcamp: {
-    // The host page says calendars can be synced with other sites but does not say how
-    // (no .ics link is named), so export and import stay 'unknown'.
     name: 'Hipcamp',
-    calendarExport: unk(),
-    calendarImport: unk(),
+    calendarExport: {
+      value: 'yes',
+      source: 'https://support.hipcamp.com/hc/en-us/articles/360038626712-Can-I-sync-my-Hipcamp-calendar-with-multiple-other-calendars-Desktop',
+      quote: 'click Copy to copy the Hipcamp export URL.',
+      retrieved: '2026-11-29',
+    },
+    calendarImport: {
+      value: 'yes',
+      source: 'https://support.hipcamp.com/hc/en-us/articles/360038626232-How-do-I-sync-my-Hipcamp-calendar-with-my-VRBO-calendar-Desktop',
+      quote: 'You can sync to any services that use iCAL/ics links.',
+      retrieved: '2026-11-29',
+    },
     listingByApi: unkApi(),
     startListingUrl: {
       value: 'https://www.hipcamp.com/en-US/host',
@@ -211,7 +260,7 @@ export const CHANNEL_CAPABILITIES = {
     },
   },
   getmyboat: {
-    // The owners page and terms loaded; neither names a calendar link. The owners page mentions Google Calendar only.
+    // Calendar help describes adding individual confirmed bookings to a calendar.
     name: 'Getmyboat',
     calendarExport: unk(),
     calendarImport: unk(),
@@ -230,9 +279,14 @@ export const CHANNEL_CAPABILITIES = {
     },
   },
   outdoorsy: {
-    // www.outdoorsy.com answered HTTP 403 (publisher bot protection).
+    // The import instructions list supported platforms. They do not confirm Everyspace links.
     name: 'Outdoorsy',
-    calendarExport: unk(),
+    calendarExport: {
+      value: 'yes',
+      source: 'https://support.outdoorsy.com/hc/en-us/articles/37985661024027-What-is-calendar-sync-How-does-it-work',
+      quote: 'Locate the Calendar sync section and click Copy URL.',
+      retrieved: '2026-11-29',
+    },
     calendarImport: unk(),
     listingByApi: unkApi(),
     startListingUrl: noUrl(),
@@ -241,10 +295,19 @@ export const CHANNEL_CAPABILITIES = {
     automationRule: noRule(),
   },
   rvshare: {
-    // The list-your-rv page and terms loaded; owner help (rvshare.my.site.com, owner-toolkit.rvshare.com) is not reachable.
     name: 'RVshare',
-    calendarExport: unk(),
-    calendarImport: unk(),
+    calendarExport: {
+      value: 'yes',
+      source: 'https://rvshare.my.site.com/s/article/How-do-I-sync-my-RVshare-calendar-with-another-calendar',
+      quote: 'Select Export Listing Link',
+      retrieved: '2026-11-29',
+    },
+    calendarImport: {
+      value: 'yes',
+      source: 'https://rvshare.my.site.com/s/article/Can-I-connect-external-calendars-to-my-RVshare-listing-calendar',
+      quote: 'Yes, you can connect external calendars to your RVshare listing’s calendar.',
+      retrieved: '2026-11-29',
+    },
     listingByApi: unkApi(),
     startListingUrl: {
       value: 'https://rvshare.com/list-your-rv',
@@ -275,7 +338,7 @@ export const CHANNEL_CAPABILITIES = {
     },
   },
   facebook: {
-    // www.facebook.com loads only a script shell; its terms and Marketplace pages show no readable text.
+    // The Marketplace seller guide describes creating and managing listings.
     name: 'Facebook Marketplace',
     calendarExport: unk(),
     calendarImport: unk(),

@@ -15,7 +15,7 @@ const DOMAINS = {
   booking_com: ['booking.com'],
   expedia: ['expedia.com', 'expediagroup.com'],
   furnished_finder: ['furnishedfinder.com'],
-  swimply: ['swimply.com'],
+  swimply: ['swimply.com', 'swimply.zendesk.com'],
   peerspace: ['peerspace.com'],
   neighbor: ['neighbor.com'],
   spothero: ['spothero.com'],
@@ -23,7 +23,7 @@ const DOMAINS = {
   hipcamp: ['hipcamp.com'],
   getmyboat: ['getmyboat.com'],
   outdoorsy: ['outdoorsy.com'],
-  rvshare: ['rvshare.com'],
+  rvshare: ['rvshare.com', 'rvshare.my.site.com'],
   craigslist: ['craigslist.org'],
   facebook: ['facebook.com', 'meta.com', 'fb.com'],
 };
