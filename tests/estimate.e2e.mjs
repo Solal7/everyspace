@@ -699,6 +699,26 @@ await scenario('no-JavaScript notice; range per selected idea', async (page, rec
   assert.match(await text(page, '#earn-headline'), /^\$[\d,]+ to \$[\d,]+ a year$/, 'the headline is a range too');
 });
 
+await scenario('earnings page: one button hands the property to the Host Console; the address and the ideas in the total travel in the link only', async (page, rec) => {
+  await happy(page, rec);
+  await toEarn(page);
+  const before = rec.mocked.length;
+  const link = page.locator('#add-to-host');
+  assert.equal((await link.innerText()).trim(), 'Add this property to my Host Console');
+  const href = await link.getAttribute('href');
+  assert.ok(href.startsWith('../host/#add=1&address='), href);
+  const q = new URLSearchParams(href.split('#')[1]);
+  const street = (await text(page, '.earn-title .muted')).trim();
+  assert.ok(street.length > 3 && q.get('address').startsWith(street), `the link carries the address shown on the page: ${q.get('address')}`);
+  const included = await page.locator('#combo-selected [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
+  assert.ok(included.length >= 1);
+  assert.deepEqual(q.get('spaces').split('|').map((x) => x.split(':')[0]), included, 'the ideas in the total, in order');
+  assert.ok(q.get('spaces').split('|').every((x) => /^[a-z_]+:[^|:]+$/.test(x)), 'each idea as key:Label');
+  assert.match(await text(page, '#earn-handoff'), /It needs an account\. Nothing is added until you confirm it there\./);
+  assert.equal(rec.mocked.length, before, 'showing the button sends nothing');
+  assert.equal(await page.getByRole('link', { name: 'Already renting? Manage your spaces in the Host Console' }).count(), 1, 'the footer link is still there, once');
+});
+
 // ---- the county path (first choice): Los Angeles County's public services, mocked from synthetic fixtures ----------------
 const PFX = path.join(ROOT, 'core/tests/fixtures/providers');
 const pfx = (n) => JSON.parse(fs.readFileSync(path.join(PFX, n), 'utf8'));

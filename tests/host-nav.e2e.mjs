@@ -133,7 +133,7 @@ function startServer() {
       let f = path.join(ROOT, rel);
       if (f.startsWith(ROOT) && fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
       if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
-      res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : 'text/plain' }); res.end(fs.readFileSync(f));
+      res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'text/plain' }); res.end(fs.readFileSync(f));
     });
     server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` }));
   });
@@ -146,6 +146,8 @@ async function wire(context, backend, seen) {
     if (u.hostname.endsWith('.supabase.co')) { seen.supabase++; return backend.handle(route); }
     if (u.hostname === 'cdn.jsdelivr.net' && u.pathname.includes('@supabase/supabase-js')) { if (seen.blockCdn) return route.abort(); return route.fulfill({ contentType: 'application/javascript', body: STUB }); }
     if (u.hostname === 'fonts.googleapis.com') return route.fulfill({ contentType: 'text/css', body: '' });
+    if (u.hostname === 'public.gis.lacounty.gov' && u.pathname.includes('CAMS_Locator')) return route.fulfill({ contentType: 'application/json', headers: CORS_H, body: JSON.stringify(u.pathname.endsWith('/suggest') ? { suggestions: [] } : { candidates: [] }) }); // the add-a-place form's address suggestions: none here
+    if (u.hostname === 'photon.komoot.io') return route.fulfill({ contentType: 'application/json', headers: CORS_H, body: JSON.stringify({ features: [] }) });
     seen.other.push(`${route.request().method()} ${u.href}`); return route.abort();
   });
 }
@@ -258,9 +260,10 @@ try {
     check(await hscroll(page) <= 0, `[${label}] empty account: no horizontal scroll`);
     await shot(page, `${label}-empty-places`);
     // first-run walkthrough: place -> space -> site
+    await page.fill('form[data-form=place] input[name=address]', '12 Elm St'); await page.fill('form[data-form=place] input[name=city]', 'Pasadena');
     await page.fill('form[data-form=place] input[name=title]', 'Elm Cottage'); await page.click('form[data-form=place] button[type=submit]');
-    await page.waitForSelector('[data-act=addspace]'); check(/Elm Cottage/.test(await view(page)), `[${label}] adding a place shows it`);
-    check(b.db.properties[0].host_id === U && b.db.properties[0].city === 'Los Angeles', `[${label}] the place is saved for this host`);
+    await page.waitForSelector('[data-act=addspace]'); check(/Elm Cottage/.test(await view(page)) && /12 Elm St, Pasadena, CA/.test(await view(page)), `[${label}] adding a place shows it with its address`);
+    check(b.db.properties[0].host_id === U && b.db.properties[0].address === '12 Elm St' && b.db.properties[0].city === 'Pasadena', `[${label}] the place is saved for this host`);
     await page.click('[data-act=addspace]'); await page.fill('dialog input[name=title]', 'Whole house'); await page.click('dialog button[type=submit]');
     await page.waitForSelector('[data-act=addsite]'); check(b.db.spaces.length === 1 && b.db.spaces[0].quantity === 1, `[${label}] adding a space saves it`);
     await page.click('[data-act=addsite]'); await page.selectOption('dialog select[name=channel]', 'airbnb'); await page.click('dialog button[type=submit]');
@@ -319,7 +322,9 @@ try {
     // links: every anchor is in-page, or opens safely
     const links = []; for (const k of TABS) { await goTab(page, k); links.push(...await page.evaluate(() => [...document.querySelectorAll('a')].map((a) => ({ href: a.getAttribute('href'), target: a.target, rel: a.rel, text: a.textContent.trim() })))); }
     const external = links.filter((l) => /^(https?:)?\/\//i.test(l.href ?? ''));
-    check(links.length > 0 && links.every((l) => l.href === '#' || external.includes(l)), `every link is in-page ("#") or external (${links.length} links, ${external.length} external)`);
+    const own = (l) => l.href === '../' || /^\.\.\/estimate\/#address=[^&\s]+$/.test(l.href ?? ''); // the name and "Estimate a property" lead home; a place leads to its own estimate
+    check(links.length > 0 && links.every((l) => l.href === '#' || own(l) || external.includes(l)), `every link is in-page ("#"), leads to this site's estimator, or is external (${links.length} links, ${external.length} external)`);
+    check(links.filter(own).length >= 2 * TABS.length && links.filter(own).every((l) => !l.target), 'the header links to the estimator on every tab, in the same window');
     check(external.every((l) => /noopener/.test(l.rel) && l.target === '_blank'), 'external links open in a new tab with rel=noopener');
     check(await page.locator('[target=_blank]:not([rel~=noopener])').count() === 0, 'no target=_blank without noopener');
     // in-page links do not scroll away or change the address

@@ -94,6 +94,9 @@ await scenario('homepage renders: no console errors, no requests off localhost, 
 
 await scenario('Host Console link and attribution', async (page) => {
   await page.goto(`${ORIGIN}/`);
+  // the header's button bar: the name leads home, the current page is marked, the Host Console is one tap away
+  assert.equal(await page.getAttribute('header.top a.logo', 'href'), './');
+  assert.deepEqual(await page.locator('header.top nav a').evaluateAll((els) => els.map((a) => [a.textContent.trim(), a.getAttribute('href'), a.getAttribute('aria-current')])), [['Estimate', '#address', 'page'], ['Host Console', 'host/', null]]);
   assert.equal(await page.getByRole('link', { name: 'Manage your spaces' }).getAttribute('href'), 'host/');
   assert.equal(await page.getByRole('link', { name: 'See the earlier demo' }).count(), 0);
   assert.match(await page.locator('#attribution').innerText(), /Property data: Los Angeles County public GIS services\. Map data © OpenStreetMap contributors \(ODbL\)\./);

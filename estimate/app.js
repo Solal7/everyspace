@@ -1037,7 +1037,26 @@ function earnHtml(view) {
       ${other || permits ? `<div class="earn-ideas">${other}${permits}</div>` : ''}
       ${controlsHtml()}
     </div>
+    ${hostHandoffHtml(view)}
   </div>`;
+}
+
+/**
+ * The button that carries this property to the Host Console's "Add a place" form: the address and the ideas in the total,
+ * in the link's fragment (the part after #, which browsers do not send to a server). It is only a link: nothing is added
+ * until the owner confirms on that page.
+ */
+function hostHandoffHtml(view) {
+  const a = S.profile.attributes.address;
+  const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
+  if (!address) return '';
+  const spaces = view.opt.selected.map((id) => `${id}:${String(view.byId[id]?.label ?? '').replace(/[|:]/g, ' ')}`).join('|');
+  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}`;
+  return `<section class="card earn-handoff" id="earn-handoff" aria-labelledby="h-handoff">
+    <div><h2 id="h-handoff">Ready to rent some of this out?</h2>
+      <p class="small muted">Add this property to your Host Console to keep track of what you rent here and the sites it is listed on. It needs an account. Nothing is added until you confirm it there.</p></div>
+    <a class="btn primary" id="add-to-host" href="${esc(href)}">Add this property to my Host Console</a>
+  </section>`;
 }
 
 /** Options that wait for one answer from the owner: no number, one question, a link back to the line. */

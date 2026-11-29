@@ -192,12 +192,41 @@ main a[data-tab] { display: inline-flex; align-items: center; min-height: 32px; 
 dialog { border: 1px solid var(--line); border-radius: var(--card-radius); padding: 0; background: var(--surface); color: var(--ink); width: min(560px, calc(100% - 32px)); box-shadow: 0 20px 60px rgba(0,0,0,.25); }
 dialog::backdrop { background: rgba(10, 15, 20, .45); }
 dialog .dh { padding: 18px 20px 0; } dialog .db { padding: 16px 20px; } dialog .df { padding: 0 20px 18px; display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+
+/* header: the name links home; one button leads back to the estimator */
+a.logo { color: inherit; text-decoration: none; }
+.toplinks { display: flex; gap: 8px; margin-inline-start: auto; }
+.who .toplink { flex: none; }
+
+/* the address field and its suggestions (the same list the estimator shows) */
+.fgroup > label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 5px; }
+.suggest-wrap { position: relative; min-width: 0; }
+.suggest-wrap input { display: block; width: 100%; }
+.suggest-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(10, 15, 20, .18); max-height: 16rem; overflow: auto; }
+.suggest-list[hidden] { display: none; }
+.suggest-list li { padding: 9px 10px; border-radius: 8px; cursor: pointer; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.suggest-list li:hover, .suggest-list li.active { background: var(--accent-soft); }
+.suggest-list li.active { outline: 2px solid var(--accent); outline-offset: -2px; }
+.suggest-list li mark { background: none; color: inherit; font-weight: 700; }
+.suggest-list.stale li { opacity: .6; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* what you rent at a place: tick boxes in the add-a-place form, quick buttons on an empty place */
+.picks-set { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 0; min-width: 0; }
+.picks-set legend { font-size: 13px; font-weight: 600; padding: 0 6px; color: var(--ink-2); }
+.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px; }
+.pick { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.pick input { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
+.pick:has(input:checked) { border-color: var(--accent-line); background: var(--accent-soft); }
+.quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.place-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pending-note { margin-bottom: 14px; }
 </style>
 </head>
 <body>
 <div id="app">
   <header class="top"><div class="wrap">
-    <div class="logo"><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 11h7v9m0-9 4-3 5 4"/></svg></i><div>Everyspace <span>Host</span></div></div>
+    <a class="logo" href="../" aria-label="Everyspace home"><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 11h7v9m0-9 4-3 5 4"/></svg></i><div>Everyspace <span>Host</span></div></a>
   </div></header>
   <div class="wrap auth"><p class="card muted auth-status">Loading…</p></div>
 </div>
@@ -343,8 +372,61 @@ const fail = (error) => Object.assign(new Error(/failed to fetch|networkerror|lo
 const must = ({ data, error }) => { if (error) throw fail(error); return data; };
 
 // ------------------------------------------------------------------ state
-const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false };
+const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null };
 const RESERVATION_LIMIT = 1000;
+
+// ------------------------------------------------------------------ a place handed over from the estimator
+// The estimator's "Add this property to my Host Console" button opens this page with #add=1&address=…&spaces=key:Label|key:Label.
+// Nothing is written from that link alone: it only pre-fills the "Add a place" form, and the host presses "Add place".
+// The address is kept for this browser tab (sessionStorage) so it survives signing in, and is dropped once used or cancelled.
+const PENDING_KEY = 'everyspace.pendingPlace';
+// which kind of space each of the estimator's ideas becomes here (anything else is added as "Other")
+const IDEA_TYPES = { entire_home: 'entire_home', adu: 'adu', private_room: 'private_room', backyard: 'backyard', yard_campsite: 'backyard', pool: 'pool', workspace: 'studio',
+  parking_spot: 'parking_spot', rv_parking: 'parking_spot', lot_parking: 'parking_spot', garage_storage: 'garage', attic_storage: 'storage', basement_storage: 'storage', warehouse_storage: 'storage' };
+const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+function pendingFrom(address, spacesText) {
+  const a = clean(address, 200).replace(/,\s*(\d{5}(?:-\d{4})?)$/, ' $1'); // "…, CA, 90019" reads better as "…, CA 90019"
+  if (!a) return null;
+  const spaces = [];
+  for (const part of String(spacesText ?? '').split('|').slice(0, 12)) {
+    const i = part.indexOf(':'); const key = (i < 0 ? part : part.slice(0, i)).trim();
+    if (!/^[a-z_]{2,40}$/.test(key)) continue;
+    const type = IDEA_TYPES[key] ?? 'other';
+    const title = clean(i < 0 ? '' : part.slice(i + 1), 60) || SPACE_TYPES[type];
+    if (!spaces.some((x) => x.type === type && x.title === title)) spaces.push({ type, title });
+  }
+  return { address: a, spaces };
+}
+function readPending() {
+  try {
+    const hp = new URLSearchParams(location.hash.slice(1));
+    if (hp.get('add')) {
+      const p = pendingFrom(hp.get('address'), hp.get('spaces'));
+      history.replaceState(null, '', location.pathname + location.search); // the address does not stay in the address bar
+      if (p) { try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch { /* private window: kept for this page view only */ } return p; }
+    }
+    const kept = JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null');
+    const address = clean(kept?.address, 200);
+    if (!address) return null;
+    const spaces = (Array.isArray(kept.spaces) ? kept.spaces : []).filter((x) => x && SPACE_TYPES[x.type]).slice(0, 12).map((x) => ({ type: x.type, title: clean(x.title, 60) || SPACE_TYPES[x.type] }));
+    return { address, spaces };
+  } catch { return null; }
+}
+function clearPending() { S.pending = null; try { sessionStorage.removeItem(PENDING_KEY); } catch { /* nothing kept */ } }
+// "5741 Corbin Avenue, Los Angeles, CA 91356" -> street, city, state, zip (each null when it is not there)
+function splitAddress(text) {
+  const t = clean(text, 200);
+  const m = /^(.*?),\s*([^,]+?),\s*([A-Za-z]{2})\b,?\s*(\d{5})?(?:-\d{4})?\s*$/.exec(t);
+  if (m) return { street: m[1].trim(), city: m[2].trim(), state: m[3].toUpperCase(), zip: m[4] ?? null };
+  const two = /^(.*?),\s*([^,\d]+)$/.exec(t);
+  return two ? { street: two[1].trim(), city: two[2].trim(), state: null, zip: null } : { street: t, city: null, state: null, zip: null };
+}
+const fullAddress = (p) => (p.address || p.city ? [p.address, p.city, [p.state, p.postal_code].filter(Boolean).join(' ')].filter(Boolean).join(', ') : ''); // a state alone is not an address
+// US time zones a place can be in; the state picks the usual one and the host can change it
+const TIME_ZONES = [['America/Los_Angeles', 'Pacific'], ['America/Denver', 'Mountain'], ['America/Phoenix', 'Arizona (no daylight time)'], ['America/Chicago', 'Central'], ['America/New_York', 'Eastern'], ['America/Anchorage', 'Alaska'], ['Pacific/Honolulu', 'Hawaii']];
+const STATE_ZONE = { CA: 0, WA: 0, OR: 0, NV: 0, MT: 1, WY: 1, UT: 1, CO: 1, NM: 1, ID: 1, AZ: 2, AK: 5, HI: 6,
+  ND: 3, SD: 3, NE: 3, KS: 3, OK: 3, TX: 3, MN: 3, IA: 3, MO: 3, AR: 3, LA: 3, WI: 3, IL: 3, MS: 3, AL: 3, TN: 3 };
+const zoneForState = (st) => TIME_ZONES[STATE_ZONE[st] ?? (/^[A-Z]{2}$/.test(st ?? '') ? 4 : 0)][0];
 const notify = (text, ok = false) => { S.notice = text ? { text, ok } : null; };
 function showAuth() { $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
 const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {} });
@@ -359,7 +441,7 @@ async function loadAll() {
   const since = new Date(Date.now() - 86400000).toISOString();
   const [profile, properties, spaces, listings, imports, feeds, reservations, holds, alerts, conflicts, ledger] = await Promise.all([
     sb.from('profiles').select('id, full_name').eq('id', S.user.id).maybeSingle(),
-    sb.from('properties').select('id, title, address, city, timezone, created_at').order('created_at'),
+    sb.from('properties').select('id, title, address, city, state, postal_code, timezone, created_at').order('created_at'),
     sb.from('spaces').select('id, property_id, parent_space_id, category, title, quantity, created_at').order('created_at'),
     sb.from('channel_listings').select('id, space_id, channel, status, booking_mode, url, created_at').order('created_at'),
     sb.from('calendar_imports').select('id, space_id, channel, url, last_synced_at, last_status, last_error, event_count'),
@@ -375,7 +457,7 @@ async function loadAll() {
     reservations: reservations.data, holds: holds.data, alerts: alerts.data, conflicts: conflicts.data, ledger: ledger.data });
 }
 async function refresh(quiet = true) {
-  try { await loadAll(); S.ready = true; S.loadError = null; render(); }
+  try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); }
   catch (e) {
     console.warn('load failed', e);
     if (isAuthError(e)) return endSession();
@@ -388,7 +470,8 @@ async function endSession() { try { await sb.auth.signOut({ scope: 'local' }); }
 
 // ------------------------------------------------------------------ rendering
 const brand = $('#app .logo').outerHTML;
-const authHeader = `<header class="top"><div class="wrap">${brand}</div></header>`;
+const ESTIMATE_LINK = '<a class="btn sm toplink" href="../" data-nav="estimate">Estimate a property</a>';
+const authHeader = `<header class="top"><div class="wrap">${brand}<nav class="toplinks" aria-label="Everyspace">${ESTIMATE_LINK}</nav></div></header>`;
 const TABS = [['today', 'Today'], ['requests', 'Requests'], ['calendar', 'Calendar'], ['places', 'Places & sites'], ['earnings', 'Earnings']];
 function render() {
   const app = $('#app');
@@ -401,9 +484,10 @@ function render() {
     <header class="top"><div class="wrap">
       ${brand}
       <nav class="tabs" aria-label="Sections">${TABS.map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${label}${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
-      <div class="who"><span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-act="signout">Sign out</button></div>
+      <div class="who">${ESTIMATE_LINK}<span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-act="signout">Sign out</button></div>
     </div></header>
     <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
+  enhanceAddress();
 }
 
 function statusView() {
@@ -429,9 +513,10 @@ function authView() {
     </div></div>`;
   }
   const up = S.authMode === 'signup';
+  const waiting = S.pending ? `<div class="callout ok small pending-note" data-pending>${up ? 'Create your account' : 'Sign in'} to add <strong>${esc(S.pending.address)}</strong> to your places. Nothing is saved until you press “Add place”. <a href="#" data-act="droppending">Not now</a></div>` : '';
   return `${authHeader}<div class="wrap auth auth-layout">
     <div class="card">
-      <h1>${up ? 'Create your host account' : 'Sign in'}</h1>
+      ${waiting}<h1>${up ? 'Create your host account' : 'Sign in'}</h1>
       <p class="muted small" style="margin:6px 0 18px">Run Airbnb, Vrbo and every other site from one place, with no double bookings.</p>
       <form id="authForm" class="stack" novalidate>
         ${up ? '<label class="f">Your name<input type="text" name="name" autocomplete="name" required></label>' : ''}
@@ -595,12 +680,13 @@ function calendarView() {
 
 function placesView() {
   if (!S.properties.length) return `<div class="section-title"><h1>Places & sites</h1></div>
-    <div class="card"><h2>Add your first place</h2><p class="muted small">A place is an address. Next you'll add what you rent there (the whole home, rooms, the pool, parking) and the sites each one is listed on.</p>${placeForm()}</div>`;
-  return `<div class="section-title"><div><h1>Places & sites</h1><p class="muted small" style="margin:4px 0 0">Connect each site's calendar both ways, and choose the one site that books instantly.</p></div><button class="btn" data-act="addplace">Add a place</button></div>
-    ${S.properties.map((p) => `<div class="card" style="margin-bottom:16px">
-      <div class="row between"><div><h2>${esc(p.title)}</h2><div class="small muted">${esc([p.address, p.city].filter(Boolean).join(', ') || 'Los Angeles')}</div></div>
-        <div class="row"><button class="btn sm" data-act="addspace" data-id="${p.id}">Add a space</button><button class="btn sm ghost danger" data-act="delplace" data-id="${p.id}">Remove</button></div></div>
-      ${S.spaces.filter((s) => s.property_id === p.id).map(spaceCard).join('') || '<p class="muted small" style="margin:14px 0 0">Add what you rent here: the whole home, a room, the pool, a parking spot…</p>'}
+    <div class="card"><h2>Add your first place</h2><p class="muted small">A place is an address. Tick what you rent there (the whole home, rooms, the pool, parking); next you'll add the sites each one is listed on.</p>${placeForm(S.pending ?? {})}</div>`;
+  return `<div class="section-title"><div><h1>Places & sites</h1><p class="muted small" style="margin:4px 0 0">Connect each site's calendar both ways, and choose the one site that books instantly.</p></div><button class="btn primary" data-act="addplace">Add a place</button></div>
+    ${S.properties.map((p) => `<div class="card" style="margin-bottom:16px" id="place-${p.id}">
+      <div class="row between"><div><h2>${esc(p.title)}</h2><div class="small muted" data-place-address>${esc(fullAddress(p) || 'No address yet')}</div></div>
+        <div class="place-actions"><button class="btn sm" data-act="addspace" data-id="${p.id}">Add a space</button><button class="btn sm" data-act="editplace" data-id="${p.id}">Edit</button>${p.address ? `<a class="btn sm" data-earn href="../estimate/#address=${encodeURIComponent(fullAddress(p))}">See what it could earn</a>` : ''}<button class="btn sm ghost danger" data-act="delplace" data-id="${p.id}">Remove</button></div></div>
+      ${S.spaces.filter((s) => s.property_id === p.id).map(spaceCard).join('') || `<p class="muted small" style="margin:14px 0 0">What do you rent here? Tap to add it.</p>
+        <div class="quick">${QUICK_TYPES.map((k) => `<button class="btn sm" data-act="quickspace" data-id="${p.id}" data-type="${k}">${esc(SPACE_TYPES[k])}</button>`).join('')}</div>`}
     </div>`).join('')}`;
 }
 
@@ -612,7 +698,7 @@ function spaceCard(s) {
   return `<div class="step" style="margin-top:14px" id="space-${s.id}">
     <div class="row between"><div><h3>${esc(s.title)}</h3><div class="small muted">${esc(SPACE_TYPES[s.category] ?? s.category)}${parent ? ` · inside “${esc(parent.title)}”` : ''}${s.quantity > 1 ? ` · ${s.quantity} available` : ''}</div></div>
       <div class="row">${doors.length ? `<span class="chip accent">Instant: ${doors.map((d) => siteName(d.channel)).join(', ')}</span>` : ls.length ? '<span class="chip">All request-to-book</span>' : ''}
-        <button class="btn sm" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm ghost danger" data-act="delspace" data-id="${s.id}">Remove</button></div></div>
+        <button class="btn sm" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm" data-act="editspace" data-id="${s.id}">Edit</button><button class="btn sm ghost danger" data-act="delspace" data-id="${s.id}">Remove</button></div></div>
     ${ls.length ? `<div class="list" style="margin-top:12px">${ls.map((l) => siteRow(s, l, open)).join('')}</div>` : '<p class="small muted" style="margin:10px 0 0">Which sites is this listed on? Add each one.</p>'}
   </div>`;
 }
@@ -659,16 +745,73 @@ function earningsView() {
 }
 
 // ------------------------------------------------------------------ forms & dialogs
-function placeForm() {
-  return `<form data-form="place" class="stack" style="margin-top:14px"><div class="fields">
-    <label class="f">Name<input type="text" name="title" placeholder="Maple St house" required maxlength="120"></label>
-    <label class="f">Street address<input type="text" name="address" autocomplete="street-address"></label>
-    <label class="f">City<input type="text" name="city" value="Los Angeles"></label></div>
-    <div class="row"><button class="btn primary" type="submit">Add place</button></div></form>`;
+const QUICK_TYPES = ['entire_home', 'private_room', 'adu', 'pool', 'backyard', 'parking_spot', 'garage', 'storage', 'studio'];
+// One form adds a place (address, optional name, what is rented there) or edits one. `pre` = {address, spaces:[{type,title}]} from the estimator, or the place being edited.
+function placeForm(pre = {}, place = null) {
+  const sp = place ? { street: place.address ?? '', city: place.city ?? '', state: place.state ?? '', zip: place.postal_code ?? '' } : splitAddress(pre.address ?? '');
+  const tz = place?.timezone ?? zoneForState(sp.state);
+  const offered = [...(pre.spaces ?? []).map((x) => ({ ...x, on: true })), ...QUICK_TYPES.filter((k) => !(pre.spaces ?? []).some((x) => x.type === k)).map((k) => ({ type: k, title: SPACE_TYPES[k], on: false }))];
+  return `<form data-form="place" ${place ? `data-id="${place.id}"` : ''} class="stack" style="margin-top:14px" novalidate>
+    <div class="fgroup"><label for="place-address">Street address</label>
+      <div class="suggest-wrap"><input type="text" id="place-address" name="address" autocomplete="street-address" maxlength="200" required value="${esc(sp.street ?? '')}" placeholder="Start typing and pick the address" aria-describedby="place-address-help"></div>
+      <p class="tiny muted" id="place-address-help" style="margin:5px 0 0">Suggestions come from Los Angeles County's public address service as you type.</p></div>
+    <div class="fields">
+      <label class="f">City<input type="text" name="city" maxlength="80" value="${esc(sp.city ?? '')}"></label>
+      <label class="f">State<input type="text" name="state" maxlength="2" value="${esc(sp.state ?? (place ? '' : 'CA'))}" style="text-transform:uppercase"></label>
+      <label class="f">ZIP<input type="text" name="postal_code" inputmode="numeric" maxlength="10" value="${esc(sp.zip ?? '')}"></label></div>
+    <div class="fields">
+      <label class="f">Name <span class="muted" style="font-weight:400">(optional)</span><input type="text" name="title" maxlength="120" value="${esc(place?.title ?? '')}" placeholder="Uses the street address"></label>
+      <label class="f">Time zone<select name="timezone">${TIME_ZONES.map(([z, label]) => `<option value="${z}" ${z === tz ? 'selected' : ''}>${label}</option>`).join('')}${TIME_ZONES.some(([z]) => z === tz) ? '' : `<option value="${esc(tz)}" selected>${esc(tz)}</option>`}</select></label></div>
+    ${place ? '' : `<fieldset class="picks-set"><legend>What do you rent here? <span class="muted" style="font-weight:400">(you can add more later)</span></legend>
+      <div class="picks">${offered.map((x) => `<label class="pick"><input type="checkbox" name="space" data-type="${x.type}" data-title="${esc(x.title)}" ${x.on ? 'checked' : ''}> ${esc(x.title)}</label>`).join('')}</div>
+      <p class="tiny muted" style="margin:8px 0 0">A room is set inside the whole home when you tick both, so a booking of one blocks the other.</p></fieldset>`}
+    <p class="small" data-place-msg role="alert" style="margin:0;color:var(--bad)"></p>
+    <div class="row">${place || S.properties.length || pre.address ? '<button class="btn" type="button" data-act="close">Cancel</button>' : ''}<button class="btn primary" type="submit">${place ? 'Save' : 'Add place'}</button></div></form>`;
+}
+function placeDialog(pre = {}, place = null) {
+  openDialog(`<div class="dh"><h2>${place ? 'Edit this place' : 'Add a place'}</h2>${!place && pre.address ? '<p class="small muted" style="margin:4px 0 0" data-from-estimate>From your estimate. Check it, then press “Add place”.</p>' : ''}</div><div class="db" style="padding-top:0">${placeForm(pre, place)}</div>`);
+  enhanceAddress();
+}
+// A place handed over from the estimator: once the host's data has loaded, show the filled-in form (once).
+function offerPending() {
+  if (!S.pending || !S.user || !S.ready || S.recovering || dlg().open) return;
+  S.tab = 'places'; render();
+  if (S.properties.length) { placeDialog(S.pending); dlg().dataset.pending = '1'; }
+  else $('#place-address')?.focus(); // an empty account already shows the form on the page, filled in
+}
+// The address field gets the estimator's suggestions (loaded on first use; the field works as plain text without them).
+let suggestModule = null;
+function enhanceAddress() {
+  const input = document.querySelector('#place-address:not([data-suggest])');
+  if (!input) return;
+  suggestModule ??= import('../estimate/address-suggest.js').catch(() => null);
+  suggestModule.then((m) => {
+    if (!m || !input.isConnected) return;
+    m.attachAddressSuggest(input, { onChoose(text) {
+      const f = input.form, sp = splitAddress(text);
+      input.value = sp.street;
+      if (sp.city) f.elements.city.value = sp.city;
+      if (sp.state) { f.elements.state.value = sp.state; f.elements.timezone.value = zoneForState(sp.state); }
+      if (sp.zip) f.elements.postal_code.value = sp.zip;
+    } });
+  });
+}
+function editSpaceDialog(spaceId) {
+  const s = S.spaces.find((x) => x.id === spaceId); if (!s) return;
+  openDialog(`<form method="dialog" data-form="editspace" data-id="${s.id}">
+    <div class="dh"><h2>Edit “${esc(s.title)}”</h2></div>
+    <div class="db stack"><div class="fields">
+      <label class="f">Name<input type="text" name="title" required maxlength="120" value="${esc(s.title)}"></label>
+      <label class="f">Type<select name="category">${Object.entries(SPACE_TYPES).map(([k, v]) => `<option value="${k}" ${k === s.category ? 'selected' : ''}>${v}</option>`).join('')}${SPACE_TYPES[s.category] ? '' : `<option value="${esc(s.category)}" selected>${esc(s.category)}</option>`}</select></label></div>
+      <label class="f">How many are there?<input type="number" name="quantity" min="1" max="500" value="${Number(s.quantity) || 1}"></label>
+    </div>
+    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`);
 }
 const dlg = () => $('#dlg');
-function openDialog(html) { const d = dlg(); d.innerHTML = html; d.showModal(); d.querySelector('input, select, button')?.focus(); }
+function openDialog(html) { const d = dlg(); delete d.dataset.pending; d.innerHTML = html; d.showModal(); d.querySelector('input, select, button')?.focus(); }
 function closeDialog() { dlg().close(); }
+// Closing the form that came from the estimator (Cancel or Escape) drops the handed-over address.
+$('#dlg').addEventListener('close', () => { if (dlg().dataset.pending) { delete dlg().dataset.pending; clearPending(); } });
 
 function newRequestDialog() {
   const spaces = S.spaces.filter((s) => S.listings.some((l) => l.space_id === s.id));
@@ -756,7 +899,7 @@ document.addEventListener('click', async (e) => {
     S.signingOut = false;
   }
   else if (a === 'retry') { S.loadError = null; render(); await refresh(false); }
-  else if (a === 'close') { closeDialog(); }
+  else if (a === 'close') { if (dlg().open) closeDialog(); else if (S.pending) { clearPending(); render(); } }
   else if (a === 'newreq') { newRequestDialog(); }
   else if (a === 'reqtype') {
     const d = dlg(); d.dataset.kind = t.dataset.v;
@@ -770,7 +913,16 @@ document.addEventListener('click', async (e) => {
     if (!confirm('Mark this request as declined? The held dates are freed for other requests.')) return;
     await busy(t, async () => { const r = await callFn('booking-guard', { action: 'release', hold_id: t.dataset.id }); if (r.expired) { await endSession(); return; } if (r.error) throw new Error(r.error); S.verdict = null; await loadAll(); render(); toast('Request released.'); });
   }
-  else if (a === 'addplace') { openDialog(`<div class="dh"><h2>Add a place</h2></div><div class="db">${placeForm()}</div><div class="df"><button class="btn" data-act="close">Cancel</button></div>`); }
+  else if (a === 'addplace') { placeDialog(); }
+  else if (a === 'editplace') { const p = S.properties.find((x) => x.id === t.dataset.id); if (p) placeDialog({}, p); }
+  else if (a === 'editspace') { editSpaceDialog(t.dataset.id); }
+  else if (a === 'droppending') { e.preventDefault(); clearPending(); render(); }
+  else if (a === 'quickspace') {
+    await busy(t, async () => {
+      const row = must(await sb.from('spaces').insert({ property_id: t.dataset.id, title: SPACE_TYPES[t.dataset.type], category: t.dataset.type, parent_space_id: null, quantity: 1 }).select('id').single());
+      S.openSpace = row.id; await loadAll(); render(); toast(`${SPACE_TYPES[t.dataset.type]} added. Now add the sites it's listed on.`);
+    });
+  }
   else if (a === 'addspace') { addSpaceDialog(t.dataset.id); }
   else if (a === 'addsite') { addSiteDialog(t.dataset.id); }
   else if (a === 'mode') {
@@ -841,8 +993,39 @@ document.addEventListener('submit', async (e) => {
   const fd = new FormData(f); const btn = f.querySelector('button[type=submit]');
   await busy(btn, async () => {
     if (kind === 'place') {
-      must(await sb.from('properties').insert({ host_id: S.user.id, title: fd.get('title').trim(), address: fd.get('address')?.trim() || null, city: fd.get('city')?.trim() || null }));
-      closeDialog(); await loadAll(); render(); toast('Place added. Now add what you rent there.');
+      const say = (text) => { const m = f.querySelector('[data-place-msg]'); if (m) m.textContent = text; };
+      say('');
+      // a whole address typed or pasted into the street box ("12 Elm St, Pasadena, CA 91101") is split into its parts
+      const typed = splitAddress(fd.get('address'));
+      const street = clean(typed.street, 200);
+      const name = clean(fd.get('title'), 120);
+      if (!street && !name) { say('Enter the street address.'); f.elements.address.focus(); return; } // a place with a name and no street address (a field, a dock) is allowed
+      const city = clean(fd.get('city'), 80) || typed.city, state = (clean(fd.get('state'), 2) || typed.state || '').toUpperCase(), zip = clean(fd.get('postal_code'), 10) || typed.zip;
+      if (state && !/^[A-Z]{2}$/.test(state)) { say('Use the two-letter state, like CA.'); f.elements.state.focus(); return; }
+      const row = { title: name || street.slice(0, 120), address: street || null, city: city || null, ...(state ? { state } : {}), postal_code: zip || null, timezone: validTz(fd.get('timezone')) };
+      if (f.dataset.id) {
+        must(await sb.from('properties').update(row).eq('id', f.dataset.id));
+        if (dlg().open) closeDialog(); await loadAll(); render(); toast('Saved.');
+        return;
+      }
+      const picks = [...f.querySelectorAll('input[name="space"]:checked')].map((i) => ({ category: SPACE_TYPES[i.dataset.type] ? i.dataset.type : 'other', title: clean(i.dataset.title, 120) || SPACE_TYPES[i.dataset.type] || 'Space' }))
+        .sort((x, y) => (y.category === 'entire_home') - (x.category === 'entire_home')); // the whole home first, so rooms can sit inside it
+      const place = must(await sb.from('properties').insert({ host_id: S.user.id, ...row }).select('id').single());
+      let home = null, added = 0; const missed = [];
+      for (const s of picks) {
+        const r = await sb.from('spaces').insert({ property_id: place.id, title: s.title, category: s.category, parent_space_id: s.category === 'private_room' ? home : null, quantity: 1 }).select('id').single();
+        if (r.error) { if (isAuthError(r.error)) throw fail(r.error); missed.push(s.title); continue; }
+        added++; if (s.category === 'entire_home' && !home) home = r.data.id;
+      }
+      delete dlg().dataset.pending; clearPending();
+      if (dlg().open) closeDialog();
+      S.tab = 'places'; await loadAll(); render(); $(`#place-${place.id}`)?.scrollIntoView({ block: 'start' });
+      if (missed.length) toast(`Place added, but ${missed.join(', ')} couldn't be added. Use “Add a space”.`, true);
+      else toast(added ? `Place added with ${added} space${added > 1 ? 's' : ''}. Now add the sites each one is listed on.` : 'Place added. Now add what you rent there.');
+    } else if (kind === 'editspace') {
+      const title = clean(fd.get('title'), 120); if (!title) return;
+      must(await sb.from('spaces').update({ title, category: fd.get('category'), quantity: Math.min(500, Math.max(1, Number(fd.get('quantity')) || 1)) }).eq('id', f.dataset.id));
+      closeDialog(); await loadAll(); render(); toast('Saved.');
     } else if (kind === 'space') {
       const row = must(await sb.from('spaces').insert({ property_id: f.dataset.property, title: fd.get('title').trim(), category: fd.get('category'), parent_space_id: fd.get('parent') || null, quantity: Number(fd.get('quantity') || 1) }).select('id').single());
       closeDialog(); S.openSpace = row.id; await loadAll(); render(); toast('Space added. Now add the sites it\'s listed on.');
@@ -877,6 +1060,7 @@ document.addEventListener('submit', async (e) => {
 
 // ------------------------------------------------------------------ start
 function start() {
+  S.pending = readPending();
   // A link from an email can come back with an error in the address (expired or already used): say so instead of a bare sign-in form.
   const hp = new URLSearchParams(location.hash.slice(1));
   if (hp.get('error_code') || hp.get('error')) notify(/expired|invalid/i.test(`${hp.get('error_code')} ${hp.get('error_description')}`) ? 'That email link has expired or was already used. Request a new one below.' : "That email link couldn't be used. Try again.");
