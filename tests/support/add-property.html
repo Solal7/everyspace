@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add a property: test page</title>
+<link rel="icon" href="data:,">
+<!-- For tests/host-add-property.e2e.mjs only. Mounts host/add-property.js with fake deps; nothing here talks to a real service.
+     ?case=happy|none|throws|units|few|nounits|factsonly|markup|objects   which fake scan answer to give
+     &gate=1      the scan waits for window.__next() between stages
+     &reject=1    the first "Add property" is refused with a message
+     &prefill=1   an address and two ticked ideas are handed over
+     &recog=1     a recogniseLink dep is supplied (otherwise the built-in one is used)
+     &cancel=0    no onCancel dep -->
+<style>
+:root {
+  --bg: #f6f8f9; --surface: #ffffff; --surface-2: #f1f5f6; --ink: #0f1720; --ink-2: #3a4652; --muted: #5b6773;
+  --line: #e2e8ec; --accent: #0f766e; --accent-ink: #ffffff; --accent-soft: #e6f6f3; --accent-line: #b9e6df;
+  --ok: #15803d; --warn: #b45309; --bad: #c62828;
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1016; --surface: #121a23; --surface-2: #18222d; --ink: #eef3f6; --ink-2: #c3ced7; --muted: #9aa8b5;
+    --line: #243241; --accent: #2dd4bf; --accent-ink: #062b28; --accent-soft: rgba(45, 212, 191, .12); --accent-line: rgba(45, 212, 191, .3);
+    --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font); -webkit-font-smoothing: antialiased; overflow-wrap: anywhere; }
+.wrap { width: calc(100% - clamp(32px, 7vw, 80px)); max-width: 44rem; margin: 22px auto 60px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: .875rem; padding: clamp(14px, 2.2vw, 18px); }
+</style>
+<link rel="stylesheet" href="../../host/add-property.css">
+</head>
+<body>
+<main class="wrap"><div class="card" id="mount"></div></main>
+<script type="module">
+import { mountAddProperty } from '../../host/add-property.js';
+
+const q = new URLSearchParams(location.search);
+const CASE = q.get('case') ?? 'happy';
+const PWN = '<img src=x onerror="window.__pwn=1">';
+
+const FACTS = [
+  { key: 'type', label: 'Home', value: 'house', unit: null, text: 'House, built 1954', tag: 'record', source: 'County' },
+  { key: 'living', label: 'Inside', value: 1480, unit: 'sq ft', text: '1,480 sq ft, 3 bedrooms', tag: 'record', source: 'County' },
+  { key: 'lot', label: 'Lot', value: 6200, unit: 'sq ft', text: '6,200 sq ft', tag: 'record', source: 'County' },
+  { key: 'driveway', label: 'Driveway', value: 540, unit: 'sq ft', text: 'about 540 sq ft', tag: 'estimate', source: 'Photo' },
+  { key: 'yard', label: 'Backyard', value: 2100, unit: 'sq ft', text: 'about 2,100 sq ft', tag: 'estimate', source: 'Photo' },
+  { key: 'pool', label: 'Pool', value: true, unit: null, text: 'Seen in the photo', tag: 'estimate', source: 'Photo' },
+];
+const IDEAS = [
+  { key: 'parking_spot', label: 'Driveway parking', basis: 'driveway', easy: true, lowCents: 120000, highCents: 345678, why: 'Your driveway fits two cars and is near the train.' },
+  { key: 'pool', label: 'Pool by the hour', basis: 'pool', easy: true, lowCents: 400050, highCents: 1250000, why: 'Pools nearby rent on summer weekends.' },
+  { key: 'garage_storage', label: 'Garage storage', basis: 'garage', easy: true, lowCents: null, highCents: 90000, why: 'A dry garage suits boxes and bikes.' },
+  { key: 'adu', label: 'Guest house', basis: 'lot', easy: false, lowCents: 1800000, highCents: 3600000, why: 'The lot is large enough for a small second home.' },
+  { key: 'ev_charging', label: 'Car charging', basis: 'driveway', easy: false, lowCents: 30000, highCents: 30000, why: 'Drivers pay to charge near the freeway.' },
+];
+const RESULT = () => ({ ok: true, needsUnit: null, address: '12 Oak St, Venice, CA 90291', parts: { street: '12 Oak St', city: 'Venice', state: 'CA', zip: '90291' }, type: 'house',
+  facts: FACTS.map((f) => ({ ...f })), ideas: IDEAS.map((i) => ({ ...i })) });
+const NOTHING = () => ({ ok: false, needsUnit: null, address: '', parts: {}, type: null, facts: [], ideas: [] });
+const UNITS = (n) => ({ ok: false, needsUnit: { units: Array.from({ length: n }, (_, i) => ({ unit: String(101 + i), label: `Unit ${101 + i}` })), unitCount: n },
+  address: '500 Main St, Santa Monica, CA 90401', parts: {}, type: 'condo', facts: [], ideas: [] });
+const STAGES = ['Finding your address', 'Checking public records', 'Measuring the yard and driveway', 'Working out what could earn'];
+
+window.__scans = []; window.__done = []; window.__cancelled = 0; window.__suggest = []; window.__recognised = [];
+let waiting = null;
+window.__next = () => { const w = waiting; waiting = null; w?.(); return !!w; };
+const pause = (ms) => (q.get('gate') ? new Promise((r) => { waiting = r; }) : new Promise((r) => setTimeout(r, ms)));
+
+async function scan(address, opts) {
+  window.__scans.push({ address, picked: opts.picked ?? null, unit: opts.unit ?? null, ownerType: opts.ownerType ?? null, hasSignal: opts.signal instanceof AbortSignal, hasProgress: typeof opts.onProgress === 'function' });
+  opts.signal?.addEventListener('abort', () => { window.__aborted = (window.__aborted ?? 0) + 1; });
+  if (CASE === 'objects') { // stages that overlap and say themselves when they are done
+    opts.onProgress({ key: 'a', label: 'Finding your address' });
+    opts.onProgress({ key: 'b', label: 'Looking at the photo', done: false });
+    await pause(30);
+    opts.onProgress({ key: 'b', done: true });
+    await pause(30);
+    opts.onProgress({ key: 'a', done: true });
+    return RESULT();
+  }
+  for (const s of STAGES) { opts.onProgress(s); await pause(25); }
+  if (CASE === 'throws') throw new Error('upstream 503 from the county service');
+  if (CASE === 'none') return NOTHING();
+  if (CASE === 'factsonly') return { ...RESULT(), ideas: [] };
+  if (CASE === 'nounits' && !opts.unit && !opts.ownerType) return { ...UNITS(0), needsUnit: { units: [], unitCount: 0 } };
+  if ((CASE === 'units' || CASE === 'few') && !opts.unit && !opts.ownerType) return UNITS(CASE === 'few' ? 3 : 12);
+  if (CASE === 'markup') {
+    const r = RESULT();
+    r.address = `12 Oak St ${PWN}, Venice, CA 90291`; r.parts.street = `12 Oak St ${PWN}`;
+    r.facts[0].label = `Home ${PWN}`; r.facts[0].text = `House ${PWN}`;
+    r.ideas[0].label = `Driveway ${PWN}`; r.ideas[0].why = `Near the train ${PWN}`;
+    return r;
+  }
+  return RESULT();
+}
+
+const deps = {
+  scan,
+  attachSuggest: (input, opts) => { window.__suggest.push(input.id); window.__choose = (text, item) => { input.value = text; opts.onChoose?.(text, item); }; return { destroy() { window.__suggestDropped = (window.__suggestDropped ?? 0) + 1; } }; },
+  siteNames: { airbnb: 'Airbnb', vrbo: 'Vrbo', booking_com: 'Booking.com', expedia: 'Expedia', furnished_finder: 'Furnished Finder', swimply: 'Swimply', peerspace: 'Peerspace',
+    neighbor: 'Neighbor', spothero: 'SpotHero', sniffspot: 'Sniffspot', hipcamp: 'Hipcamp', getmyboat: 'GetMyBoat', outdoorsy: 'Outdoorsy', rvshare: 'RVshare',
+    craigslist: 'Craigslist', facebook: 'Facebook Marketplace', direct: 'Direct booking', other: 'Other site' },
+  spaceTypes: { entire_home: 'Whole home', private_room: 'Room', adu: 'ADU / guest house', pool: 'Pool', backyard: 'Backyard', parking_spot: 'Parking spot', garage: 'Garage',
+    storage: 'Storage', studio: 'Studio / workspace', other: 'Other' },
+  ideaTypes: { entire_home: 'entire_home', adu: 'adu', private_room: 'private_room', backyard: 'backyard', pool: 'pool', workspace: 'studio', parking_spot: 'parking_spot', garage_storage: 'garage' },
+  prefill: q.get('prefill') ? { address: '12 Oak St, Venice, CA 90291', tickedIdeaKeys: ['pool', 'adu', 'not_an_idea'] } : null,
+  onDone: async (result) => {
+    window.__done.push(JSON.parse(JSON.stringify(result)));
+    await new Promise((r) => setTimeout(r, 150));
+    if (q.get('reject') && window.__done.length === 1) throw new Error('That address is already in your list. <b>Open it</b> to add more.');
+  },
+};
+if (q.get('cancel') !== '0') deps.onCancel = () => { window.__cancelled++; };
+if (q.get('recog')) deps.recogniseLink = (text) => {
+  window.__recognised.push(text);
+  if (/users\/show/.test(text)) return { kind: 'profile', channel: 'airbnb', url: text };
+  if (/^https:\/\/stays\.example\//.test(text)) return { kind: 'listing', channel: 'direct', url: text };
+  if (/^javascript:/i.test(text)) return { kind: 'listing', channel: 'airbnb', url: text }; // a careless recogniser: the module must still refuse it
+  return { kind: 'unknown', channel: null, url: null };
+};
+
+window.__handle = mountAddProperty(document.getElementById('mount'), deps);
+window.__ready = true;
+</script>
+</body>
+</html>

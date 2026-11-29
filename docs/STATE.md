@@ -1,6 +1,6 @@
 # Everyspace STATE (rewritten each phase; max ~150 lines)
 
-Updated 2026-11-29. Read this first. Detail lives in the files named here.
+Updated 2026-11-30. Read this first. Detail lives in the files named here.
 
 ## Where things stand
 | work | status | where |
@@ -18,6 +18,8 @@ Updated 2026-11-29. Read this first. Detail lives in the files named here.
 | Header button bar on every page; estimator hands a property to the Host Console; add-a-place with address suggestions, address parts, time zone and a tick-list of spaces; edit place, edit space, quick-add spaces, "See what it could earn" per place | done on branch | `index.html`, `404.html`, `estimate/{index.html,app.js,app.css,address-suggest.js}` (`onChoose`), `host/index.html`; tests `tests/host-places.e2e.mjs` |
 | Assistant on Today (suggestions computed from the host's own places, calendar and estimate ideas; no model, no market data); "Write a listing" kit (one listing prepared per site, host posts it; Everyspace posts nothing); per-site calendar facts in "Add a site"; add-a-place offers "See what it could earn first" | done on branch | `core/advisor.js`, `core/listing-kit.js`, `core/data/channel-capabilities.js` (sourced; only Airbnb confirmed, see `docs/integrations.md`), `host/index.html`, `tests/host-places.e2e.mjs` |
 | Assistant question box (answers in the host's own words through the Claude API) | built, tested with a mocked network, NOT deployed, switched off in the page (`ASSISTANT_CHAT`) | `platform/supabase/functions/{assistant/index.ts,_shared/assistant.ts}`, `platform/tests/assistant.test.ts`, `docs/assistant.md` |
+| Add a property = one address box: the Host Console runs the estimator's lookup in place, shows what was found, offers the easy ideas to tick with their ranges, and takes pasted listing and calendar links; Host Console in a familiar shape (Today with reservation chips, month calendar per listing, Listings cards, bottom tab bar on phones) | done on branch | `estimate/quick-scan.js`, `host/add-property.{js,css}`, `host/index.html`; tests `core/tests/quick-scan.test.mjs`, `tests/host-{add-property,familiar,places}.e2e.mjs` |
+| Other AIs (owner-relayed): link recogniser and sourced calendar facts (ChatGPT, PR #31), official LA open-data providers (Gemini, PR #30), solar detection from the photo (Muse, in progress) | open pull requests, reviewed | `core/site-links.js`, `core/providers/la-*.js`, `docs/neighborhood-data.md` |
 | Rename to "Spacavia" ("Your space, your way") and repository rename | on hold | waiting for the owner's go-ahead |
 | Backend from run 1 (orgs, conflict engine, adapters) | staging only | not applied to the live database |
 
@@ -123,6 +125,7 @@ All three need an account with the provider (and a billing account for Google), 
 - Outside LA County an owner gets footprint, roof and floors, and lot size only when their county's service answers; home size, beds, baths, year and front/back yards stay empty boxes to fill in.
 - The property screen deliberately shows no failure or source text; sources are in one collapsed section.
 - Every earnings estimate is low confidence until the owner enters their own price and bookings.
+- Everyspace does not scan rental sites for a host's existing listings (their terms forbid automated reading, and listings do not show a street address): the host pastes links and the panel sorts them. A pasted listing link is never fetched. "What is rented nearby" is limited to official open data, which for short-term rentals covers only unincorporated county areas.
 - Everyspace cannot post a listing to any site: no site offers that to software without a partner agreement (Airbnb, Booking.com and Expedia state this; the rest are unconfirmed). The kit prepares the text and the host posts it. Listing drafts and the estimate's ideas are kept in the host's browser only (no table for them), so they do not follow the host to another device.
 - The assistant's suggestions use only the host's own data. For a space not rented by the night it can say that a day has a booking, not how many hours. It never suggests a price.
 - Host Console places: the new add, edit and hand-over flows are tested against a mocked backend only (no real account was used; production was not written to). A place handed over from the estimator is kept for the browser tab only, so signing up by email link in a new tab loses it. A room is set inside the whole home only at the moment both are ticked together; there is no control to change that later. The time zone is chosen from the state (the usual one) and can be changed in the form. Reload still returns to "Today" and Back leaves the console (no tab routing).

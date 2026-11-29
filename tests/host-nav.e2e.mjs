@@ -256,13 +256,17 @@ try {
     await goTab(page, 'requests'); check(/No open requests/.test(await view(page)), `[${label}] empty account: Requests is empty but readable`);
     await goTab(page, 'calendar'); check(/Add a place and its spaces first/.test(await view(page)) && await page.locator('main [data-tab=places]').count() === 1, `[${label}] empty account: Calendar explains and links to Places`);
     await goTab(page, 'earnings'); check(/No finished stays/.test(await view(page)), `[${label}] empty account: Earnings is empty but readable`);
-    await goTab(page, 'places'); check(await page.locator('form[data-form=place]').count() === 1 && /Add your first place/.test(await view(page)), `[${label}] empty account: Places offers the add-a-place form`);
+    // Adding a place is now the "Add a property" panel (host/add-property.js). Its lookup is replaced by a stand-in that finds nothing
+    // (the page's test seam), so this walkthrough still asks no outside service; the panel has no name box, so the place is named by its street.
+    await page.evaluate(() => { window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), scanProperty: async (address) => ({ ok: false, needsUnit: null, address, parts: {}, type: null, facts: [], ideas: [] }) }; });
+    await goTab(page, 'places'); await page.waitForSelector('[data-add-slot] .ap input[name=address]');
+    check(await page.locator('[data-add-slot] .ap').count() === 1 && /Add your first place/.test(await view(page)), `[${label}] empty account: Places offers the add-a-place panel`);
     check(await hscroll(page) <= 0, `[${label}] empty account: no horizontal scroll`);
     await shot(page, `${label}-empty-places`);
     // first-run walkthrough: place -> space -> site
-    await page.fill('form[data-form=place] input[name=address]', '12 Elm St'); await page.fill('form[data-form=place] input[name=city]', 'Pasadena');
-    await page.fill('form[data-form=place] input[name=title]', 'Elm Cottage'); await page.click('form[data-form=place] button[type=submit]');
-    await page.waitForSelector('[data-act=addspace]'); check(/Elm Cottage/.test(await view(page)) && /12 Elm St, Pasadena, CA/.test(await view(page)), `[${label}] adding a place shows it with its address`);
+    await page.fill('[data-add-slot] input[name=address]', '12 Elm St, Pasadena, CA'); await page.click('[data-add-slot] [data-ap=scan]');
+    await page.click('[data-add-slot] [data-ap=add]');
+    await page.waitForSelector('[data-act=addspace]'); check(/12 Elm St, Pasadena, CA/.test(await view(page)), `[${label}] adding a place shows it with its address`);
     check(b.db.properties[0].host_id === U && b.db.properties[0].address === '12 Elm St' && b.db.properties[0].city === 'Pasadena', `[${label}] the place is saved for this host`);
     await page.click('[data-act=addspace]'); await page.fill('dialog input[name=title]', 'Whole house'); await page.click('dialog button[type=submit]');
     await page.waitForSelector('[data-act=addsite]'); check(b.db.spaces.length === 1 && b.db.spaces[0].quantity === 1, `[${label}] adding a space saves it`);
@@ -420,11 +424,11 @@ try {
   {
     const b = new Backend(empty()); const { context, page } = await open(b, { install: (p) => p.clock.install() });
     await page.goto(PAGE); await page.waitForSelector('.tabs'); await goTab(page, 'places');
-    await page.fill('form[data-form=place] input[name=title]', 'Half typed');
+    await page.fill('[data-add-slot] input[name=address]', 'Half typed'); // the add panel's address box (it took the old form's place)
     const n = b.count('GET', '/rest/v1/properties'); await page.clock.fastForward(125000); await page.waitForTimeout(300);
-    check(await page.inputValue('form[data-form=place] input[name=title]') === 'Half typed', 'the background refresh does not wipe a form the host is typing in');
+    check(await page.inputValue('[data-add-slot] input[name=address]') === 'Half typed', 'the background refresh does not wipe a form the host is typing in');
     check(b.count('GET', '/rest/v1/properties') === n, 'the background refresh waits while a form has unsaved text');
-    await page.fill('form[data-form=place] input[name=title]', ''); await page.evaluate(() => document.activeElement?.blur());
+    await page.fill('[data-add-slot] input[name=address]', ''); await page.evaluate(() => document.activeElement?.blur());
     await page.clock.fastForward(125000); await page.waitForTimeout(300);
     check(b.count('GET', '/rest/v1/properties') > n, 'the background refresh runs when nothing is being typed');
     await context.close();
