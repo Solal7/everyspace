@@ -1051,7 +1051,12 @@ function hostHandoffHtml(view) {
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   if (!address) return '';
   const spaces = view.opt.selected.map((id) => `${id}:${String(view.byId[id]?.label ?? '').replace(/[|:]/g, ' ')}`).join('|');
-  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}`;
+  // every idea that has a range and needs no permit or building work, with its yearly range in cents, so the Host Console
+  // can point at the ones not added yet (the figures are the ones shown on this page, from core)
+  const invest = new Set(view.opt.investments);
+  const ideas = view.opps.filter((o) => !invest.has(o.id) && view.estimates[o.id]?.available)
+    .map((o) => `${o.id}:${String(o.label ?? '').replace(/[|:]/g, ' ')}:${view.estimates[o.id].scenarios.conservative.noiCentsPerYear}:${view.estimates[o.id].scenarios.optimistic.noiCentsPerYear}`).join('|');
+  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}`;
   return `<section class="card earn-handoff" id="earn-handoff" aria-labelledby="h-handoff">
     <div><h2 id="h-handoff">Ready to rent some of this out?</h2>
       <p class="small muted">Add this property to your Host Console to keep track of what you rent here and the sites it is listed on. It needs an account. Nothing is added until you confirm it there.</p></div>

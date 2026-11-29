@@ -16,6 +16,8 @@ Updated 2026-11-29. Read this first. Detail lives in the files named here.
 | Easier to use: picture pinned beside the list, edit one area at a time (lot, house, driveway, front yard, back yard), guided one-at-a-time questions with "I don't know" | done on branch | `estimate/{lot-map,questions}.js`, `core/measure.js` (yard overrides), `core/opportunities.js` (`ownerQuestions`, `askWhen`), `core/data/categories.js` |
 | Earnings overview, Host Console in the shared look, Safari and Firefox fixes (second agent, PRs #24, #25, #27) | on branch `codex/cross-browser`, included in `claude/trusting-cannon-yynabw` | `estimate/app.{js,css}`, `host/index.html`, `tests/support/browser.mjs` (`E2E_BROWSER=webkit|firefox`) |
 | Header button bar on every page; estimator hands a property to the Host Console; add-a-place with address suggestions, address parts, time zone and a tick-list of spaces; edit place, edit space, quick-add spaces, "See what it could earn" per place | done on branch | `index.html`, `404.html`, `estimate/{index.html,app.js,app.css,address-suggest.js}` (`onChoose`), `host/index.html`; tests `tests/host-places.e2e.mjs` |
+| Assistant on Today (suggestions computed from the host's own places, calendar and estimate ideas; no model, no market data); "Write a listing" kit (one listing prepared per site, host posts it; Everyspace posts nothing); per-site calendar facts in "Add a site"; add-a-place offers "See what it could earn first" | done on branch | `core/advisor.js`, `core/listing-kit.js`, `core/data/channel-capabilities.js` (sourced; only Airbnb confirmed, see `docs/integrations.md`), `host/index.html`, `tests/host-places.e2e.mjs` |
+| Assistant question box (answers in the host's own words through the Claude API) | built, tested with a mocked network, NOT deployed, switched off in the page (`ASSISTANT_CHAT`) | `platform/supabase/functions/{assistant/index.ts,_shared/assistant.ts}`, `platform/tests/assistant.test.ts`, `docs/assistant.md` |
 | Rename to "Spacavia" ("Your space, your way") and repository rename | on hold | waiting for the owner's go-ahead |
 | Backend from run 1 (orgs, conflict engine, adapters) | staging only | not applied to the live database |
 
@@ -101,6 +103,9 @@ All three need an account with the provider (and a billing account for Google), 
 | A3 | Licence confirmation for reusing City Pretty's parcel-lookup pattern | publishing those files with a clear licence |
 | A4 | Product message and fee wording | console fee text; README |
 | A7 | The three API keys above | RentCast/Solar/Places paths and their accuracy columns |
+| A9 | Assistant question box: an Anthropic API key saved as the function secret `ANTHROPIC_API_KEY`, deploy the `assistant` function, accept about $13 per 1,000 questions at the default model (`docs/assistant.md` shows the inputs; a cheaper model can be set with `ASSISTANT_MODEL`) | the question box; then set `EVERYSPACE_FLAGS.assistantChat` on in `host/index.html` |
+| A10 | Let this environment read the sites' own help pages (hosts listed in `docs/integrations.md`) | confirming which sites offer calendar links; today only Airbnb is confirmed |
+| A11 | Apply to a site's partner programme, or use a paid connectivity provider (`docs/integrations.md`, `docs/costs.md`) | Everyspace posting or updating a listing itself; without it the host posts each listing by hand from the kit |
 | A8 | Go-ahead for the Spacavia rename and the repository rename | brand change; the public address changes and Supabase's allowed redirect addresses must be updated |
 
 ## Known limits
@@ -118,6 +123,8 @@ All three need an account with the provider (and a billing account for Google), 
 - Outside LA County an owner gets footprint, roof and floors, and lot size only when their county's service answers; home size, beds, baths, year and front/back yards stay empty boxes to fill in.
 - The property screen deliberately shows no failure or source text; sources are in one collapsed section.
 - Every earnings estimate is low confidence until the owner enters their own price and bookings.
+- Everyspace cannot post a listing to any site: no site offers that to software without a partner agreement (Airbnb, Booking.com and Expedia state this; the rest are unconfirmed). The kit prepares the text and the host posts it. Listing drafts and the estimate's ideas are kept in the host's browser only (no table for them), so they do not follow the host to another device.
+- The assistant's suggestions use only the host's own data. For a space not rented by the night it can say that a day has a booking, not how many hours. It never suggests a price.
 - Host Console places: the new add, edit and hand-over flows are tested against a mocked backend only (no real account was used; production was not written to). A place handed over from the estimator is kept for the browser tab only, so signing up by email link in a new tab loses it. A room is set inside the whole home only at the moment both are ticked together; there is no control to change that later. The time zone is chosen from the state (the usual one) and can be changed in the form. Reload still returns to "Today" and Back leaves the console (no tab routing).
 - LA short-term-rental rules are unverified. OpenStreetMap lookups were never run live from the build environment.
 - Without RentCast, record fields come from the assessor, so "profile vs assessor" agreement is by construction; only lot area and footprint area were checked independently.

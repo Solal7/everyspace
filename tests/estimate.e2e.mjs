@@ -714,6 +714,14 @@ await scenario('earnings page: one button hands the property to the Host Console
   assert.ok(included.length >= 1);
   assert.deepEqual(q.get('spaces').split('|').map((x) => x.split(':')[0]), included, 'the ideas in the total, in order');
   assert.ok(q.get('spaces').split('|').every((x) => /^[a-z_]+:[^|:]+$/.test(x)), 'each idea as key:Label');
+  // every idea with a range (and no permit needed) travels too, with the yearly range shown on this page, in cents
+  const ideas = q.get('ideas').split('|').map((x) => x.split(':'));
+  assert.ok(ideas.length >= included.length && ideas.every((x) => x.length === 4 && /^[a-z_]+$/.test(x[0]) && /^\d+$/.test(x[2]) && /^\d+$/.test(x[3]) && Number(x[2]) <= Number(x[3])), `ideas as key:Label:low:high: ${q.get('ideas')}`);
+  const first = ideas.find((x) => x[0] === included[0]);
+  const shown = (await text(page, `#combo-selected [data-opp-card="${included[0]}"] [data-range]`)).match(/\$[\d,]+/g).map((m) => Number(m.replace(/[$,]/g, '')));
+  assert.deepEqual([Math.round(Number(first[2]) / 100), Math.round(Number(first[3]) / 100)], shown, 'the range in the link is the range on the page');
+  const permits = await page.locator('#combo-investments [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
+  assert.ok(permits.every((id) => !ideas.some((x) => x[0] === id)), 'ideas that need a permit or building work are not sent');
   assert.match(await text(page, '#earn-handoff'), /It needs an account\. Nothing is added until you confirm it there\./);
   assert.equal(rec.mocked.length, before, 'showing the button sends nothing');
   assert.equal(await page.getByRole('link', { name: 'Already renting? Manage your spaces in the Host Console' }).count(), 1, 'the footer link is still there, once');

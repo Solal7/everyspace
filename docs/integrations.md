@@ -83,3 +83,51 @@ iCal import/export refresh latency: Airbnb documented (every 3 hours; manual Ref
 - Owner and counsel to review the Airbnb API competitive-use and data-retention clauses before any marketplace work. Requires owner approval.
 - Any sandbox signup, partner application or platform contact requires owner approval.
 - Re-run research for Swimply, Neighbor, Peerspace, Vrbo and Booking.com iCal help with an approved method (owner to supply the terms text).
+
+## Calendar links and listing pages per site (2026-11-29)
+
+Source of truth: `core/data/channel-capabilities.js` (each cell there carries its source URL, a verbatim quote and the date fetched). Two passes on 2026-11-29: the first with most hosts blocked, the second after the owner allowed more hosts. Only pages on each site's own domain were read, with `curl` through the proxy; nothing was logged into, submitted or contacted, and no bot challenge was worked around. A cell is `unknown` unless a fetched page says it. "Export" means the site gives the host a calendar link Everyspace can read; "import" means the site can read an Everyspace calendar link.
+
+| Site | Export | Import | Listing by software | Start-listing page | Source |
+|---|---|---|---|---|---|
+| Airbnb | yes | yes | partner-only | https://www.airbnb.com/host/homes | airbnb.com/help/article/99 (export, import), /help/article/3418 (API programmes) |
+| Vrbo | unknown | unknown | partner-only | not found | integration-central.vrbo.com/t ("Request Access"; for software companies and property managers with their own system). Help pages redirect to www.vrbo.com, which answers HTTP 429 |
+| Booking.com | unknown | unknown | partner-only | not found | developers.booking.com/connectivity/docs |
+| Expedia | unknown | unknown | partner-only | not found | developers.expediagroup.com/supply/lodging ("not accepting direct connections from individual properties"). www.expedia.com answers HTTP 429 |
+| Furnished Finder | unknown | unknown | unknown | https://www.furnishedfinder.com/list-your-property | the list-your-property page (no calendar text). /faq and terms answered HTTP 403 |
+| Swimply | unknown | unknown | unknown | https://swimply.com/become-a-host | swimply.com/become-a-host (no calendar or terms text on it) |
+| Peerspace | unknown | unknown | unknown | not found | none (www.peerspace.com HTTP 403; help site redirects to a host that is not reachable) |
+| Neighbor | unknown | unknown | unknown | not found | none (www.neighbor.com HTTP 403 bot challenge; help.neighbor.com loads but shows no readable text) |
+| SpotHero | unknown | unknown | unknown | https://spothero.com/sell-parking/independent-sellers | spothero.com/legal/terms-of-use (automation rule only) |
+| Sniffspot | unknown | unknown | unknown | not found | none (www.sniffspot.com HTTP 403) |
+| Hipcamp | unknown | unknown | unknown | https://www.hipcamp.com/en-US/host | hipcamp.com/en-US/host, /terms. The host page says "You can sync your Hipcamp calendar with Airbnb, VRBO, and more", but does not say how or in which direction, so export and import stay unknown. support.hipcamp.com answers HTTP 403 |
+| Getmyboat | unknown | unknown | unknown | https://www.getmyboat.com/for-owners/ | getmyboat.com/for-owners/ (mentions Google Calendar, not a calendar link), /legal/terms/ (automation rule) |
+| Outdoorsy | unknown | unknown | unknown | not found | none (www.outdoorsy.com HTTP 403) |
+| RVshare | unknown | unknown | unknown | https://rvshare.com/list-your-rv | rvshare.com/list-your-rv, /terms-of-service (automation rule). Terms mention keeping the owner's calendar up to date, not links |
+| Craigslist | unknown | unknown | unknown | not found | craigslist.org/about/terms.of.use (automation rule only) |
+| Facebook Marketplace | unknown | unknown | unknown | not found | none (pages load as a script shell with no readable text) |
+| Direct | no | no | no | n/a | not a website: nothing to link |
+| Other | unknown | unknown | unknown | n/a | not a website: nothing is known |
+
+Automation wording found in terms (verbatim, in the data file):
+- Airbnb: "Do not use bots, crawlers, scrapers, or other automated means to access or collect data or other content..."
+- SpotHero: bars "data mining, robot, spider, or similar automated or manual data gathering and extraction tools".
+- Hipcamp: bars "manual or automated software ... spiders, robots, scrapers, crawlers".
+- Getmyboat: bars copying content "using any robot, spider, scraper or other automated means".
+- RVshare: no right to use "data mining, robots, spiders or similar data gathering and extraction tools without our prior written permission".
+- Craigslist: "You agree not to copy/collect CL content via robots, spiders, scripts, scrapers, crawlers, or any automated or manual equivalent".
+
+These bar automated access to the site. None says anything about posting listings by software, so Listing by software stays `unknown` unless a partner page says otherwise. No title or description character limit was found on any fetched page (all `null`).
+
+Cells: 16 real sites x 4 key cells (export, import, listing by software, start-listing page) = 64; 13 are confirmed, 51 are `unknown`/not found. No site other than Airbnb is confirmed to offer a calendar link in either direction.
+
+### Not verified, and why
+
+- **Calendar links (export and import) for every site except Airbnb:** no fetched page on the site's own domain states them. Where a help centre exists, it was either unreachable or showed no readable text (list below).
+- **Reachable but refused automated requests by the site itself** (nothing was done to get around this): www.vrbo.com and help.vrbo.com (redirects there; HTTP 429), www.expedia.com (HTTP 429), www.neighbor.com (HTTP 403 challenge), www.peerspace.com (HTTP 403), www.sniffspot.com (HTTP 403), www.outdoorsy.com (HTTP 403), support.hipcamp.com (HTTP 403 challenge), www.furnishedfinder.com/faq and its terms pages (HTTP 403), partner.booking.com (HTTP 202 with an empty page).
+- **Loads, but only as a script shell with no readable text:** help.neighbor.com, www.facebook.com (home, Marketplace, terms and commerce-policy pages).
+- **Hosts that were allowed but did not answer (HTTP 502 from the proxy, probably names that do not exist; they were guesses):** help.swimply.com, support.swimply.com, support.spothero.com. Retried once after the first try. Help hosts that redirect somewhere not allowed: help.peerspace.com (to support.peerspace.com).
+- **Still not on the allow-list, named by the pages themselves:** support.furnishedfinder.com, support.getmyboat.com, owner-toolkit.rvshare.com, rvshare.my.site.com, support.peerspace.com, post.craigslist.org (not tried).
+- **Loaded, but no calendar or API text on the pages read:** Swimply (guessed `/terms`, `/help`, `/legal`, `/tos` returned 404), SpotHero (`/faq` returned 404), Getmyboat, RVshare, Furnished Finder (list-your-property), Craigslist (terms, posting and legal help pages).
+- **Vrbo listing by software:** recorded `partner-only` from Integration Central ("Request Access"); its start-listing and calendar pages are on www.vrbo.com, which refused the request.
+- **Airbnb title and description limits:** no page stating them was found among the pages fetched.

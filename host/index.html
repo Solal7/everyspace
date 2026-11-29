@@ -221,6 +221,30 @@ a.logo { color: inherit; text-decoration: none; }
 .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .place-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .pending-note { margin-bottom: 14px; }
+
+/* the assistant on Today, and the listing kit */
+textarea { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; width: 100%; min-height: 5.5rem; resize: vertical; }
+textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+label.f > textarea { display: block; margin-top: 5px; }
+.advice .item { align-items: flex-start; }
+.advice .item .grow b { display: block; }
+.ask { margin-top: 12px; }
+.ask form { display: flex; gap: 8px; }
+.ask input { flex: 1; }
+.ask-turns { display: grid; gap: 8px; margin-bottom: 10px; }
+.ask-turns p { margin: 0; padding: 9px 12px; border-radius: 10px; background: var(--surface-2); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-turns p.me { justify-self: end; background: var(--accent-soft); }
+dialog.wide { width: min(880px, calc(100% - 32px)); }
+.kit { display: grid; gap: 16px; }
+@media (min-width: 760px) { .kit { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; } }
+.draft { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.draft + .draft { margin-top: 10px; }
+.draft h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.draft .copyrow { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
+.draft .copyrow > div { flex: 1; min-width: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 8px; padding: 8px 10px; max-height: 9rem; overflow: auto; }
+.draft ol { margin: 8px 0 0; padding-inline-start: 1.25rem; font-size: 13px; color: var(--ink-2); }
+.draft .listed { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.draft .listed input { flex: 1 1 12rem; }
 </style>
 </head>
 <body>
@@ -346,7 +370,8 @@ let toastTimer;
 function toast(msg, bad = false) {
   document.querySelector('.toast')?.remove();
   const t = document.createElement('div'); t.className = `toast${bad ? ' bad' : ''}`; t.setAttribute('role', 'status'); t.textContent = msg;
-  document.body.append(t); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), bad ? 7000 : 3500);
+  (document.querySelector('dialog[open]') ?? document.body).append(t); // inside an open dialog, or it would sit behind it
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), bad ? 7000 : 3500);
 }
 const SESSION_ENDED = 'Your session ended. Please sign in again.';
 const OFFLINE = "Couldn't reach Everyspace. Check your connection and try again.";
@@ -372,8 +397,31 @@ const fail = (error) => Object.assign(new Error(/failed to fetch|networkerror|lo
 const must = ({ data, error }) => { if (error) throw fail(error); return data; };
 
 // ------------------------------------------------------------------ state
-const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null };
+const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] } };
 const RESERVATION_LIMIT = 1000;
+
+// ------------------------------------------------------------------ helper modules, loaded on first use (the page works without them)
+// The assistant's suggestions (core/advisor.js), what each site's calendar can do (core/data/channel-capabilities.js) and the
+// listing kit (core/listing-kit.js) are plain modules shared with the tests. None of them talks to a network.
+const MODS = { advisor: null, caps: null, kit: null };
+let modsLoading = null;
+function loadMods() {
+  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js'].map((u) => import(u).catch(() => null)))
+    .then(([advisor, caps, kit]) => { Object.assign(MODS, { advisor, caps, kit }); if (S.user && S.ready && !dlg().open) render(); });
+  return modsLoading;
+}
+// Questions in the host's own words need the `assistant` server function and its key (docs/assistant.md). Until the owner
+// has switched that on, the question box is not shown at all. Tests turn it on with window.EVERYSPACE_FLAGS.
+const ASSISTANT_CHAT = window.EVERYSPACE_FLAGS?.assistantChat === true;
+// Ideas from the owner's estimate, kept in this browser per place so the assistant can point at the ones not added yet.
+const IDEAS_KEY = 'everyspace.ideas';
+function readIdeas() { try { const o = JSON.parse(localStorage.getItem(IDEAS_KEY) ?? '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } }
+function saveIdeas(placeId, ideas) { try { const o = readIdeas(); if (ideas?.length) o[placeId] = ideas; else delete o[placeId]; localStorage.setItem(IDEAS_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ } }
+function ideasNow() { const o = readIdeas(); return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).map((x) => ({ placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null }))); }
+// the listing a host writes once per space, kept in this browser until they are done with it
+const draftKey = (spaceId) => `everyspace.listing.${spaceId}`;
+function readDraft(spaceId) { try { const d = JSON.parse(localStorage.getItem(draftKey(spaceId)) ?? 'null'); return d && typeof d === 'object' ? d : {}; } catch { return {}; } }
+function saveDraft(spaceId, d) { try { localStorage.setItem(draftKey(spaceId), JSON.stringify(d)); } catch { /* not kept */ } }
 
 // ------------------------------------------------------------------ a place handed over from the estimator
 // The estimator's "Add this property to my Host Console" button opens this page with #add=1&address=…&spaces=key:Label|key:Label.
@@ -384,6 +432,16 @@ const PENDING_KEY = 'everyspace.pendingPlace';
 const IDEA_TYPES = { entire_home: 'entire_home', adu: 'adu', private_room: 'private_room', backyard: 'backyard', yard_campsite: 'backyard', pool: 'pool', workspace: 'studio',
   parking_spot: 'parking_spot', rv_parking: 'parking_spot', lot_parking: 'parking_spot', garage_storage: 'garage', attic_storage: 'storage', basement_storage: 'storage', warehouse_storage: 'storage' };
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+function ideasFrom(text) {
+  const out = [];
+  for (const part of String(text ?? '').split('|').slice(0, 24)) {
+    const [key, label, low, high] = part.split(':');
+    if (!/^[a-z_]{2,40}$/.test(key ?? '') || out.some((x) => x.key === key)) continue;
+    const n = (v) => (/^\d{1,12}$/.test(v ?? '') ? Number(v) : null);
+    out.push({ key, label: clean(label, 60) || key, lowCents: n(low), highCents: n(high) });
+  }
+  return out;
+}
 function pendingFrom(address, spacesText) {
   const a = clean(address, 200).replace(/,\s*(\d{5}(?:-\d{4})?)$/, ' $1'); // "…, CA, 90019" reads better as "…, CA 90019"
   if (!a) return null;
@@ -402,6 +460,7 @@ function readPending() {
     const hp = new URLSearchParams(location.hash.slice(1));
     if (hp.get('add')) {
       const p = pendingFrom(hp.get('address'), hp.get('spaces'));
+      if (p) p.ideas = ideasFrom(hp.get('ideas'));
       history.replaceState(null, '', location.pathname + location.search); // the address does not stay in the address bar
       if (p) { try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch { /* private window: kept for this page view only */ } return p; }
     }
@@ -409,7 +468,7 @@ function readPending() {
     const address = clean(kept?.address, 200);
     if (!address) return null;
     const spaces = (Array.isArray(kept.spaces) ? kept.spaces : []).filter((x) => x && SPACE_TYPES[x.type]).slice(0, 12).map((x) => ({ type: x.type, title: clean(x.title, 60) || SPACE_TYPES[x.type] }));
-    return { address, spaces };
+    return { address, spaces, ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).slice(0, 24) };
   } catch { return null; }
 }
 function clearPending() { S.pending = null; try { sessionStorage.removeItem(PENDING_KEY); } catch { /* nothing kept */ } }
@@ -457,7 +516,7 @@ async function loadAll() {
     reservations: reservations.data, holds: holds.data, alerts: alerts.data, conflicts: conflicts.data, ledger: ledger.data });
 }
 async function refresh(quiet = true) {
-  try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); }
+  try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); loadMods(); }
   catch (e) {
     console.warn('load failed', e);
     if (isAuthError(e)) return endSession();
@@ -578,9 +637,26 @@ function todayView() {
           : `<p class="muted small" style="margin:10px 0 0">No upcoming bookings yet. They appear here as soon as the sites' calendars are connected.</p>`}</div>
     </div>
 
+    ${assistantHtml()}
     ${gaps.length ? `<div class="section-title"><h2>Finish setting up</h2><span class="small muted">${gaps.length} to do</span></div>
       <div class="list">${gaps.slice(0, 8).map((g) => `<div class="item"><span class="chip ${g.bad ? 'bad' : 'warn'}">${g.bad ? 'Fix' : 'To do'}</span><div class="grow small">${esc(g.msg)}</div><button class="btn sm" data-tab="places" ${g.space ? `data-space="${g.space}"` : ''}>Open</button></div>`).join('')}</div>` : ''}
     <p class="tiny muted" style="margin-top:22px">Times shown in ${esc(tzDefault.replace('_', ' '))} time.</p>`;
+}
+
+// What the setup list already says is not repeated by the assistant.
+const SETUP_KINDS = new Set(['sync-error', 'no-calendar', 'feed-not-read', 'no-site', 'no-space']);
+function assistantHtml() {
+  if (!MODS.advisor) return '';
+  let items = [];
+  try { items = MODS.advisor.advise({ now: new Date().toISOString(), properties: S.properties, spaces: S.spaces, listings: S.listings, imports: S.imports, feeds: S.feeds, reservations: S.reservations, ideas: ideasNow(), siteNames: SITES }, { maxItems: 20 }).filter((x) => !SETUP_KINDS.has(x.kind)).slice(0, 5); } catch { items = []; }
+  S.advice = items;
+  const turns = S.chat.turns.map((t) => `<p class="${t.role === 'user' ? 'me' : ''}">${esc(t.content)}</p>`).join('');
+  return `<div class="section-title"><h2>Assistant</h2><span class="small muted">From your own places and calendar</span></div>
+    ${items.length ? `<div class="list advice" id="assistant">${items.map((x, i) => `<div class="item" data-advice="${esc(x.kind)}"><div class="grow small"><b>${esc(x.title)}</b>${esc(x.detail)}</div>${x.action?.type && x.action.type !== 'none' ? `<button class="btn sm" data-act="advice" data-i="${i}">${esc(x.action.label)}</button>` : ''}</div>`).join('')}</div>`
+      : '<div class="card flat small muted" id="assistant">Nothing to suggest right now. Once a space is listed and its calendar is connected, this shows its open weekends and how booked it is.</div>'}
+    ${ASSISTANT_CHAT && S.chat.on ? `<div class="card ask" id="ask"><div class="ask-turns" aria-live="polite">${turns}</div>
+      <form data-form="ask"><input type="text" name="question" maxlength="600" required placeholder="Ask about your spaces and dates" aria-label="Ask the assistant" ${S.chat.busy ? 'disabled' : ''}><button class="btn primary" type="submit" ${S.chat.busy ? 'disabled' : ''}>${S.chat.busy ? 'Thinking…' : 'Ask'}</button></form>
+      <p class="tiny muted" style="margin:8px 0 0">It reads your places, sites and booked dates (never guest names or calendar links) and answers from those. It has no market prices and cannot change anything on other sites.</p></div>` : ''}`;
 }
 
 function alertCard(a) {
@@ -698,8 +774,8 @@ function spaceCard(s) {
   return `<div class="step" style="margin-top:14px" id="space-${s.id}">
     <div class="row between"><div><h3>${esc(s.title)}</h3><div class="small muted">${esc(SPACE_TYPES[s.category] ?? s.category)}${parent ? ` · inside “${esc(parent.title)}”` : ''}${s.quantity > 1 ? ` · ${s.quantity} available` : ''}</div></div>
       <div class="row">${doors.length ? `<span class="chip accent">Instant: ${doors.map((d) => siteName(d.channel)).join(', ')}</span>` : ls.length ? '<span class="chip">All request-to-book</span>' : ''}
-        <button class="btn sm" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm" data-act="editspace" data-id="${s.id}">Edit</button><button class="btn sm ghost danger" data-act="delspace" data-id="${s.id}">Remove</button></div></div>
-    ${ls.length ? `<div class="list" style="margin-top:12px">${ls.map((l) => siteRow(s, l, open)).join('')}</div>` : '<p class="small muted" style="margin:10px 0 0">Which sites is this listed on? Add each one.</p>'}
+        <button class="btn sm" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm" data-act="listspace" data-id="${s.id}">Write a listing</button><button class="btn sm" data-act="editspace" data-id="${s.id}">Edit</button><button class="btn sm ghost danger" data-act="delspace" data-id="${s.id}">Remove</button></div></div>
+    ${ls.length ? `<div class="list" style="margin-top:12px">${ls.map((l) => siteRow(s, l, open)).join('')}</div>` : '<p class="small muted" style="margin:10px 0 0">Already listed somewhere? Use “Add a site”. Not listed yet? “Write a listing” prepares it for each site.</p>'}
   </div>`;
 }
 
@@ -766,7 +842,8 @@ function placeForm(pre = {}, place = null) {
       <div class="picks">${offered.map((x) => `<label class="pick"><input type="checkbox" name="space" data-type="${x.type}" data-title="${esc(x.title)}" ${x.on ? 'checked' : ''}> ${esc(x.title)}</label>`).join('')}</div>
       <p class="tiny muted" style="margin:8px 0 0">A room is set inside the whole home when you tick both, so a booking of one blocks the other.</p></fieldset>`}
     <p class="small" data-place-msg role="alert" style="margin:0;color:var(--bad)"></p>
-    <div class="row">${place || S.properties.length || pre.address ? '<button class="btn" type="button" data-act="close">Cancel</button>' : ''}<button class="btn primary" type="submit">${place ? 'Save' : 'Add place'}</button></div></form>`;
+    <div class="row">${place || S.properties.length || pre.address ? '<button class="btn" type="button" data-act="close">Cancel</button>' : ''}<button class="btn primary" type="submit">${place ? 'Save' : 'Add place'}</button>${place || pre.address ? '' : '<button class="btn" type="button" data-act="estimatefirst">See what it could earn first</button>'}</div>
+    ${place || pre.address ? '' : '<p class="tiny muted" style="margin:0">Already renting here? Tick what you rent and add the place. Not sure what you could rent? “See what it could earn first” checks the address and brings the ideas back here.</p>'}</form>`;
 }
 function placeDialog(pre = {}, place = null) {
   openDialog(`<div class="dh"><h2>${place ? 'Edit this place' : 'Add a place'}</h2>${!place && pre.address ? '<p class="small muted" style="margin:4px 0 0" data-from-estimate>From your estimate. Check it, then press “Add place”.</p>' : ''}</div><div class="db" style="padding-top:0">${placeForm(pre, place)}</div>`);
@@ -807,11 +884,77 @@ function editSpaceDialog(spaceId) {
     </div>
     <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`);
 }
+// ---- one listing, written once, prepared for each site. Everyspace does not post it: the host pastes it in on each site.
+const PRICE_UNITS = [['hour', 'per hour'], ['day', 'per day'], ['night', 'per night'], ['week', 'per week'], ['month', 'per month']];
+function listingDialog(spaceId) {
+  const s = S.spaces.find((x) => x.id === spaceId); if (!s) return;
+  if (!MODS.kit) { toast('This part is still loading. Try again in a moment.', true); loadMods(); return; }
+  const have = S.listings.filter((l) => l.space_id === spaceId).map((l) => l.channel);
+  const d = readDraft(spaceId);
+  const suggested = MODS.kit.suggestSites(s.category, have).filter((c) => SITES[c]);
+  const others = SITE_GROUPS.flatMap(([, cs]) => cs).filter((c) => !['direct', 'other'].includes(c) && !have.includes(c) && !suggested.includes(c));
+  const picked = new Set(Array.isArray(d.channels) ? d.channels.filter((c) => !have.includes(c)) : suggested.slice(0, 3));
+  const box = (c) => `<label class="pick"><input type="checkbox" name="channel" value="${c}" ${picked.has(c) ? 'checked' : ''}> ${esc(SITES[c])}</label>`;
+  const d2 = dlg(); d2.classList.add('wide');
+  openDialog(`<div class="dh"><h2>Write a listing for “${esc(s.title)}”</h2>
+      <p class="small muted" style="margin:4px 0 0">Write it once. Everyspace prepares it for each site; you paste it in and publish it there. Everyspace cannot post to these sites for you.</p></div>
+    <div class="db"><form data-form="listing" data-space="${s.id}" class="kit" novalidate>
+      <div class="stack">
+        <label class="f">Headline<input type="text" name="headline" maxlength="120" value="${esc(d.headline ?? '')}" placeholder="Dry, lockable garage storage"></label>
+        <label class="f">Description<textarea name="description" maxlength="4000" placeholder="What it is, how big, how to get in, what makes it good.">${esc(d.description ?? '')}</textarea></label>
+        <div class="fields"><label class="f">Price ($)<input type="number" name="price" min="0" step="0.01" inputmode="decimal" value="${esc(d.price ?? '')}"></label>
+          <label class="f">Charged<select name="unit">${PRICE_UNITS.map(([k, v]) => `<option value="${k}" ${k === (d.unit ?? defaultUnit(s.category)) ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
+        <label class="f">Good to know <span class="muted" style="font-weight:400">(one per line)</span><textarea name="rules" maxlength="1200" style="min-height:4rem">${esc(d.rules ?? '')}</textarea></label>
+        <label class="f">When it's available<input type="text" name="availability" maxlength="160" value="${esc(d.availability ?? '')}" placeholder="Any day, 8 am to 8 pm"></label>
+        <fieldset class="picks-set"><legend>Sites to prepare it for</legend>
+          <div class="picks">${suggested.map(box).join('') || '<span class="small muted">No site is suggested for this kind of space. Pick from the others below.</span>'}</div>
+          ${others.length ? `<details class="more" style="margin-top:10px" ${others.some((c) => picked.has(c)) ? 'open' : ''}><summary>Other sites</summary><div class="picks" style="margin-top:8px">${others.map(box).join('')}</div></details>` : ''}
+          <p class="tiny muted" style="margin:8px 0 0">The suggested sites are Everyspace's own grouping by kind of space.</p></fieldset>
+      </div>
+      <div id="kit-out" aria-live="polite"></div>
+    </form></div>
+    <div class="df"><button class="btn" type="button" data-act="close">Done</button></div>`);
+  kitChanged();
+}
+const defaultUnit = (category) => (['entire_home', 'private_room', 'adu'].includes(category) ? 'night' : ['storage', 'garage', 'parking_spot'].includes(category) ? 'month' : 'hour');
+// Redraw the per-site versions from what is in the form (and keep the draft in this browser).
+function kitChanged() {
+  const f = dlg().querySelector('form[data-form="listing"]'); const out = $('#kit-out'); if (!f || !out || !MODS.kit) return;
+  const s = S.spaces.find((x) => x.id === f.dataset.space); if (!s) return;
+  const p = S.properties.find((x) => x.id === s.property_id) ?? {};
+  const fd = new FormData(f); const channels = fd.getAll('channel').map(String);
+  const draft = { headline: String(fd.get('headline') ?? ''), description: String(fd.get('description') ?? ''), price: String(fd.get('price') ?? ''), unit: String(fd.get('unit') ?? ''), rules: String(fd.get('rules') ?? ''), availability: String(fd.get('availability') ?? ''), channels };
+  saveDraft(s.id, draft);
+  const dollars = Number(draft.price);
+  const kit = MODS.kit.buildListingKit({ space: { title: s.title, category: s.category, quantity: s.quantity }, place: { city: p.city ?? null, state: p.state ?? null },
+    details: { headline: draft.headline, description: draft.description, priceCents: draft.price !== '' && Number.isFinite(dollars) && dollars > 0 ? Math.round(dollars * 100) : null, priceUnit: draft.unit, rules: draft.rules.split('\n').map((x) => x.trim()).filter(Boolean), availability: draft.availability },
+    channels }, MODS.caps?.CHANNEL_CAPABILITIES ?? {});
+  dlg()._kit = kit;
+  const need = { headline: 'a headline', description: 'a description', price: 'a price' };
+  const listed = new Set(S.listings.filter((l) => l.space_id === s.id).map((l) => l.channel));
+  const html = `${kit.missing.length ? `<p class="callout small" data-kit-missing style="margin:0 0 10px">Still to add: ${kit.missing.map((m) => need[m] ?? m).join(', ')}.</p>` : ''}
+    ${(kit.warnings ?? []).length ? `<p class="callout warn small" style="margin:0 0 10px">The text seems to include a street address. Most sites ask you not to put it in a public listing.</p>` : ''}
+    ${kit.drafts.length ? kit.drafts.map((x, i) => `<div class="draft" data-draft="${esc(x.channel)}">
+      <h3><span class="site" style="${siteVar(x.channel)}">${esc(SITES[x.channel] ?? x.name)}</span>${listed.has(x.channel) ? '<span class="chip ok">Added to this space</span>' : x.startUrl ? `<a class="btn sm" href="${esc(x.startUrl)}" target="_blank" rel="noopener noreferrer">Open ${esc(SITES[x.channel] ?? x.name)}</a>` : ''}</h3>
+      <div class="copyrow"><div data-kit-title>${esc(x.title)}</div><button class="btn sm" type="button" data-act="copy" data-text="${esc(x.title)}">Copy title</button></div>
+      ${x.titleCut ? '<p class="tiny muted" style="margin:4px 0 0">Shortened to fit this site.</p>' : ''}
+      <div class="copyrow"><div data-kit-description>${esc(x.description)}</div><button class="btn sm" type="button" data-act="copy" data-text="${esc(x.description)}">Copy description</button></div>
+      ${x.descriptionCut ? '<p class="tiny muted" style="margin:4px 0 0">Shortened to fit this site.</p>' : ''}
+      ${x.priceLine ? `<p class="small" style="margin:8px 0 0"><b>${esc(x.priceLine)}</b></p>` : ''}
+      <ol>${x.steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
+      ${listed.has(x.channel) ? `<p class="small muted" style="margin:8px 0 0">Next: connect its calendar under “Places & sites”.</p>` : `<p class="small muted" style="margin:8px 0 0">${esc(x.afterPosting)}</p>
+        <div class="listed"><input type="url" data-listing-url="${esc(x.channel)}" placeholder="https://… (the listing's web address, optional)" aria-label="${esc(SITES[x.channel] ?? x.name)} listing web address"><button class="btn sm primary" type="button" data-act="marklisted" data-channel="${esc(x.channel)}" data-space="${s.id}">I posted it</button></div>`}
+    </div>`).join('') : '<p class="small muted">Tick a site to see its version.</p>'}`;
+  // Redraw only when something changed: leaving a field fires a change, and redrawing then would swallow a press on a Copy button.
+  if (out._html !== html) { const urls = Object.fromEntries([...out.querySelectorAll('[data-listing-url]')].map((i) => [i.dataset.listingUrl, i.value])); out.innerHTML = html; out._html = html; for (const i of out.querySelectorAll('[data-listing-url]')) if (urls[i.dataset.listingUrl]) i.value = urls[i.dataset.listingUrl]; }
+}
 const dlg = () => $('#dlg');
 function openDialog(html) { const d = dlg(); delete d.dataset.pending; d.innerHTML = html; d.showModal(); d.querySelector('input, select, button')?.focus(); }
 function closeDialog() { dlg().close(); }
 // Closing the form that came from the estimator (Cancel or Escape) drops the handed-over address.
-$('#dlg').addEventListener('close', () => { if (dlg().dataset.pending) { delete dlg().dataset.pending; clearPending(); } });
+$('#dlg').addEventListener('close', () => { dlg().classList.remove('wide'); if (dlg().dataset.pending) { delete dlg().dataset.pending; clearPending(); } });
+$('#dlg').addEventListener('input', (e) => { if (e.target.closest('form[data-form="listing"]')) kitChanged.soon(); });
+kitChanged.soon = () => { clearTimeout(kitChanged.t); kitChanged.t = setTimeout(kitChanged, 120); };
 
 function newRequestDialog() {
   const spaces = S.spaces.filter((s) => S.listings.some((l) => l.space_id === s.id));
@@ -847,6 +990,8 @@ function addSpaceDialog(propertyId) {
     </div>
     <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add space</button></div></form>`);
 }
+const capSentence = (channel) => { try { return MODS.caps?.connectSentence?.(channel) ?? ''; } catch { return ''; } };
+const firstNewSite = (have) => SITE_GROUPS.flatMap(([, cs]) => cs).find((c) => !have.has(c));
 function addSiteDialog(spaceId) {
   const have = new Set(S.listings.filter((l) => l.space_id === spaceId).map((l) => l.channel));
   const doors = doorsFor(spaceId);
@@ -857,6 +1002,7 @@ function addSiteDialog(spaceId) {
       <fieldset style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0"><legend class="small" style="font-weight:600;padding:0 6px">Does this site confirm guests instantly?</legend>
         <label class="row small" style="margin-bottom:8px"><input type="radio" name="mode" value="request" checked> Request to book (you approve each one)</label>
         <label class="row small"><input type="radio" name="mode" value="instant" ${doors.length ? 'disabled' : ''}> Instant Book ${doors.length ? `<span class="muted">(already ${esc(siteName(doors[0].channel))}; only one site can)</span>` : ''}</label></fieldset>
+      <p class="small muted" id="siteCap" style="margin:0">${esc(capSentence(firstNewSite(have)))}</p>
       <p class="tiny muted" style="margin:0">Only one site per space can book instantly. Turn Instant Book off on the others in their settings, so Everyspace can check every request first.</p>
       <p class="small" id="siteMsg" role="alert" style="margin:0;color:var(--bad)"></p>
     </div>
@@ -899,7 +1045,7 @@ document.addEventListener('click', async (e) => {
     S.signingOut = false;
   }
   else if (a === 'retry') { S.loadError = null; render(); await refresh(false); }
-  else if (a === 'close') { if (dlg().open) closeDialog(); else if (S.pending) { clearPending(); render(); } }
+  else if (a === 'close') { const wasKit = Boolean(dlg().querySelector('form[data-form="listing"]')); if (dlg().open) closeDialog(); else if (S.pending) { clearPending(); render(); } if (wasKit) render(); }
   else if (a === 'newreq') { newRequestDialog(); }
   else if (a === 'reqtype') {
     const d = dlg(); d.dataset.kind = t.dataset.v;
@@ -914,6 +1060,42 @@ document.addEventListener('click', async (e) => {
     await busy(t, async () => { const r = await callFn('booking-guard', { action: 'release', hold_id: t.dataset.id }); if (r.expired) { await endSession(); return; } if (r.error) throw new Error(r.error); S.verdict = null; await loadAll(); render(); toast('Request released.'); });
   }
   else if (a === 'addplace') { placeDialog(); }
+  else if (a === 'estimatefirst') { // the other way in: check what the address could earn, then come back with the ideas
+    const f = t.closest('form'); const sp = splitAddress(f.elements.address.value);
+    const street = clean(sp.street, 200), city = clean(f.elements.city.value, 80) || sp.city, st = (clean(f.elements.state.value, 2) || sp.state || '').toUpperCase(), zip = clean(f.elements.postal_code.value, 10) || sp.zip;
+    if (!street) { f.querySelector('[data-place-msg]').textContent = 'Enter the street address.'; f.elements.address.focus(); return; }
+    location.href = `../estimate/#address=${encodeURIComponent([street, city, [st, zip].filter(Boolean).join(' ')].filter(Boolean).join(', '))}`;
+  }
+  else if (a === 'listspace') { listingDialog(t.dataset.id); }
+  else if (a === 'advice') {
+    const x = S.advice[Number(t.dataset.i)]; const act = x?.action; if (!act) return;
+    const openSpace = (id) => { S.tab = 'places'; S.openSpace = id; render(); $(`#space-${id}`)?.scrollIntoView({ block: 'start' }); };
+    if (act.type === 'add-site' && act.spaceId) addSiteDialog(act.spaceId);
+    else if (act.type === 'add-space' && (act.placeId ?? x.placeId)) addSpaceDialog(act.placeId ?? x.placeId);
+    else if ((act.type === 'open-space' || act.type === 'connect-calendar') && (act.spaceId ?? x.spaceId)) openSpace(act.spaceId ?? x.spaceId);
+    else if (act.type === 'create-listing') {
+      // an idea from the estimate that is not a space yet: add the space, then open its listing
+      const placeId = act.placeId ?? x.placeId; const idea = ideasNow().find((i) => i.placeId === placeId && i.key === act.ideaKey);
+      if (!placeId || !idea) return;
+      await busy(t, async () => {
+        const type = IDEA_TYPES[idea.key] ?? 'other';
+        const row = must(await sb.from('spaces').insert({ property_id: placeId, title: idea.label, category: type, parent_space_id: null, quantity: 1 }).select('id').single());
+        S.tab = 'places'; S.openSpace = row.id; await loadAll(); render(); await loadMods(); listingDialog(row.id);
+      });
+    }
+  }
+  else if (a === 'marklisted') {
+    const channel = t.dataset.channel, space_id = t.dataset.space;
+    const raw = (dlg().querySelector(`[data-listing-url="${channel}"]`)?.value ?? '').trim();
+    let url = null;
+    if (raw) { try { const u = new URL(raw); if (u.protocol !== 'https:' || !u.hostname.includes('.')) throw new Error('x'); url = u.href; } catch { toast('That web address does not look right. It should start with https://', true); return; } }
+    await busy(t, async () => {
+      must(await sb.from('channel_listings').insert({ space_id, channel, status: 'live', booking_mode: 'request', ...(url ? { url } : {}) }));
+      const feed = await sb.from('calendar_feeds').insert({ space_id, for_channel: channel });
+      S.openSpace = space_id; await loadAll(); kitChanged();
+      toast(feed.error ? `${siteName(channel)} added to this space. Create its Everyspace link under “Places & sites”.` : `${siteName(channel)} added to this space. Connect its calendar under “Places & sites”.`, Boolean(feed.error));
+    });
+  }
   else if (a === 'editplace') { const p = S.properties.find((x) => x.id === t.dataset.id); if (p) placeDialog({}, p); }
   else if (a === 'editspace') { editSpaceDialog(t.dataset.id); }
   else if (a === 'droppending') { e.preventDefault(); clearPending(); render(); }
@@ -929,7 +1111,12 @@ document.addEventListener('click', async (e) => {
     await busy(t, async () => { must(await sb.from('channel_listings').update({ booking_mode: t.dataset.mode }).eq('id', t.dataset.id)); await loadAll(); render();
       toast(t.dataset.mode === 'instant' ? 'Saved. Make sure Instant Book is on for this site, and off on the others.' : 'Saved. Make sure Instant Book is off on this site.'); });
   }
-  else if (a === 'copy') { try { await navigator.clipboard.writeText(t.dataset.text); toast('Link copied.'); } catch { t.previousElementSibling?.select(); toast('Select the link and copy it.'); } }
+  else if (a === 'copy') {
+    const isLink = t.previousElementSibling?.matches?.('input');
+    // some browsers never answer a clipboard request (no permission prompt, no error): give it a moment, then fall back to selecting the text
+    try { await Promise.race([navigator.clipboard.writeText(t.dataset.text), new Promise((_, no) => setTimeout(() => no(new Error('no answer')), 1200))]); toast(isLink ? 'Link copied.' : 'Copied.'); }
+    catch { if (isLink) { t.previousElementSibling.select(); toast('Select the link and copy it.'); } else { const r = document.createRange(); r.selectNodeContents(t.previousElementSibling); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('Selected. Copy it from here.'); } }
+  }
   else if (a === 'makefeed') { await busy(t, async () => { must(await sb.from('calendar_feeds').insert({ space_id: t.dataset.space, for_channel: t.dataset.channel })); await loadAll(); render(); }); }
   else if (a === 'delsite' || a === 'delspace' || a === 'delplace') {
     const what = { delsite: 'this site from the space', delspace: 'this space, its sites and its bookings', delplace: 'this place and everything in it' }[a];
@@ -937,13 +1124,18 @@ document.addEventListener('click', async (e) => {
     const table = { delsite: 'channel_listings', delspace: 'spaces', delplace: 'properties' }[a];
     await busy(t, async () => {
       if (a === 'delsite') { const l = S.listings.find((x) => x.id === t.dataset.id); if (l) { must(await sb.from('calendar_imports').delete().eq('space_id', l.space_id).eq('channel', l.channel)); must(await sb.from('calendar_feeds').delete().eq('space_id', l.space_id).eq('for_channel', l.channel)); } }
-      must(await sb.from(table).delete().eq('id', t.dataset.id)); await loadAll(); render(); toast('Removed.');
+      must(await sb.from(table).delete().eq('id', t.dataset.id));
+      if (a === 'delplace') saveIdeas(t.dataset.id, null);
+      if (a === 'delspace') { try { localStorage.removeItem(draftKey(t.dataset.id)); } catch { /* nothing kept */ } }
+      await loadAll(); render(); toast('Removed.');
     });
   }
 });
 
 document.addEventListener('change', (e) => {
   if (e.target.matches('[data-act="reqspace"]')) { const sel = dlg().querySelector('select[name="channel"]'); sel.innerHTML = dlg()._siteOpts(e.target.value); }
+  if (e.target.matches('form[data-form="site"] select[name="channel"]')) { const c = $('#siteCap'); if (c) c.textContent = capSentence(e.target.value); }
+  if (e.target.closest('form[data-form="listing"]')) kitChanged();
 });
 
 document.addEventListener('submit', async (e) => {
@@ -990,6 +1182,19 @@ document.addEventListener('submit', async (e) => {
   }
   if (!kind) return;
   e.preventDefault();
+  if (kind === 'listing') return; // the listing form only feeds the preview
+  if (kind === 'ask') {
+    const q = clean(new FormData(f).get('question'), 600); if (!q || S.chat.busy) return;
+    const history = S.chat.turns.slice(-6).map((t) => ({ role: t.role, content: t.content.slice(0, 1200) }));
+    S.chat.turns.push({ role: 'user', content: q }); S.chat.busy = true; render();
+    const r = await callFn('assistant', { question: q, history });
+    S.chat.busy = false;
+    if (r.expired) { await endSession(); return; }
+    if (r.status === 404 || r.error === 'assistant_not_configured') { S.chat.on = false; S.chat.turns = []; render(); toast("Questions aren't switched on yet. The suggestions above still work.", true); return; }
+    S.chat.turns.push({ role: 'assistant', content: typeof r.answer === 'string' && r.answer ? r.answer : (r.status === 429 ? 'That is a lot of questions for one hour. Try again a little later.' : 'The assistant is not available right now.') });
+    render(); $('#ask input')?.focus();
+    return;
+  }
   const fd = new FormData(f); const btn = f.querySelector('button[type=submit]');
   await busy(btn, async () => {
     if (kind === 'place') {
@@ -1017,6 +1222,7 @@ document.addEventListener('submit', async (e) => {
         if (r.error) { if (isAuthError(r.error)) throw fail(r.error); missed.push(s.title); continue; }
         added++; if (s.category === 'entire_home' && !home) home = r.data.id;
       }
+      if (S.pending?.ideas?.length) saveIdeas(place.id, S.pending.ideas);
       delete dlg().dataset.pending; clearPending();
       if (dlg().open) closeDialog();
       S.tab = 'places'; await loadAll(); render(); $(`#place-${place.id}`)?.scrollIntoView({ block: 'start' });
