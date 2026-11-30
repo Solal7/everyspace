@@ -19,7 +19,7 @@ import { overtureServer, OVERTURE_REAL } from '../core/tests/fixtures/providers/
 import { measureFromGeometry } from '../core/measure.js';
 import { drivewayAreaSqft } from '../core/driveway.js';
 import { polygonAreaSqft } from '../core/geometry.js';
-import { frameProject, frameFor, starterRing, ringCrosses, sourceFromProfile, photoUrl, NAIP_BACKDROP } from '../estimate/lot-map.js';
+import { frameProject, frameFor, starterRing, ringCrosses, sourceFromProfile, photoUrl, NAIP_BACKDROP, reachFor, stickTargets } from '../estimate/lot-map.js';
 
 const SFR = '4321 Example Ave, Los Angeles, CA 90099';
 const CHICAGO = '121 N LaSalle St, Chicago, IL 60602';
@@ -274,7 +274,24 @@ console.log('lot map e2e');
   assert.equal(u.searchParams.get('size'), '900,900'); assert.equal(NAIP_BACKDROP.frame, 'wgs84'); assert.match(NAIP_BACKDROP.credit, /NAIP/);
   const src = fs.readFileSync(path.join(ROOT, 'estimate/lot-map.js'), 'utf8') + fs.readFileSync(path.join(ROOT, 'estimate/lot-map.css'), 'utf8');
   assert.doesNotMatch(src, /mapbox|google|esri/i, 'only the government photo is referenced');
-  passed++; console.log('  ok   pure helpers (profile source, crossing test, starter box, frame mapping incl. Web Mercator, photo request)');
+  // how far the photo can be moved: the first box grown by the lot's longer side on every side, and by 30 m at least
+  const lotRing = [[-118.3, 34], [-118.2998, 34], [-118.2998, 34.0004], [-118.3, 34.0004]];
+  const fr2 = frameFor(lotRing), rc = reachFor(fr2, lotRing);
+  assert.ok(Math.abs(rc.by - 0.0004 * fr2.ky) < 1e-6, `grown by the lot's longer side (${rc.by} m)`);
+  assert.ok(Math.abs((fr2.bbox[0] - rc.bbox[0]) * fr2.kx - rc.by) < 1e-6 && Math.abs((rc.bbox[3] - fr2.bbox[3]) * fr2.ky - rc.by) < 1e-6 && Math.abs((rc.bbox[2] - fr2.bbox[2]) * fr2.kx - rc.by) < 1e-6 && Math.abs((fr2.bbox[1] - rc.bbox[1]) * fr2.ky - rc.by) < 1e-6);
+  const tiny = [[-118.3, 34], [-118.29999, 34], [-118.29999, 34.00001], [-118.3, 34.00001]];
+  assert.equal(reachFor(frameFor(tiny), tiny).by, 30, 'a very small lot still gets 30 m');
+  // sticking: corners within reach come first (nearest first), then sides within reach (nearest first); nothing beyond the reach
+  const sqA = [[100, 100], [200, 100], [200, 200], [100, 200]], sqB = [[204, 100], [300, 100], [300, 200], [204, 200]];
+  const t1 = stickTargets(195, 101, [sqA, sqB], 7); // 1 px from A's top side, 5.1 px from A's corner (200,100), 9 px from B's corner
+  assert.deepEqual([t1[0].type, t1[0].s, t1[0].i, t1[0].x, t1[0].y], ['corner', 0, 1, 200, 100], 'a corner within reach beats a nearer side');
+  assert.ok(t1.slice(1).every((c) => c.type === 'edge') && t1[1].d <= t1[t1.length - 1].d, 'then the sides, nearest first');
+  const t2 = stickTargets(202.5, 103, [sqA, sqB], 7); // between the two squares: both corners in reach, B's is nearer
+  assert.deepEqual(t2.filter((c) => c.type === 'corner').map((c) => [c.s, c.i]), [[1, 0], [0, 1]], 'among corners the nearest wins');
+  const t3 = stickTargets(150, 104, [sqA, sqB], 7);
+  assert.deepEqual(t3.map((c) => [c.type, c.s, c.i, c.x, c.y, c.t]), [['edge', 0, 0, 150, 100, 0.5]], 'a side: the nearest point on it');
+  assert.deepEqual(stickTargets(150, 108, [sqA, sqB], 7), [], 'nothing within reach, nothing to stick to');
+  passed++; console.log('  ok   pure helpers (profile source, crossing test, starter box, frame mapping incl. Web Mercator, photo request, reach, sticking order)');
 }
 
 await scenario('map appears only with outlines; one photo request, made after the list is visible; no side yard anywhere', async (page, rec) => {
@@ -1362,6 +1379,430 @@ await scenario('reduced motion: nothing animates in the map', async (page) => {
   const a = await page.evaluate(() => [...document.querySelectorAll('#lot-map *')].every((e) => { const c = getComputedStyle(e); return (c.animationName === 'none' || c.animationDuration === '0s') && (c.transitionDuration === '0s' || c.transitionDuration === ''); }));
   assert.ok(a);
 }, { reducedMotion: 'reduce' });
+
+
+// ---- corners stick to the other outlines; the photo can be moved while an area is edited ----------------------------------------------------
+const STICKY = '/tmp/claude-0/-home-user/bbdf9db1-6a70-50d8-8c4a-2fe889e65e9c/scratchpad/sticky';
+fs.mkdirSync(STICKY, { recursive: true });
+const SNAP = 7; // the reach in screen pixels (estimate/lot-map.js SNAP_PX)
+const ringOf = (geo) => geo.coordinates[0].slice(0, -1);
+/** every outline now drawn except `skip`: [{ of, ring: [{lng, lat, x, y}] }] with where each corner is on screen */
+async function outlines(page, skip) {
+  const m = await modelOf(page); const out = [];
+  const add = (of, ring) => { if (of !== skip) out.push({ of, ring: ring.map((p) => ({ lng: p[0], lat: p[1] })) }); };
+  add('lot', m.lot); m.blds.forEach((b, i) => add(b.main ? 'house' : `bld${i}`, ringOf(b.geo))); if (m.drv) add('drv', ringOf(m.drv));
+  if (m.yards?.front) add('front', ringOf(m.yards.front)); if (m.yards?.back) add('back', ringOf(m.yards.back));
+  for (const o of out) for (const c of o.ring) Object.assign(c, await screenOf(page, c.lng, c.lat));
+  return out;
+}
+/** what a corner let go at (x, y) should stick to, worked out here from the outlines: the nearest corner within reach, else the nearest side within reach */
+function shouldStick(os, x, y) {
+  let corner = null, side = null;
+  for (const o of os) o.ring.forEach((a, i) => {
+    const d = Math.hypot(a.x - x, a.y - y); if (d <= SNAP && (!corner || d < corner.d)) corner = { d, of: o.of, lng: a.lng, lat: a.lat };
+    const b = o.ring[(i + 1) % o.ring.length], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy)));
+    const e = Math.hypot(a.x + t * dx - x, a.y + t * dy - y); if (e <= SNAP && (!side || e < side.d)) side = { d: e, of: o.of, a, b, t, lng: a.lng + t * (b.lng - a.lng), lat: a.lat + t * (b.lat - a.lat) };
+  });
+  return { corner, side };
+}
+/** drag the corner with this id so the pointer ends exactly at screen (x, y); with hold the button stays down */
+async function dragTo(page, id, x, y, { alt = false, hold = false } = {}) {
+  await frames(page);
+  const h = (await handles(page, 'any')).find((q) => q.id === id); const from = await screenOf(page, h.lng, h.lat);
+  if (alt) await page.keyboard.down('Alt');
+  await page.mouse.move(from.x, from.y); await page.mouse.down();
+  await page.mouse.move((from.x + x) / 2, (from.y + y) / 2, { steps: 6 }); await page.mouse.move(x, y, { steps: 6 });
+  if (hold) return;
+  await page.mouse.up(); if (alt) await page.keyboard.up('Alt'); await frames(page);
+}
+const cornerNow = (page, id) => page.evaluate((id) => { const g = document.getElementById(id), f = g.closest('.lm-frame').getBoundingClientRect(); return { x: f.left + 1 + Number(g.dataset.x), y: f.top + 1 + Number(g.dataset.y), snap: g.classList.contains('is-snap') }; }, id);
+const photoShown = (page) => page.waitForFunction(() => { const i = document.querySelector('#lot-map .lm-img'); return i && !i.hidden && i.complete && i.naturalWidth > 0; });
+/** a place on the photo that is not a corner, a "+" or a side of the edited outline, near the top of the picture */
+const freeSpot = (page) => page.evaluate(() => {
+  const f = document.querySelector('#lot-map .lm-frame').getBoundingClientRect();
+  for (let y = f.top + 30; y < Math.min(f.bottom, window.innerHeight) - 30; y += 12) for (let x = f.left + 30; x < f.right - 30; x += 12) {
+    const e = document.elementFromPoint(x, y);
+    if (e?.closest('.lm-svg') && !e.closest('.lm-h, .lm-plus, .lm-edge') && ![...document.querySelectorAll('#lot-map .lm-h')].some((h) => { const r = h.getBoundingClientRect(); return Math.hypot(r.x + r.width / 2 - x, r.y + r.height / 2 - y) < 40; })) return { x, y };
+  }
+  return null;
+});
+/** the ground on screen, and the furthest it may go, in degrees: { view: [w, s, e, n], reach: [w, s, e, n], first: [w, s, e, n] } */
+async function ground(page) {
+  const v = await viewOf(page); const reach = (await page.locator('#lot-map .lm-frame').getAttribute('data-reach')).split(',').map(Number);
+  const lng = (X) => v.b[0] + (X / v.WW) * (v.b[2] - v.b[0]), lat = (Y) => v.b[3] - (Y / v.HH) * (v.b[3] - v.b[1]);
+  return { v, reach, first: v.b, view: [lng(v.cx - v.W / 2 / v.sc), lat(v.cy + v.H / 2 / v.sc), lng(v.cx + v.W / 2 / v.sc), lat(v.cy - v.H / 2 / v.sc)] };
+}
+const bboxOf = (url) => new URL(url).searchParams.get('bbox').split(',').map(Number);
+const covers = (outer, inner, eps = 2e-7) => outer[0] <= inner[0] + eps && outer[1] <= inner[1] + eps && outer[2] >= inner[2] - eps && outer[3] >= inner[3] - eps;
+const widePhoto = (page) => page.waitForFunction(() => { const f = document.querySelector('#lot-map .lm-frame'), i = f.querySelector('.lm-img'); return f.dataset.photoBbox && i && !i.hidden && i.complete && i.naturalWidth > 0; });
+const noteText = (page) => page.locator('#lot-map .lm-photonote').evaluate((n) => n.textContent);
+/** the picture alone (outlines hidden), decoded */
+async function photoPixels(page) {
+  const tag = await page.addStyleTag({ content: '#lot-map .lm-svg, #lot-map .lm-canvas { visibility: hidden !important; }' });
+  await frames(page);
+  const box = await page.locator('#lot-map .lm-frame').boundingBox(); const x = Math.floor(box.x) + 1, y = Math.floor(box.y) + 1;
+  const shot = decodePng(await page.screenshot({ clip: { x, y, width: Math.floor(box.width) - 2, height: Math.floor(box.height) - 2 } }));
+  await tag.evaluate((n) => n.remove()); await frames(page);
+  return { ...shot, x, y, at: (px, py) => { const k = (py * shot.W + px) * shot.bpp; return [shot.data[k], shot.data[k + 1], shot.data[k + 2]]; } };
+}
+
+await scenario('corners stick: a back-yard corner let go near a roof corner is that very point (a corner beats a nearer side); near a roof side it lands on the side; Alt frees it', async (page) => {
+  world = 'county'; photoMode = 'png';
+  await open(page); await mapReady(page); await settled(page);
+  await edit(page, 'back');
+  const house = ringOf((await modelOf(page)).blds.find((b) => b.main).geo);
+  const hs = await handles(page, 'any');
+  let pair = null; for (const h of hs) house.forEach((c, i) => { const d = hav(h, { lng: c[0], lat: c[1] }); if (!pair || d < pair.d) pair = { h, c, i, d }; });
+  assert.ok(pair.d > 2, `the yard corner starts ${pair.d.toFixed(1)} ft from the roof corner`);
+  // let go 5 px along the roof's side from its corner and 1.5 px off that side: the side is nearer, the corner still wins
+  const t = await screenOf(page, pair.c[0], pair.c[1]); const nx = house[(pair.i + 1) % house.length]; const tn = await screenOf(page, nx[0], nx[1]);
+  const ul = Math.hypot(tn.x - t.x, tn.y - t.y), ux = (tn.x - t.x) / ul, uy = (tn.y - t.y) / ul;
+  const drop = { x: t.x + 5 * ux - 1.5 * uy, y: t.y + 5 * uy + 1.5 * ux };
+  const want = shouldStick(await outlines(page, 'back'), drop.x, drop.y);
+  assert.ok(want.corner && want.side && want.side.d < want.corner.d, `a side is nearer (${want.side?.d.toFixed(1)} px) than the corner (${want.corner?.d.toFixed(1)} px)`);
+  assert.deepEqual([want.corner.lng, want.corner.lat], pair.c, 'the corner in reach is the roof corner');
+  await dragTo(page, pair.h.id, drop.x, drop.y, { hold: true });
+  const held = await cornerNow(page, pair.h.id);
+  assert.equal(held.snap, true, 'the corner shows that it is stuck'); assert.ok(Math.hypot(held.x - t.x, held.y - t.y) < 0.6, `drawn on the roof corner while held (${(held.x - t.x).toFixed(2)}, ${(held.y - t.y).toFixed(2)})`);
+  await page.screenshot({ path: `${STICKY}/e2e-yard-corner-on-roof-corner.png` });
+  await page.mouse.up(); await frames(page);
+  await page.waitForFunction(() => document.querySelector('.fact[data-key="back_yard_sqft"]')?.dataset.state === 'edited');
+  const e1 = await expectedFull(page); const yard1 = ringOf(e1.model.yards.back);
+  assert.equal(yard1.filter((p) => p[0] === pair.c[0] && p[1] === pair.c[1]).length, 1, `the yard has the roof corner's own numbers: ${JSON.stringify(yard1)} vs ${JSON.stringify(pair.c)}`);
+  assert.equal(await val(page, 'back_yard_sqft'), e1.m.back_yard_sqft); assert.equal(await page.evaluate(() => document.querySelector('#lot-map .lm-h.is-snap')), null, 'the stuck look ends with the drag');
+  // a side: another corner of the yard, let go 4 px off the roof's far side, well away from any corner
+  const far = [house[(pair.i + 2) % house.length], house[(pair.i + 3) % house.length]]; const p = [far[0][0] * 0.6 + far[1][0] * 0.4, far[0][1] * 0.6 + far[1][1] * 0.4];
+  const ts = await screenOf(page, p[0], p[1]); const a = await screenOf(page, far[0][0], far[0][1]), b = await screenOf(page, far[1][0], far[1][1]); const sl = Math.hypot(b.x - a.x, b.y - a.y);
+  const drop2 = { x: ts.x - (4 * (b.y - a.y)) / sl, y: ts.y + (4 * (b.x - a.x)) / sl };
+  const want2 = shouldStick(await outlines(page, 'back'), drop2.x, drop2.y);
+  assert.ok(!want2.corner && want2.side, `no corner in reach, a side is (${want2.side?.d.toFixed(1)} px, ${want2.side?.of})`);
+  const h2 = (await handles(page, 'any')).filter((h) => h.id !== pair.h.id).reduce((q, h) => (Math.hypot(h.sx - drop2.x, h.sy - drop2.y) < Math.hypot(q.sx - drop2.x, q.sy - drop2.y) ? h : q));
+  await dragTo(page, h2.id, drop2.x, drop2.y, { hold: true });
+  assert.equal((await cornerNow(page, h2.id)).snap, true);
+  await page.mouse.up(); await frames(page);
+  const landed = await page.evaluate((id) => { const g = document.getElementById(id); return [Number(g.dataset.lng), Number(g.dataset.lat)]; }, h2.id);
+  const yard2 = ringOf((await modelOf(page)).yards.back); const got = yard2.reduce((q, c) => (Math.hypot(c[0] - landed[0], c[1] - landed[1]) < Math.hypot(q[0] - landed[0], q[1] - landed[1]) ? c : q));
+  const gs = await screenOf(page, got[0], got[1]), ws = await screenOf(page, want2.side.lng, want2.side.lat);
+  assert.ok(Math.hypot(gs.x - ws.x, gs.y - ws.y) < 1, `at the point of the side nearest to where it was let go: ${got} vs ${[want2.side.lng, want2.side.lat]}`);
+  const off = Math.abs((want2.side.b.lng - want2.side.a.lng) * (got[1] - want2.side.a.lat) - (want2.side.b.lat - want2.side.a.lat) * (got[0] - want2.side.a.lng)) / Math.hypot(want2.side.b.lng - want2.side.a.lng, want2.side.b.lat - want2.side.a.lat);
+  assert.ok(off < 1e-10, `no gap between the corner and the side (${off} degrees)`);
+  assert.equal(ringCrosses(yard2.map((c) => ({ lng: c[0], lat: c[1] }))), false);
+  // Alt: the same drop near the roof corner leaves the corner where the pointer is
+  await page.click('#lm-undo'); await page.click('#lm-undo'); await frames(page); await frames(page);
+  await dragTo(page, pair.h.id, drop.x, drop.y, { alt: true });
+  const yard3 = ringOf((await modelOf(page)).yards.back); const free = yard3.reduce((q, c) => (hav({ lng: c[0], lat: c[1] }, { lng: pair.c[0], lat: pair.c[1] }) < hav({ lng: q[0], lat: q[1] }, { lng: pair.c[0], lat: pair.c[1] }) ? c : q));
+  assert.ok(!(free[0] === pair.c[0] && free[1] === pair.c[1]), 'with Alt it is not pulled onto the roof corner');
+  const fs2 = await screenOf(page, free[0], free[1]); assert.ok(Math.hypot(fs2.x - drop.x, fs2.y - drop.y) < 1, `it is where the pointer let go (${(fs2.x - drop.x).toFixed(2)}, ${(fs2.y - drop.y).toFixed(2)})`);
+});
+
+await scenario('corners stick: a pull that would break the outline is not made (a second corner let go on the same roof corner is not put on top of the first), and arrow keys never stick', async (page) => {
+  world = 'county'; photoMode = 'png';
+  await open(page); await mapReady(page); await settled(page);
+  await edit(page, 'back');
+  const house = ringOf((await modelOf(page)).blds.find((b) => b.main).geo);
+  const hs = await handles(page, 'any');
+  let pair = null; for (const h of hs) house.forEach((c, i) => { const d = hav(h, { lng: c[0], lat: c[1] }); if (!pair || d < pair.d) pair = { h, c, i, d }; });
+  const t = await screenOf(page, pair.c[0], pair.c[1]);
+  await dragTo(page, pair.h.id, t.x + 2, t.y + 1);
+  const yard1 = ringOf((await modelOf(page)).yards.back); const at = yard1.findIndex((p) => p[0] === pair.c[0] && p[1] === pair.c[1]);
+  assert.ok(at >= 0, 'the first corner is on the roof corner');
+  // the yard's next corner, let go 3 px from that same roof corner: on top of the first it would be a repeated corner, which no outline may have
+  const nextC = yard1[(at + 1) % yard1.length]; const nh = (await handles(page, 'any')).reduce((q, h) => (hav(h, { lng: nextC[0], lat: nextC[1] }) < hav(q, { lng: nextC[0], lat: nextC[1] }) ? h : q));
+  assert.notEqual(nh.id, pair.h.id);
+  const t2 = await screenOf(page, pair.c[0], pair.c[1]);
+  await dragTo(page, nh.id, t2.x + 3, t2.y - 2);
+  const yard2 = ringOf((await modelOf(page)).yards.back);
+  assert.equal(yard2.filter((p) => p[0] === pair.c[0] && p[1] === pair.c[1]).length, 1, `only the first corner is on the roof corner: ${JSON.stringify(yard2)}`);
+  assert.equal(yard2.length, yard1.length); assert.equal(ringCrosses(yard2.map((c) => ({ lng: c[0], lat: c[1] }))), false, 'the outline is still a proper shape');
+  const moved = yard2[(at + 1) % yard2.length]; const ms = await screenOf(page, moved[0], moved[1]);
+  assert.ok(Math.hypot(ms.x - (t2.x + 3), ms.y - (t2.y - 2)) <= SNAP + 0.5, `the corner did move to where it was let go (${Math.hypot(ms.x - (t2.x + 3), ms.y - (t2.y - 2)).toFixed(1)} px away)`);
+  assert.equal((await page.locator('#lm-note').innerText()).trim(), '', 'and nothing was refused');
+  const e = await expectedFull(page); assert.equal(await val(page, 'back_yard_sqft'), e.m.back_yard_sqft);
+  // arrow keys: a 1 ft step that ends within reach of the roof corner is still exactly 1 ft
+  await page.click('#lm-undo'); await frames(page); await frames(page);
+  const yard3 = ringOf((await modelOf(page)).yards.back); assert.deepEqual(yard3, yard1);
+  const stuck = (await handles(page, 'any')).find((h) => h.id === pair.h.id);
+  await page.focus(`#${pair.h.id}`); await page.keyboard.press('ArrowRight'); await frames(page);
+  const k1 = (await handles(page, 'any')).find((h) => h.id === pair.h.id); assert.ok(Math.abs(hav(stuck, k1) - 1) < 0.05, `one step away is 1 ft (${hav(stuck, k1).toFixed(3)})`);
+  await page.keyboard.press('ArrowLeft'); await frames(page); await page.keyboard.press('ArrowLeft'); await frames(page);
+  const k2 = (await handles(page, 'any')).find((h) => h.id === pair.h.id); assert.ok(Math.abs(hav(stuck, k2) - 1) < 0.05, `and one step past it on the other side is 1 ft too: the keys are not held by the roof corner (${hav(stuck, k2).toFixed(3)})`);
+});
+
+await scenario('corners stick to every other outline: a driveway corner to a building corner, a lot corner to the driveway, each exactly', async (page) => {
+  world = 'county'; photoMode = 'png'; lariacDelay = 1200;
+  try {
+    await open(page); await mapLotOnly(page); await bundleArrived(page); await settled(page);
+    await page.waitForFunction(() => document.querySelector('#lot-map .lm-frame').dataset.model.includes('"drv":{'), null, { timeout: 10000 });
+    await edit(page, 'drv');
+    const os = await outlines(page, 'drv'); const hs = await handles(page, 'any');
+    // the nearest pair: a driveway corner and a corner of a building
+    let pair = null; for (const h of hs) for (const o of os.filter((x) => x.of !== 'lot')) for (const c of o.ring) { const d = hav(h, c); if (d > 1.5 && (!pair || d < pair.d)) pair = { h, c, d, of: o.of }; }
+    const t = await screenOf(page, pair.c.lng, pair.c.lat);
+    const want = shouldStick(os, t.x - 3, t.y + 2); assert.deepEqual([want.corner?.lng, want.corner?.lat], [pair.c.lng, pair.c.lat]);
+    await dragTo(page, pair.h.id, t.x - 3, t.y + 2);
+    await page.waitForFunction(() => document.querySelector('.fact[data-key="driveway_area_sqft"]')?.dataset.state === 'edited');
+    const e1 = await expectedFull(page); const drv = ringOf(e1.model.drv);
+    assert.equal(drv.filter((p) => p[0] === pair.c.lng && p[1] === pair.c.lat).length, 1, `the driveway has the ${pair.of} corner's own numbers`);
+    assert.equal(await val(page, 'driveway_area_sqft'), e1.dv);
+    await done(page);
+    // the lot: one of its corners, let go near a driveway corner, is that corner
+    await edit(page, 'lot');
+    const dc = drv.find((p) => !(p[0] === pair.c.lng && p[1] === pair.c.lat)); const lh = (await handles(page, 'lot')).reduce((q, h) => (hav(h, { lng: dc[0], lat: dc[1] }) < hav(q, { lng: dc[0], lat: dc[1] }) ? h : q));
+    const td = await screenOf(page, dc[0], dc[1]);
+    const want3 = shouldStick(await outlines(page, 'lot'), td.x + 2, td.y - 2);
+    await dragTo(page, lh.id, td.x + 2, td.y - 2);
+    const lot = (await modelOf(page)).lot;
+    assert.equal(lot.filter((p) => p[0] === want3.corner.lng && p[1] === want3.corner.lat).length, 1, `the lot corner took the ${want3.corner.of} corner's own numbers`);
+    const e3 = await expectedFull(page); assert.equal(await val(page, 'lot_area_sqft'), e3.m.lot_area_sqft);
+  } finally { lariacDelay = 0; }
+}, { patch: { driveway: true } });
+
+await scenario('moving the photo: at rest a drag moves nothing; while editing it moves the view and no corner; one more photo is asked for only after the drag ends, for a box that covers what is on screen; it lines up; the credit stays', async (page, rec) => {
+  world = 'county'; photoMode = 'png';
+  await open(page); await mapReady(page); await settled(page); await photoShown(page);
+  const rest = await viewOf(page); const rb = await page.locator('#lot-map .lm-frame').boundingBox();
+  await page.mouse.move(rb.x + 40, rb.y + 40); await page.mouse.down(); await page.mouse.move(rb.x + 140, rb.y + 90, { steps: 6 }); await page.mouse.up(); await frames(page);
+  assert.deepEqual([(await viewOf(page)).cx, (await viewOf(page)).cy], [rest.cx, rest.cy], 'at rest the photo stays put');
+  await edit(page, 'back');
+  const v0 = await viewOf(page), m0 = await modelOf(page), f0 = await figures(page);
+  assert.equal(await page.locator('#lot-map .lm-frame').getAttribute('data-moved'), '');
+  // a short drag: the view follows, and it still shows only ground the first photo covers, so nothing is asked for
+  const s1 = await freeSpot(page); assert.ok(s1, 'a free place on the photo');
+  await page.mouse.move(s1.x, s1.y); await page.mouse.down(); await page.mouse.move(s1.x + 30, s1.y + 40, { steps: 8 }); await frames(page);
+  const mid = await viewOf(page);
+  assert.ok(Math.abs((v0.cx - mid.cx) * v0.sc - 30) < 0.6 && Math.abs((v0.cy - mid.cy) * v0.sc - 40) < 0.6, `the ground that was pressed stays under the pointer (${((v0.cx - mid.cx) * v0.sc).toFixed(1)}, ${((v0.cy - mid.cy) * v0.sc).toFixed(1)} px for a drag of 30, 40)`);
+  assert.equal(mid.sc, v0.sc, 'moving does not zoom');
+  await page.mouse.up(); await frames(page);
+  assert.equal(await page.locator('#lot-map .lm-frame').getAttribute('data-moved'), '1');
+  await page.waitForTimeout(150); assert.equal(rec.photo.length, 1, 'still inside the first photo: no new request');
+  // a long drag downward: the view goes north of the first photo
+  const s2 = await freeSpot(page);
+  await page.mouse.move(s2.x, s2.y); await page.mouse.down();
+  for (let i = 1; i <= 14; i++) await page.mouse.move(s2.x + 2 * i, s2.y + 30 * i);
+  await frames(page);
+  const g1 = await ground(page);
+  assert.ok(g1.view[3] > g1.first[3] + 1e-6, `the view shows ground north of the first photo (${g1.view[3]} > ${g1.first[3]})`);
+  await page.waitForTimeout(150); assert.equal(rec.photo.length, 1, 'nothing is asked for while the photo is being dragged');
+  assert.equal(await noteText(page), '');
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector('#lot-map .lm-frame').dataset.photoUrl.includes('bbox') && document.querySelector('#lot-map .lm-frame').dataset.moved === '1');
+  await widePhoto(page); await page.waitForTimeout(200);
+  assert.equal(rec.photo.length, 2, 'one more photo, asked for when the drag ended');
+  const g2 = await ground(page); const u = new URL(rec.photo[1].url), box = bboxOf(rec.photo[1].url);
+  assert.equal(u.hostname, 'imagery.nationalmap.gov'); assert.equal(u.searchParams.get('bboxSR'), '4326'); assert.equal(u.searchParams.get('imageSR'), '4326');
+  assert.ok(covers(box, g2.view), `the photo asked for (${box}) covers what is on screen (${g2.view})`);
+  assert.ok(covers(box, g2.reach) && covers(g2.reach, box), 'it is the whole area the photo can be moved over, so no later move needs another');
+  assert.ok(Math.max(...u.searchParams.get('size').split(',').map(Number)) <= 1800);
+  assert.equal(await noteText(page), ''); assert.match(await page.locator('#lot-map .lm-credit').innerText(), /Aerial photo: USDA NAIP/);
+  assert.deepEqual(await modelOf(page), m0, 'no outline moved'); assert.deepEqual(await figures(page), f0, 'no number changed');
+  // what is on screen is photo right to the edges (the mock photo is green or road grey; the plain background is pale)
+  const px1 = await photoPixels(page);
+  for (const [x, y] of [[24, 2], [px1.W >> 1, 2], [px1.W - 25, 2], [2, px1.H >> 1], [px1.W - 3, px1.H >> 1], [px1.W >> 1, px1.H - 3]]) { /* the edges, clear of the rounded corners */ const c = px1.at(x, y); assert.ok(c[2] < 150 && c[0] < 150, `photo at (${x}, ${y}), not the plain background: rgb ${c}`); }
+  await page.screenshot({ path: `${STICKY}/e2e-photo-moved-north.png` });
+  // more moves, by drag and by button: no more requests
+  const s3 = await freeSpot(page);
+  await page.mouse.move(s3.x, s3.y); await page.mouse.down(); await page.mouse.move(s3.x - 200, s3.y + 60, { steps: 8 }); await page.mouse.up();
+  await page.click('#lm-pan-right'); await settleView(page); await page.click('#lm-pan-down'); await settleView(page);
+  await page.waitForTimeout(200); assert.equal(rec.photo.length, 2, 'later moves reuse that photo');
+  // back to the whole lot: the wider photo still lines up with the outlines (the red mark is drawn by the mock from the request's own box)
+  await page.click('#lm-whole'); await settleView(page);
+  const px2 = await photoPixels(page); let n = 0, sx = 0, sy = 0;
+  for (let y = 0; y < px2.H; y++) for (let x = 0; x < px2.W; x++) { const c = px2.at(x, y); if (c[0] > 200 && c[1] < 60 && c[2] < 60) { n++; sx += x + 0.5; sy += y + 0.5; } }
+  assert.ok(n > 8, `the mark is on the picture (${n} px)`);
+  const near = m0.lot.reduce((a, q) => (Math.abs(q[0] - MARK[0]) + Math.abs(q[1] - MARK[1]) < Math.abs(a[0] - MARK[0]) + Math.abs(a[1] - MARK[1]) ? q : a)); const sp = await screenOf(page, near[0], near[1]);
+  assert.ok(Math.abs(px2.x + sx / n - sp.x) <= 1.5 && Math.abs(px2.y + sy / n - sp.y) <= 1.5, `the lot corner (${sp.x.toFixed(1)}, ${sp.y.toFixed(1)}) is on the mark (${(px2.x + sx / n).toFixed(1)}, ${(px2.y + sy / n).toFixed(1)})`);
+  await done(page);
+  assert.equal(await page.locator('#lot-map .lm-credit').isVisible(), true); assert.equal(rec.photo.length, 2);
+});
+
+await scenario('moving the photo without a pointer: four named buttons of 44 px move it a quarter of the picture; Zoom out keeps the place; it stops at the limit and says so; "Back to the whole lot" is the first view again; the view survives a redraw and a resize', async (page, rec) => {
+  world = 'county'; photoMode = 'png';
+  await open(page); await mapReady(page); await settled(page); await photoShown(page);
+  await edit(page, 'house');
+  await page.click('#lm-zoom'); await settleView(page); const whole = await viewOf(page); assert.equal(whole.z, 1, 'Zoom out shows the whole lot');
+  await page.click('#lm-zoom'); await settleView(page); const v0 = await viewOf(page); assert.ok(v0.z > 1.2);
+  const btns = await page.evaluate(() => [...document.querySelectorAll('#lot-map .lm-move button')].map((b) => { const r = b.getBoundingClientRect(); return { id: b.id, name: b.getAttribute('aria-label') || b.textContent.trim(), w: r.width, h: r.height }; }));
+  assert.deepEqual(btns.map((b) => b.name), ['See more to the left', 'See more to the right', 'See more above', 'See more below', 'Back to the whole lot']);
+  for (const b of btns) assert.ok(b.w >= 44 && b.h >= 44, `${b.name} is ${Math.round(b.w)} x ${Math.round(b.h)} px`);
+  assert.equal(await page.locator('#lot-map .lm-move').getAttribute('aria-label'), 'Move the photo');
+  const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+  await page.click('#lm-pan-right'); await settleView(page); const v1 = await viewOf(page);
+  close(v1.cx - v0.cx, (0.25 * v0.W) / v0.sc, 0.01, 'a quarter of the picture to the right'); close(v1.cy, v0.cy, 0.01, 'not up or down'); assert.equal(v1.sc, v0.sc);
+  // by keyboard: Enter and Space on the focused button, and the focus stays on it
+  await page.focus('#lm-pan-up'); await page.keyboard.press('Enter'); await settleView(page); const v2 = await viewOf(page);
+  close(v2.cy - v1.cy, (-0.25 * v0.H) / v0.sc, 0.01, 'a quarter of the picture up'); assert.equal(await page.evaluate(() => document.activeElement.id), 'lm-pan-up');
+  await page.focus('#lm-pan-down'); await page.keyboard.press('Space'); await settleView(page); close((await viewOf(page)).cy, v1.cy, 0.01, 'and down again');
+  await page.focus('#lm-pan-up'); await page.keyboard.press('Enter'); await settleView(page);
+  // Zoom out keeps the place (as far as the limit lets it), Zoom in comes back to it
+  const lim = async () => { const g = await ground(page); const X = (lng) => ((lng - g.first[0]) / (g.first[2] - g.first[0])) * g.v.WW, Y = (lat) => ((g.first[3] - lat) / (g.first[3] - g.first[1])) * g.v.HH; return { x0: X(g.reach[0]), x1: X(g.reach[2]), y0: Y(g.reach[3]), y1: Y(g.reach[1]) }; };
+  const held = (c, lo, hi, half) => (2 * half >= hi - lo ? (lo + hi) / 2 : Math.max(lo + half, Math.min(hi - half, c)));
+  await page.click('#lm-zoom'); await settleView(page); const v3 = await viewOf(page), L = await lim();
+  close(v3.sc, whole.sc, 1e-4, 'zoomed out to the whole-lot size'); close(v3.cx, held(v2.cx, L.x0, L.x1, v3.W / 2 / v3.sc), 0.01, 'still centred where the photo was moved to (east-west)'); close(v3.cy, held(v2.cy, L.y0, L.y1, v3.H / 2 / v3.sc), 0.01, '(north-south)');
+  assert.match(await page.locator('#lm-zoom').innerText(), /Zoom in/); assert.equal(await page.locator('#lot-map .lm-frame').getAttribute('data-moved'), '1');
+  await page.click('#lm-zoom'); await settleView(page); const v4 = await viewOf(page); close(v4.cx, v2.cx, 0.01, 'Zoom in returns to the place'); close(v4.cy, v2.cy, 0.01, 'Zoom in returns to the place'); close(v4.sc, v2.sc, 1e-4, 'and the size');
+  // a redraw (a corner nudged with the keyboard, then Undo) and a resize leave the photo where it was moved to
+  await page.focus('#lot-map .lm-h'); await page.keyboard.press('ArrowRight'); await page.waitForFunction(() => document.querySelector('.fact[data-key="building_footprint_sqft"]')?.dataset.state === 'edited');
+  await frames(page); let v5 = await viewOf(page); assert.deepEqual([v5.cx, v5.cy, v5.sc], [v4.cx, v4.cy, v4.sc], 'the view is the same after an edit');
+  await page.click('#lm-undo'); await frames(page); await frames(page); v5 = await viewOf(page); assert.deepEqual([v5.cx, v5.cy, v5.sc], [v4.cx, v4.cy, v4.sc], 'and after Undo');
+  // the limit: keep going left until it stops
+  let last = await viewOf(page), stopped = false;
+  for (let i = 0; i < 40 && !stopped; i++) { await page.click('#lm-pan-left'); await settleView(page); const v = await viewOf(page); stopped = Math.abs(v.cx - last.cx) < 1e-6; last = v; }
+  assert.ok(stopped, 'it stops');
+  assert.equal((await page.locator('#lm-editmsg').innerText()).trim(), 'That is as far as the photo goes.');
+  const g = await ground(page);
+  close(g.view[0], g.reach[0], 2e-7, 'the left edge of the picture is the limit');
+  const kx = 6371008.8 * Math.cos(34 * Math.PI / 180) * Math.PI / 180, ky = 6371008.8 * Math.PI / 180; const m0 = await modelOf(page);
+  const side = Math.max((Math.max(...m0.lot.map((p) => p[0])) - Math.min(...m0.lot.map((p) => p[0]))) * kx, (Math.max(...m0.lot.map((p) => p[1])) - Math.min(...m0.lot.map((p) => p[1]))) * ky);
+  close((g.first[0] - g.reach[0]) * kx, Math.max(side, 30), 0.05, 'the limit is the lot\'s longer side (30 m at least) beyond the first photo'); close((g.reach[3] - g.first[3]) * ky, Math.max(side, 30), 0.05, 'on every side');
+  // a drag cannot pass it either
+  const s = await freeSpot(page); await page.mouse.move(s.x, s.y); await page.mouse.down(); await page.mouse.move(s.x + 300, s.y, { steps: 8 }); await page.mouse.up(); await frames(page);
+  close((await ground(page)).view[0], g.reach[0], 2e-7, 'a drag stops at the limit too');
+  await widePhoto(page); assert.equal(rec.photo.length, 2, 'all of this needed one more photo');
+  await page.screenshot({ path: `${STICKY}/e2e-at-the-limit.png` });
+  // back to the whole lot
+  await page.click('#lm-whole'); await settleView(page); const back = await viewOf(page);
+  close(back.cx, whole.cx, 0.01, 'the first view again'); close(back.cy, whole.cy, 0.01, 'the first view again'); close(back.sc, whole.sc, 1e-4, 'the first view again'); assert.equal(back.z, 1);
+  assert.equal(await page.locator('#lot-map .lm-frame').getAttribute('data-moved'), ''); assert.match(await page.locator('#lm-zoom').innerText(), /Zoom in/);
+  assert.match(await page.locator('#lm-editmsg').innerText(), /^Editing house — drag a corner$/, 'the limit line is gone');
+  await page.click('#lm-zoom'); await settleView(page); const again = await viewOf(page); close(again.cx, v0.cx, 0.01, 'and Zoom in shows the area as it first did'); close(again.cy, v0.cy, 0.01, 'and Zoom in shows the area as it first did');
+  // a resize lays the picture out again and keeps the place the photo was moved to
+  await page.click('#lm-pan-right'); await settleView(page); await page.click('#lm-pan-down'); await settleView(page); const v7 = await viewOf(page);
+  await page.setViewportSize({ width: 1180, height: 900 }); await settleView(page); await frames(page);
+  const v8 = await viewOf(page); assert.notEqual(v8.W, v7.W, 'the picture was laid out again'); close(v8.cx, v7.cx, 0.01, 'the same place after a resize'); close(v8.cy, v7.cy, 0.01, 'the same place after a resize');
+  assert.equal(await page.locator('#lot-map .lm-frame').getAttribute('data-moved'), '1');
+  await done(page); assert.equal(rec.photo.length, 2);
+  // choosing the street side has no photo to move, so no buttons for it
+  await page.click('#lm-edit-lot'); await page.waitForSelector('#lot-map .lm-h'); assert.equal(await page.locator('#lot-map .lm-move').isVisible(), true); await done(page);
+});
+
+await scenario('a corner put where the photo was moved to, outside the first photo, measures right: the list, the measuring function and the area worked out from the coordinates agree', async (page, rec) => {
+  world = 'county'; photoMode = 'png';
+  await open(page); await mapReady(page); await settled(page); await photoShown(page);
+  await edit(page, 'lot');
+  const g0 = await ground(page); const kx = 6371008.8 * Math.cos(34 * Math.PI / 180) * Math.PI / 180, ky = 6371008.8 * Math.PI / 180;
+  const ne = (await handles(page, 'lot')).reduce((q, h) => (h.lat + h.lng > q.lat + q.lng ? h : q));
+  const target = { lng: ne.lng + 4 / kx, lat: g0.first[3] + 6 / ky }; // 6 m north of the first photo's top edge
+  assert.ok(target.lat < g0.reach[3]);
+  const fb = await page.locator('#lot-map .lm-frame').boundingBox();
+  for (let i = 0; i < 8 && (await screenOf(page, target.lng, target.lat)).y < fb.y + 50; i++) { await page.click('#lm-pan-up'); await settleView(page); }
+  const ts = await screenOf(page, target.lng, target.lat); assert.ok(ts.y >= fb.y + 50 && ts.y < fb.y + fb.height && ts.x > fb.x && ts.x < fb.x + fb.width, 'the place is on screen after moving the photo');
+  await widePhoto(page); assert.equal(rec.photo.length, 2);
+  await dragTo(page, ne.id, ts.x, ts.y, { alt: true });
+  await page.waitForFunction(() => document.querySelector('.fact[data-key="lot_area_sqft"]').dataset.state === 'edited'); await settled(page);
+  const e = await expectedFromPage(page); const put = e.model.lot.reduce((q, c) => (c[1] > q[1] ? c : q));
+  assert.ok(put[1] > g0.first[3], `the corner is north of the first photo (${put[1]} > ${g0.first[3]})`);
+  assert.ok(Math.abs((put[0] - target.lng) * kx) < 0.15 && Math.abs((put[1] - target.lat) * ky) < 0.15, `and where it was put (${((put[0] - target.lng) * kx).toFixed(3)} m, ${((put[1] - target.lat) * ky).toFixed(3)} m off)`);
+  const f = await figures(page); sameFigures(e.m, f);
+  // the area from the coordinates themselves (shoelace on metres east and north of the first corner)
+  const xy = e.model.lot.map((c) => [(c[0] - e.model.lot[0][0]) * 6371008.8 * Math.cos(((put[1] + e.model.lot[0][1]) / 2) * Math.PI / 180) * Math.PI / 180, (c[1] - e.model.lot[0][1]) * ky]);
+  let a2 = 0; xy.forEach((p, i) => { const q = xy[(i + 1) % xy.length]; a2 += p[0] * q[1] - q[0] * p[1]; });
+  const own = Math.abs(a2 / 2) * 10.763910416709722;
+  assert.ok(Math.abs(f.lot_area_sqft - own) <= Math.max(3, own * 0.0005), `lot size ${f.lot_area_sqft} vs ${own.toFixed(1)} from the coordinates`);
+  assert.ok(f.lot_area_sqft > 6500 + 500, 'and it grew');
+  assert.equal(f.lot_area_sqft, Math.round(polygonAreaSqft({ type: 'Polygon', coordinates: [[...e.model.lot, e.model.lot[0]]] })));
+  // a corner can also be added out there, and the whole lot is still shown when the edit is done
+  const mid = await screenOf(page, (put[0] + e.model.lot[(e.model.lot.indexOf(put) + 1) % e.model.lot.length][0]) / 2, (put[1] + e.model.lot[(e.model.lot.indexOf(put) + 1) % e.model.lot.length][1]) / 2);
+  const n0 = await hCount(page);
+  if (mid.y > fb.y + 20 && mid.y < fb.y + fb.height - 20 && mid.x > fb.x + 20 && mid.x < fb.x + fb.width - 20) { await page.mouse.dblclick(mid.x, mid.y); await page.waitForFunction((c) => document.querySelectorAll('#lot-map .lm-h').length === c + 1, n0); assert.deepEqual(await figures(page), f, 'adding a corner on a side changes no number'); }
+  await done(page);
+  const rs = await screenOf(page, put[0], put[1]); const rb = await page.locator('#lot-map .lm-frame').boundingBox();
+  assert.ok(rs.x > rb.x + 4 && rs.x < rb.x + rb.width - 4 && rs.y > rb.y + 4 && rs.y < rb.y + rb.height - 4, `at rest the picture shows the whole lot, the far corner too (${rs.x.toFixed(0)}, ${rs.y.toFixed(0)} in ${JSON.stringify(rb)})`);
+  await page.screenshot({ path: `${STICKY}/e2e-lot-corner-beyond-first-photo.png` });
+});
+
+await scenario('the extra photo does not load after a move: a plain line says so, the first photo and its credit stay, corners still move and measure; the next move asks once more and the line goes', async (page, rec) => {
+  world = 'county'; photoMode = 'png';
+  await open(page); await mapReady(page); await settled(page); await photoShown(page);
+  await edit(page, 'lot');
+  photoMode = '404';
+  try {
+    for (let i = 0; i < 8 && rec.photo.length < 2; i++) { await page.click('#lm-pan-up'); await settleView(page); await page.waitForTimeout(60); }
+    assert.equal(rec.photo.length, 2);
+    await page.waitForFunction(() => /did not load/.test(document.querySelector('#lot-map .lm-photonote').textContent));
+    assert.equal(await noteText(page), 'This part of the photo did not load. The outlines still work here.');
+    assert.equal(await page.locator('#lot-map .lm-photonote').isVisible(), true);
+    assert.equal(await page.locator('#lot-map .lm-img').count(), 1); assert.deepEqual(await page.locator('#lot-map .lm-img').evaluate((i) => [i.hidden, i.complete && i.naturalWidth > 0]), [false, true], 'the first photo is still shown where it belongs');
+    assert.match(await page.locator('#lot-map .lm-credit').innerText(), /Aerial photo: USDA NAIP/);
+    assert.doesNotMatch(await page.locator('#lot-map').evaluate((n) => n.outerHTML), /fail|error|unavailable|not found/i);
+    await page.screenshot({ path: `${STICKY}/e2e-photo-did-not-load.png` });
+    // the outlines work: drag a lot corner over the plain background
+    const top = (await handles(page, 'lot')).reduce((q, h) => (h.y < q.y ? h : q));
+    await drag(page, top, 12, -30, 6, true);
+    await page.waitForFunction(() => document.querySelector('.fact[data-key="lot_area_sqft"]').dataset.state === 'edited'); await settled(page);
+    const e = await expectedFromPage(page); sameFigures(e.m, await figures(page));
+    assert.equal(rec.photo.length, 2, 'editing asks for nothing');
+    // a move that stays on ground without photo asks once more; this time it loads
+    photoMode = 'png';
+    await page.click('#lm-pan-left'); await settleView(page);
+    await widePhoto(page); await page.waitForTimeout(150);
+    assert.equal(rec.photo.length, 3, 'one request for that move'); assert.equal(await noteText(page), '');
+    assert.ok(covers(bboxOf(rec.photo[2].url), (await ground(page)).view));
+  } finally { photoMode = 'png'; }
+}, { allow404: true });
+
+await scenario('no photo at all: the photo still moves, the line says this part did not load, and the outlines work', async (page, rec) => {
+  world = 'county'; photoMode = '404';
+  try {
+    await open(page); await mapReady(page); await settled(page);
+    await page.waitForFunction(() => { const i = document.querySelector('#lot-map .lm-img'); return i && i.hidden && !i.getAttribute('src'); });
+    await edit(page, 'lot');
+    assert.equal(await noteText(page), '', 'nothing is said until the photo is moved off the first box');
+    const n0 = rec.photo.length;
+    for (let i = 0; i < 8 && rec.photo.length === n0; i++) { await page.click('#lm-pan-up'); await settleView(page); await page.waitForTimeout(60); }
+    await page.waitForFunction(() => /did not load/.test(document.querySelector('#lot-map .lm-photonote').textContent));
+    assert.equal(rec.photo.length, n0 + 1);
+    assert.equal(await page.locator('#lot-map .lm-img').isVisible(), false, 'no broken picture');
+    const top = (await handles(page, 'lot')).reduce((q, h) => (h.y < q.y ? h : q));
+    await drag(page, top, 10, -20, 6, true);
+    await page.waitForFunction(() => document.querySelector('.fact[data-key="lot_area_sqft"]').dataset.state === 'edited'); await settled(page);
+    const e = await expectedFromPage(page); sameFigures(e.m, await figures(page));
+    assert.doesNotMatch(await page.locator('#lot-map').evaluate((n) => n.outerHTML), /fail|error|unavailable|not found/i);
+  } finally { photoMode = 'png'; }
+}, { allow404: true });
+
+await scenario('phone 320 px: while editing, one finger on the photo moves it and the page does not scroll; a corner still drags; the move buttons are 44 px and fit; no sideways scroll', async (page) => {
+  world = 'county'; photoMode = 'png';
+  await open(page); await mapReady(page); await settled(page); await photoShown(page);
+  const touchAction = () => page.evaluate(() => getComputedStyle(document.querySelector('#lot-map .lm-svg')).touchAction);
+  assert.equal(await touchAction(), 'pan-y pinch-zoom', 'at rest a swipe on the photo scrolls the page');
+  await page.locator('.fact[data-key="lot_area_sqft"] .lm-listedit').scrollIntoViewIfNeeded(); await page.locator('.fact[data-key="lot_area_sqft"] .lm-listedit').click();
+  await page.waitForSelector('#lot-map .lm-h'); await settleView(page);
+  assert.equal(await touchAction(), 'pinch-zoom', 'while editing one finger moves the photo; two fingers still zoom the page');
+  const wide = () => page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+  let w = await wide(); assert.ok(w[0] <= w[1], `no sideways scroll (${w})`);
+  await page.locator('#lm-whole').scrollIntoViewIfNeeded();
+  const btns = await page.evaluate(() => [...document.querySelectorAll('#lot-map .lm-move button')].map((b) => { const r = b.getBoundingClientRect(); return { name: b.getAttribute('aria-label') || b.textContent.trim(), w: r.width, h: r.height, l: r.left, r: r.right }; }));
+  assert.equal(btns.length, 5);
+  for (const b of btns) assert.ok(b.w >= 44 && b.h >= 44 && b.l >= 0 && b.r <= 320, `${b.name}: ${Math.round(b.w)} x ${Math.round(b.h)} px, from ${Math.round(b.l)} to ${Math.round(b.r)}`);
+  await page.screenshot({ path: `${STICKY}/e2e-phone320-move-buttons.png` });
+  await page.locator('#lot-map .lm-frame').scrollIntoViewIfNeeded(); await frames(page);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = async (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+  const s = await freeSpot(page); assert.ok(s, 'a free place on the photo');
+  const v0 = await viewOf(page), m0 = await modelOf(page), y0 = await page.evaluate(() => [window.scrollY, document.getElementById('lot-map').scrollTop]);
+  await touch('touchStart', s.x, s.y); for (let i = 1; i <= 8; i++) { await touch('touchMove', s.x + 3 * i, s.y + 10 * i); await page.waitForTimeout(16); } await touch('touchEnd'); await frames(page);
+  const v1 = await viewOf(page);
+  assert.ok((v0.cy - v1.cy) * v0.sc > 50 && (v0.cx - v1.cx) * v0.sc > 10, `the photo moved with the finger (${((v0.cx - v1.cx) * v0.sc).toFixed(0)}, ${((v0.cy - v1.cy) * v0.sc).toFixed(0)} px)`);
+  assert.deepEqual(await page.evaluate(() => [window.scrollY, document.getElementById('lot-map').scrollTop]), y0, 'and the page did not scroll');
+  assert.deepEqual((await modelOf(page)).lot, m0.lot, 'no corner moved');
+  // a corner still drags by touch after the photo was moved
+  const fb = await page.locator('#lot-map .lm-frame').boundingBox();
+  const h = (await handles(page, 'lot')).filter((q) => q.sy > fb.y + 30 && q.sy < fb.y + fb.height - 60 && q.sx > fb.x + 30 && q.sx < fb.x + fb.width - 30)[0]; assert.ok(h, 'a corner is on screen');
+  await touch('touchStart', h.sx, h.sy); for (let i = 1; i <= 6; i++) await touch('touchMove', h.sx + 3 * i, h.sy + 4 * i); await touch('touchEnd');
+  await page.waitForFunction(() => document.querySelector('.fact[data-key="lot_area_sqft"]').dataset.state === 'edited');
+  assert.notDeepEqual((await modelOf(page)).lot, m0.lot, 'the corner moved by touch');
+  const v2 = await viewOf(page); assert.deepEqual([v2.cx, v2.cy], [v1.cx, v1.cy], 'and the photo stayed where it was moved to');
+  w = await wide(); assert.ok(w[0] <= w[1], `no sideways scroll (${w})`);
+  await page.screenshot({ path: `${STICKY}/e2e-phone320-moved.png` });
+}, { viewport: { width: 320, height: 700 }, hasTouch: true });
+
+await scenario('dark screenshot while editing with the photo moved', async (page) => {
+  world = 'county'; photoMode = 'png';
+  await open(page); await mapReady(page); await settled(page); await photoShown(page);
+  await edit(page, 'back'); await page.click('#lm-pan-up'); await settleView(page); await page.click('#lm-pan-up'); await settleView(page);
+  assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('#lot-map .lm-movecap')).color), 'rgb(0, 0, 0)');
+  await page.screenshot({ path: `${STICKY}/e2e-dark-editing-moved.png` });
+}, { colorScheme: 'dark', viewport: { width: 1360, height: 900 } });
 
 if (allExternal.length) failures.push(`unmocked external requests: ${allExternal.join(', ')}`);
 await browser.close();

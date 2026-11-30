@@ -1,94 +1,162 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { valueCards, NOT_FOR_UNITS } from '../value-cards.js';
+import { valueCards, cardText, notClearText, nearestNeighbourhoodRate, CAVEAT, HEADING, MAX_NEIGHBOURHOOD_KM, MIN_NEIGHBOURHOOD_LISTINGS } from '../value-cards.js';
 import { FEATURE_VALUES_LA } from '../data/feature-values-la.js';
+import { NO_FIGURE_FOR_UNITS, PLACEBO_KEYS } from '../airbnb-amenities.js';
+import { PHOTO_FEATURE_IDS } from '../photo-tags.js';
 
-const eff = (estimate, low, high, w = 500, wo = 5000) => ({ estimate, low, high, withCount: w, withoutCount: wo });
+const f = (estimate, low, high, w = 500, wo = 3000) => ({ share: { estimate, low, high }, clear: low > 0, withCount: w, withoutCount: wo });
 const DATA = {
-  source: 'Inside Airbnb', area: 'Los Angeles', snapshot: '2026-09-14', licence: 'CC BY 4.0', priceKind: 'asking', occupancyKind: 'modelled',
-  labels: { hot_tub: 'Hot tub', private_pool: 'Private pool', fire_pit: 'Fire pit', workspace: 'Dedicated workspace' },
+  source: 'Inside Airbnb', area: 'Los Angeles', snapshot: '2026-09-14', licence: 'CC BY 4.0', priceKind: 'asking',
+  bands: [{ key: '0-2', min: 0, max: 2 }, { key: '3', min: 3, max: 3 }, { key: '4-8', min: 4, max: 8 }],
+  labels: { hot_tub: 'Hot tub', private_pool: 'Private pool', fire_pit: 'Fire pit', sauna: 'Sauna' },
+  phrases: { hot_tub: 'a hot tub', private_pool: 'a private pool', fire_pit: 'a fire pit', sauna: 'a sauna' },
+  neighbourhoods: { Venice: { lat: 33.99, lng: -118.46 }, 'Mar Vista': { lat: 34.0, lng: -118.43 }, Malibu: { lat: 34.03, lng: -118.75 } },
   kinds: {
-    house: { listings: 1000, baselines: { all: { 3: { n: 400, price: 400, nights: 120 } }, byArea: { Venice: { 3: { n: 30, price: 600, nights: 150 } } } },
-      features: {
-        hot_tub: { price: eff(0.1, 0.06, 0.14), nights: eff(1, -5, 7) },
-        private_pool: { price: eff(0.2, 0.15, 0.25), nights: eff(10, 4, 16) },
-        fire_pit: { price: eff(0.03, -0.01, 0.07), nights: null },
-      } },
-    unit: { listings: 500, baselines: { all: { 1: { n: 200, price: 150, nights: 110 } }, byArea: {} }, features: { hot_tub: { price: eff(0.1, 0.05, 0.15), nights: null }, workspace: { price: eff(0.04, 0.01, 0.07), nights: null } } },
+    house: {
+      listings: 5000,
+      bands: {
+        '3': { listings: 2000, noise: 0.03, features: { hot_tub: f(0.065, -0.007, 0.141), private_pool: f(0.243, 0.158, 0.333), fire_pit: f(0.071, 0.005, 0.142), sauna: f(0.004, 0.001, 0.02) } },
+        '0-2': { listings: 3000, noise: 0.05, features: { hot_tub: f(0.157, 0.039, 0.288) } },
+        '4-8': { listings: 0, noise: null, features: {} },
+      },
+      baselines: { Venice: { 3: { n: 40, price: 600 } }, 'Mar Vista': { 3: { n: 9, price: 450 }, 2: { n: 30, price: 300 } }, Malibu: { 3: { n: 50, price: 900 } } },
+    },
+    unit: { listings: 800, bands: { '0-2': { listings: 800, noise: 0.06, features: { fire_pit: f(0.08, -0.05, 0.23) } }, '3': { listings: 0, noise: null, features: {} }, '4-8': { listings: 0, noise: null, features: {} } }, baselines: {} },
   },
 };
+const VENICE = { lat: 33.991, lng: -118.461 };
 
-test('a hot tub on a $400 house booked 120 nights: the share of the rate, per night and per year, as ranges', () => {
-  const r = valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 400, nightsBooked: 120 }, DATA);
+test('a card uses the subject\'s own size band, and only amenities whose whole range is above zero get one', () => {
+  const r = valueCards({ kind: 'house', bedrooms: 3 }, DATA);
+  assert.equal(r.ok, true); assert.equal(r.band, '3');
+  assert.deepEqual(r.cards.map((c) => c.key), ['private_pool', 'fire_pit', 'sauna'], 'largest first');
+  assert.deepEqual(r.notClear, [{ key: 'hot_tub', label: 'Hot tub', name: 'hot tub' }]);
+  const small = valueCards({ kind: 'house', bedrooms: 2 }, DATA);
+  assert.deepEqual(small.cards.map((c) => c.key), ['hot_tub'], 'a hot tub is clear among small houses even though it is not among 3-bedroom ones');
+  assert.deepEqual(small.cards[0].percent, { low: 4, estimate: 16, high: 29 });
+});
+
+test('with no rate of the host\'s and no position, a card is the percentage alone: no dollars, no year', () => {
+  const r = valueCards({ kind: 'house', bedrooms: 3 }, DATA);
+  assert.equal(r.rate, null);
+  for (const c of r.cards) { assert.equal(c.perNight, null); assert.equal(c.perYear, null); }
+  const t = cardText(r, r.cards[0]);
+  assert.equal(t.headline, 'Houses like yours with a private pool ask about 24% more a night (roughly 16% to 33%).');
+  assert.equal(t.dollars, null); assert.equal(t.yearly, null);
+});
+
+test('the host\'s own nightly rate gives dollars per night; a year only with their own booked nights', () => {
+  const r = valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 400, ...VENICE }, DATA);
+  assert.deepEqual(r.rate, { amount: 400, from: 'yours' }, 'their own rate wins over the neighbourhood\'s');
+  const pool = r.cards[0];
+  assert.deepEqual(pool.perNight, { low: 63, estimate: 97, high: 133 });
+  assert.equal(pool.perYear, null, 'no booked nights given: no yearly figure, and no modelled nights stand in');
+  assert.equal(cardText(r, pool).dollars, 'At your own nightly rate ($400) that is about $63 to $133 a night.');
+  const y = valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 400, nightsBooked: 90 }, DATA);
+  assert.deepEqual(y.cards[0].perYear, { low: 63 * 90, estimate: 97 * 90, high: 133 * 90 }, 'per night times their own nights, nothing else');
+  assert.equal(cardText(y, y.cards[0]).yearly, 'Over the 90 nights you booked that is about $5,670 to $11,970 a year.');
+  assert.equal(valueCards({ kind: 'house', bedrooms: 3, nightsBooked: 90 }, DATA).cards[0].perYear, null, 'nights without a rate give nothing');
+});
+
+test('otherwise the rate is the nearest neighbourhood\'s for that kind and bedroom count, named on the card', () => {
+  const r = valueCards({ kind: 'house', bedrooms: 3, ...VENICE }, DATA);
+  assert.deepEqual(r.rate, { amount: 600, from: 'neighbourhood', neighbourhood: 'Venice', comparables: 40, distanceKm: 0.1 });
+  assert.equal(cardText(r, r.cards[0]).dollars, 'At the typical asking rate near you ($600 for 3 bedrooms in Venice) that is about $95 to $200 a night.');
+  assert.equal(r.cards[0].perYear, null);
+});
+
+test('a neighbourhood needs 10 listings of that size and to be within 5 km; a nearer one with too few is passed over', () => {
+  assert.equal(MIN_NEIGHBOURHOOD_LISTINGS, 10); assert.equal(MAX_NEIGHBOURHOOD_KM, 5);
+  const marVista = { lat: 34.0, lng: -118.43 }; // Mar Vista's own middle: it has only 9 three-bedroom houses
+  assert.equal(nearestNeighbourhoodRate('house', 3, marVista.lat, marVista.lng, DATA).neighbourhood, 'Venice');
+  assert.equal(nearestNeighbourhoodRate('house', 2, marVista.lat, marVista.lng, DATA).neighbourhood, 'Mar Vista');
+  const far = { lat: 34.2, lng: -118.2 };
+  assert.equal(nearestNeighbourhoodRate('house', 3, far.lat, far.lng, DATA), null, 'nothing within 5 km: no rate, never the whole city\'s');
+  assert.equal(valueCards({ kind: 'house', bedrooms: 3, ...far }, DATA).rate, null);
+  for (const bad of [[null, -118], [34, undefined], [NaN, NaN], ['34', '-118']]) assert.equal(nearestNeighbourhoodRate('house', 3, bad[0], bad[1], DATA), null);
+});
+
+test('what the place already has is left out, of the cards and of the "no clear difference" line', () => {
+  const r = valueCards({ kind: 'house', bedrooms: 3, has: ['private_pool', 'hot_tub', 'not_a_thing'] }, DATA);
+  assert.deepEqual(r.cards.map((c) => c.key), ['fire_pit', 'sauna']);
+  assert.deepEqual(r.notClear, []);
+  assert.equal(notClearText(r), null);
+});
+
+test('the words: a range of one value is not written as a range, a tiny low end is "under 1%", and nothing promises earnings', () => {
+  const r = valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 100 }, DATA);
+  const sauna = r.cards.find((c) => c.key === 'sauna');
+  assert.equal(cardText(r, sauna).headline, 'Houses like yours with a sauna ask about 0% more a night (roughly under 1% to 2%).');
+  assert.equal(notClearText(r), 'No clear difference in asking rates: hot tub.');
+  const u = valueCards({ kind: 'unit', bedrooms: 1 }, DATA);
+  assert.deepEqual(u.cards, []); assert.equal(notClearText(u), 'No clear difference in asking rates: fire pit.');
+  assert.equal(HEADING, 'What comparable listings ask');
+  const all = [CAVEAT, HEADING, ...r.cards.flatMap((c) => Object.values(cardText(r, c)))].filter(Boolean).join(' ');
+  assert.doesNotMatch(all, /will earn|worth \$|!|more nights|guarantee/i);
+  assert.match(CAVEAT, /not proof that adding one would earn this/); assert.match(CAVEAT, /leaves out what the amenity costs/);
+});
+
+test('no figure when the data cannot support one: unknown kind, no bedrooms, an empty band', () => {
+  for (const s of [{ kind: 'castle', bedrooms: 3 }, { kind: 'house' }, { kind: 'house', bedrooms: -1 }, { kind: 'house', bedrooms: 5 }, { kind: 'house', bedrooms: 12 }, null]) assert.equal(valueCards(s, DATA).ok, false, JSON.stringify(s));
+  assert.equal(valueCards({ kind: 'house', bedrooms: 3 }, null).ok, false);
+});
+
+test('inputs are not changed and the answer is the same every time', () => {
+  const subject = Object.freeze({ kind: 'house', bedrooms: 3, has: Object.freeze(['hot_tub']), ...VENICE });
+  const before = JSON.stringify(DATA);
+  assert.deepEqual(valueCards(subject, DATA), valueCards(subject, DATA));
+  assert.equal(JSON.stringify(DATA), before);
+});
+
+// ---------------------------------------------------------------- the real table (core/data/feature-values-la.js)
+
+test('the real table: true percentages, widened ranges, one figure per band, nothing for units that is the building\'s', () => {
+  const D = FEATURE_VALUES_LA;
+  assert.equal(D.priceKind, 'asking'); assert.equal(D.licence, 'CC BY 4.0'); assert.match(D.snapshot, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(D.listingsUsed >= 20000);
+  for (const kind of ['house', 'unit']) {
+    assert.equal(D.kinds[kind].features, undefined, 'no figure pooled over sizes');
+    assert.equal(D.kinds[kind].baselines.all, undefined, 'no rate for the whole area');
+    for (const [band, B] of Object.entries(D.kinds[kind].bands)) {
+      for (const [key, F] of Object.entries(B.features)) {
+        const c = F.logCoefficient;
+        assert.ok(Math.abs(F.share.estimate - (Math.exp(c.estimate) - 1)) < 0.0002, `${kind} ${band} ${key}: the share is exp(b) - 1`);
+        assert.ok(Math.abs(c.widenedSe - Math.sqrt(c.se ** 2 + B.noise ** 2)) < 0.0002, `${kind} ${band} ${key}: widened by the band's placebo noise`);
+        assert.equal(F.clear, F.share.low > 0);
+        assert.ok(F.withCount >= 30 && F.withoutCount >= 30);
+      }
+      if (Object.keys(B.features).length) assert.deepEqual(Object.keys(B.placebo).sort(), [...PLACEBO_KEYS].sort());
+      if (kind === 'unit') for (const k of NO_FIGURE_FOR_UNITS) assert.equal(B.features[k], undefined, `unit ${band} ${k}`);
+    }
+    for (const [area, byBeds] of Object.entries(D.kinds[kind].baselines)) {
+      assert.ok(D.neighbourhoods[area], `${area} has a position`);
+      for (const cell of Object.values(byBeds)) assert.ok(cell.n >= 10 && cell.price > 0);
+    }
+  }
+  assert.doesNotMatch(JSON.stringify(D), /nights|occupancy/i, 'modelled nights are nowhere in the table');
+  assert.doesNotMatch(JSON.stringify(D), /"id"|listing_url|host_/, 'nothing that identifies a listing');
+});
+
+test('the real table, checked against an independent recalculation in Python (2026-09-14 file)', () => {
+  const h3 = FEATURE_VALUES_LA.kinds.house.bands['3'];
+  if (FEATURE_VALUES_LA.snapshot !== '2026-09-14') return; // these are the figures of that snapshot only
+  assert.equal(h3.listings, 3993); assert.equal(h3.noise, 0.0285);
+  assert.deepEqual([h3.features.private_pool.logCoefficient.estimate, h3.features.private_pool.logCoefficient.se], [0.2173, 0.0218]);
+  assert.deepEqual(h3.features.private_pool.share, { estimate: 0.2427, low: 0.1583, high: 0.3332 });
+  assert.deepEqual([h3.features.hot_tub.logCoefficient.estimate, h3.features.hot_tub.clear], [0.0625, false]);
+  assert.deepEqual([FEATURE_VALUES_LA.kinds.unit.bands['0-2'].noise, FEATURE_VALUES_LA.kinds.unit.bands['0-2'].features.fire_pit.logCoefficient.estimate], [0.0625, 0.0796]);
+});
+
+test('a real address: a 3-bedroom house in Venice gets a pool card with a Venice rate, and no hot tub card', () => {
+  const r = valueCards({ kind: 'house', bedrooms: 3, lat: 33.99, lng: -118.46 }, FEATURE_VALUES_LA);
   assert.equal(r.ok, true);
-  const c = r.cards.find((x) => x.key === 'hot_tub');
-  assert.deepEqual(c.perNight, { low: 24, estimate: 40, high: 56 });
-  assert.equal(c.clear, true);
-  assert.deepEqual(c.perYear, { low: 24 * 120, estimate: 40 * 120, high: 56 * (120 + 7) }, 'no extra bookings in the middle figure: the data does not show a clear gain');
-  assert.ok(c.notes.some((n) => /do not show clearly more bookings/.test(n)));
-  assert.equal(r.baseline.rateFrom, 'yours'); assert.equal(r.baseline.nightsFrom, 'yours');
+  assert.equal(r.rate?.from, 'neighbourhood'); assert.ok(r.rate.distanceKm <= 5 && r.rate.comparables >= 10);
+  assert.ok(r.cards.some((c) => c.key === 'private_pool' && c.perNight && c.perNight.low > 0));
+  assert.ok(!r.cards.some((c) => c.key === 'hot_tub'));
+  for (const c of r.cards) assert.equal(c.perYear, null);
 });
 
-test('a clear booking gain is counted in the middle and top figures, never the bottom one', () => {
-  const c = valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 400, nightsBooked: 120 }, DATA).cards.find((x) => x.key === 'private_pool');
-  assert.deepEqual(c.extraNights, { low: 4, estimate: 10, high: 16 });
-  assert.equal(c.perYear.low, 60 * 120);
-  assert.equal(c.perYear.estimate, 80 * 130);
-  assert.equal(c.perYear.high, 100 * 136);
-});
-
-test('no clear gain in price: the figures are zero and it says so, and it sorts below the clear ones', () => {
-  const r = valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 400, nightsBooked: 120 }, DATA);
-  const fire = r.cards.find((x) => x.key === 'fire_pit');
-  assert.equal(fire.clear, false); assert.equal(fire.perNight.low, 0);
-  assert.match(fire.notes.join(' '), /do not ask clearly more/);
-  assert.deepEqual(r.cards.map((c) => c.key), ['private_pool', 'hot_tub', 'fire_pit']);
-});
-
-test('with no rate given, the neighbourhood is used, then the whole area; the source of each is stated', () => {
-  const venice = valueCards({ kind: 'house', bedrooms: 3, neighbourhood: 'Venice' }, DATA);
-  assert.deepEqual([venice.baseline.rate, venice.baseline.nights, venice.baseline.rateFrom, venice.baseline.comparables], [600, 150, 'area', 30]);
-  const wide = valueCards({ kind: 'house', bedrooms: 3, neighbourhood: 'Elsewhere' }, DATA);
-  assert.deepEqual([wide.baseline.rate, wide.baseline.nights, wide.baseline.comparables], [400, 120, 400]);
-  assert.equal(valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 800 }, DATA).baseline.nightsFrom, 'area', "the host's rate with the area's typical nights");
-});
-
-test('what the host already has is not offered', () => {
-  const keys = valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 400, has: ['hot_tub'] }, DATA).cards.map((c) => c.key);
-  assert.ok(!keys.includes('hot_tub') && keys.includes('private_pool'));
-});
-
-test('in a condo or apartment, building amenities are not offered', () => {
-  const keys = valueCards({ kind: 'unit', bedrooms: 1 }, DATA).cards.map((c) => c.key);
-  assert.deepEqual(keys, ['workspace']);
-  assert.ok(NOT_FOR_UNITS.includes('hot_tub') && NOT_FOR_UNITS.includes('private_pool'));
-});
-
-test('nothing is made up: no data for the kind, no rate, bad bedrooms', () => {
-  assert.equal(valueCards({ kind: 'house', bedrooms: 7 }, DATA).ok, false, 'no typical rate for 7 bedrooms and none given');
-  assert.equal(valueCards({ kind: 'castle', bedrooms: 3 }, DATA).ok, false);
-  assert.equal(valueCards({ kind: 'house', bedrooms: -1 }, DATA).ok, false);
-  assert.equal(valueCards({ kind: 'house', bedrooms: Number.NaN }, DATA).ok, false);
-  assert.equal(valueCards(null, DATA).ok, false); assert.equal(valueCards({ kind: 'house', bedrooms: 3 }, null).ok, false);
-  assert.equal(valueCards({ kind: 'house', bedrooms: 7, nightlyRate: 900 }, DATA).ok, true, 'a host who gives their own rate still gets figures');
-});
-
-test('the source line carries what a reader must know: asking rates and modelled nights', () => {
-  const s = valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 400 }, DATA).source;
-  assert.deepEqual(s, { name: 'Inside Airbnb', area: 'Los Angeles', snapshot: '2026-09-14', licence: 'CC BY 4.0', priceKind: 'asking', occupancyKind: 'modelled' });
-});
-
-test('with the real Los Angeles table: a 3-bedroom house with a $400 rate gets a hot tub range near 9% of the rate', () => {
-  const r = valueCards({ kind: 'house', bedrooms: 3, nightlyRate: 400, nightsBooked: 120 }, FEATURE_VALUES_LA);
-  assert.equal(r.ok, true);
-  const hot = r.cards.find((c) => c.key === 'hot_tub');
-  assert.ok(hot.perNight.estimate >= 25 && hot.perNight.estimate <= 50, `hot tub $${hot.perNight.estimate} a night`);
-  assert.ok(hot.perNight.low < hot.perNight.estimate && hot.perNight.estimate < hot.perNight.high);
-  assert.equal(r.source.snapshot, '2026-09-14');
-  assert.ok(r.cards.every((c) => c.perNight.low >= 0 && c.perYear.low >= 0), 'never a negative gain');
-});
-
-test('inputs are never mutated', () => {
-  const subject = Object.freeze({ kind: 'house', bedrooms: 3, has: Object.freeze(['pool']) });
-  assert.doesNotThrow(() => valueCards(subject, FEATURE_VALUES_LA));
+test('every amenity a photo can show is an amenity the table can leave out', () => {
+  for (const id of PHOTO_FEATURE_IDS) assert.ok(id in FEATURE_VALUES_LA.labels, id);
 });

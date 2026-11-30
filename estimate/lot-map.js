@@ -2,17 +2,31 @@
 // Dependency-free ES module (no map library). It draws into #lot-map and talks to the estimator page only through the two functions app.js hands
 // it (getProfile, applyOwnerCorrections) plus clearOwnerCorrections, so it never reaches into app.js state and app.js never waits for it.
 //
-// THE FRAME. The picture is a "frame" whose logical size is Wd x Hd CSS pixels (re-measured on resize). The frame shows the box
+// THE FRAME. The picture is a "frame" whose logical size is Wd x Hd CSS pixels (re-measured on resize). The frame starts on the box
 // [west, south, east, north] in WGS84 degrees, which is the lot's box plus 15 m on every side. Mapping used everywhere (outlines, handles,
 // tints, the canvas, the photo):
 //     x = (lng - west)  / (east - west)  * Wd        y = (north - lat) / (north - south) * Hd
 // Wd / Hd is the TRUE ground aspect, ((east - west) * cos(lat)) / (north - south), so one pixel is the same length east-west and north-south.
+// The mapping is a straight line in both directions, so it holds just as well for a place outside that box.
 // THE PHOTO. One request to the USGS NAIP image service (core/providers/naip-aerial.js USGS_EXPORT) for exactly that box, in WGS84 (bboxSR and
 // imageSR 4326), with the pixel grid in DEGREES square (Wr / Hr = (east - west) / (north - south)). Asking for square degree pixels means the
 // service has nothing to adjust, so the image is the box stretched edge to edge. The <img> is then displayed in the true-aspect frame, which
 // squeezes it east-west by cos(lat): that is the "pixel aspect corrected for latitude" and it is what makes outlines and photo line up.
 // The photo is NAIP at about 60 cm per pixel, so it is soft when enlarged; the caption says so. If it does not load, nothing is said and the
 // outlines sit on a plain background.
+//
+// MOVING THE PHOTO. While an area is being edited the photo can be moved: drag it (mouse, or one finger), or use the four "See more" buttons;
+// "Back to the whole lot" undoes it. The view stays inside the REACH: the first box grown on every side by the lot's longer side (at least
+// 30 m), see reachFor. The first time a move ends on ground the photo does not cover, ONE more request is made, for the whole reach, so no
+// later move needs another. The new picture replaces the old one only once it has loaded; until then, and if it does not load (a line under
+// the picture says so), the outlines work on the plain background. A corner can be put anywhere in the reach. At rest the picture is not
+// moved by a drag: on a phone a swipe there scrolls the page.
+//
+// STICKING. A dragged corner sticks, within SNAP_PX screen pixels: first to a corner of any OTHER outline (lot, driveway, each building, a
+// yard the owner has drawn), then to a side of one, then to a right angle in its own outline. Landing on a corner copies that corner's
+// longitude and latitude, so the two are one point. A pull that would make the outline cross itself is not made. Alt, or a long press,
+// frees the corner. Arrow keys never stick: a step is always exactly 1 ft or 5 ft. The automatic front and back yards are not outlines
+// (they are the lot cut by two straight lines) until the owner edits one.
 //
 // NUMBERS. Every figure comes from core/measure.js measureFromGeometry, the same function the lookup's numbers can be reproduced with, so a dragged
 // outline and the list cannot disagree. While dragging it runs once per animation frame (and backs off when a frame is slow); on release the
@@ -55,6 +69,12 @@ const AREA_LINE = { lot: 'lot_area_sqft', house: 'roof_area_sqft', drv: 'drivewa
 const AREA_LABEL = { lot: 'lot', house: 'house', drv: 'driveway', front: 'front yard', back: 'back yard', usable: 'usable yard' };
 const WHAT_LOWER = { garage: 'garage', adu: 'ADU / guest house', shed: 'shed', carport: 'carport', pool_house: 'pool house', other: 'building' };
 const SNAP_PX = 7;
+const REACH_MIN_M = 30; // the photo can always be moved at least this far beyond the first box
+const PAN_TAP_PX = 8; // a press that travels further than this moves the photo; a shorter one is a tap
+const PAN_STEP = 0.25; // one press of a "See more" button moves the view a quarter of the picture
+const PAN_END_MSG = 'That is as far as the photo goes.';
+const PHOTO_WAIT_MSG = 'Getting more of the photo…';
+const PHOTO_NONE_MSG = 'This part of the photo did not load. The outlines still work here.';
 const KIND_KEYS = ['garage_present', 'garage_area_sqft', 'adu_present', 'adu_area_sqft'];
 const SLIVER_SQFT = 100;
 const inPolyXY = (pts, x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
@@ -221,6 +241,37 @@ export function frameFor(ring) {
   const bbox = [w - MARGIN_M / kx, s - MARGIN_M / ky, e + MARGIN_M / kx, n + MARGIN_M / ky];
   const aspect = ((bbox[2] - bbox[0]) * kx) / ((bbox[3] - bbox[1]) * ky);
   return { bbox, aspect, kx, ky };
+}
+
+/**
+ * How far the photo can be moved: the frame's box grown on every side by the lot's longer side, and by at least 30 m. Pure.
+ * @param {{bbox:number[], kx:number, ky:number}} frame @param {number[][]} ring the lot's [lng, lat] corners
+ * @returns {{by:number, bbox:number[]}} the growth in metres and the grown box
+ */
+export function reachFor(frame, ring) {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const p of ring) { w = Math.min(w, p[0]); e = Math.max(e, p[0]); s = Math.min(s, p[1]); n = Math.max(n, p[1]); }
+  const by = Math.max((e - w) * frame.kx || 0, (n - s) * frame.ky || 0, REACH_MIN_M), b = frame.bbox;
+  return { by, bbox: [b[0] - by / frame.kx, b[1] - by / frame.ky, b[2] + by / frame.kx, b[3] + by / frame.ky] };
+}
+
+/**
+ * Where a corner dragged to (x, y) could stick among other outlines (each a list of [x, y] corners, all in the same pixels): every corner
+ * within `reach`, nearest first, then every side within `reach`, nearest first. A corner always comes before a side. Pure.
+ * @returns {{type:'corner'|'edge', s:number, i:number, t:number, x:number, y:number, d:number}[]} s = which outline, i = which corner (or the side from corner i), t = how far along the side
+ */
+export function stickTargets(x, y, rings, reach) {
+  const corners = [], edges = [];
+  rings.forEach((pts, s) => pts.forEach((p, i) => {
+    const d = Math.hypot(p[0] - x, p[1] - y);
+    if (d <= reach) corners.push({ type: 'corner', s, i, t: 0, x: p[0], y: p[1], d });
+    const q = pts[(i + 1) % pts.length], dx = q[0] - p[0], dy = q[1] - p[1], l2 = dx * dx + dy * dy;
+    if (pts.length < 2 || l2 < 1e-9) return;
+    const t = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / l2)), ex = p[0] + t * dx, ey = p[1] + t * dy, de = Math.hypot(ex - x, ey - y);
+    if (de <= reach) edges.push({ type: 'edge', s, i, t, x: ex, y: ey, d: de });
+  }));
+  const nearest = (a, b) => a.d - b.d;
+  return [...corners.sort(nearest), ...edges.sort(nearest)];
 }
 
 /** Page layout hooks shared with the read-only picture: mark the property card as having a picture (two columns / pinned strip) and tell CSS how tall the header is. */
@@ -413,13 +464,20 @@ export function initLotMap(opts) {
     if (D.body) { D.sub.textContent = subline(); if (M.drag) M.needStructure = true; else { structure(); M.needStructure = false; } paint(true); }
   }
 
+  /** the first box (what the first photo shows and what the picture's "world" is laid out on) and how far beyond it the photo can be moved */
+  function setFrame(frame) {
+    M.frame = frame; M.wm = (frame.bbox[2] - frame.bbox[0]) * frame.kx; M.proj = null;
+    M.reach = reachFor(frame, M.lot.verts.map((v) => [v.lng, v.lat]));
+    M.photoBbox = frame.bbox;
+  }
+
   function setup(src) {
     const sigP = src.parcel ? sigOf(src.parcel) : 'none';
     const m0 = { sigP, sigB: src.buildings.map((b) => sigOf(b.polygon)).join('|') };
     M = {
       ...m0, source: src.from, rest: src.rest, parcelSource: src.parcelSource, starter: false, lot: null, blds: [], drv: null, baseM: null, tip: '', yards: { front: null, back: null }, yardLater: 'back', edit: null, pick: null, hl: null, view: { x: 0, y: 0, z: 1 }, big: false, frontIds: null, frontSet: false, base: null, baseFront: null,
       history: [], mapKeys: new Map(), gestureBefore: null, edited: false, sel: null, m: null, lastMeasure: null, lastMs: 0, note: '', image: null, imgState: 'idle', imageInfo: src.image,
-      Wd: 0, Hd: 0, frame: null, drag: null, lastTap: null, bundleRef: src.ref ?? null,
+      Wd: 0, Hd: 0, frame: null, reach: null, photoBbox: null, wide: 'idle', wideReq: null, pan: null, viewTo: null, drag: null, lastTap: null, bundleRef: src.ref ?? null,
     };
     try {
       src.buildings.forEach((b) => { try { const sh = makeShape(b.polygon, 'bld', b.main, b.main ? 'House' : 'Building'); if (b.kind && !b.main) { sh.what = b.kind; sh.whatSrc = 'lookup'; } M.blds.push(sh); } catch { /* skip an outline that is not a polygon */ } });
@@ -433,7 +491,7 @@ export function initLotMap(opts) {
       }
     } catch { M = null; return false; }
     if (!M.lot) { M = null; return false; }
-    M.frame = frameFor(M.lot.verts.map((v) => [v.lng, v.lat])); M.wm = (M.frame.bbox[2] - M.frame.bbox[0]) * M.frame.kx;
+    setFrame(frameFor(M.lot.verts.map((v) => [v.lng, v.lat])));
     const hasRef = (M.rest.streets && M.rest.streets.length) || M.rest.frontEdge || M.rest.frontPoint;
     if (!hasRef && !M.starter) { const ids = inferFront(); if (ids) { M.frontIds = ids; M.baseFront = ids; } }
     M.base = snap();
@@ -487,6 +545,7 @@ export function initLotMap(opts) {
     D.canvas.dataset.area = 'usable';
     D.frame.append(D.canvas); // the hatched usable yard sits over the tints (it ignores the pointer, so corners stay draggable)
     html('p', { id: `${uid}-keys`, class: 'sr-only' }, 'Arrow keys move the corner 1 foot. Shift and an arrow key move it 5 feet. Delete removes it.', D.body);
+    D.photoNote = html('p', { class: 'lm-photonote small', id: `${uid}-photonote`, role: 'status', 'aria-live': 'polite' }, '', D.body);
     D.credit = html('p', { class: 'lm-credit tiny muted', hidden: '' }, '', D.body);
     D.pickBar = html('div', { class: 'lm-pick', hidden: '', role: 'group', 'aria-label': 'Selected area' }, null, D.body);
     D.pickText = html('span', { class: 'lm-picktext small' }, '', D.pickBar);
@@ -508,6 +567,12 @@ export function initLotMap(opts) {
     D.kindWrap.append(document.createTextNode('What is this? '));
     D.kindSel = html('select', { class: 'lm-what', id: `${uid}-kind-bar`, 'aria-label': 'What is this building?' }, null, D.kindWrap);
     D.bRmDrv = html('button', { type: 'button', class: 'btn sm', id: `${uid}-brmdrv`, 'data-lm': 'rmdrv', hidden: '' }, 'Remove driveway', D.editBtns);
+    D.move = html('div', { class: 'lm-move', role: 'group', 'aria-label': 'Move the photo' }, null, D.editBar);
+    html('span', { class: 'lm-movecap small' }, 'Move the photo (or drag it):', D.move);
+    for (const [dir, glyph, name] of [['left', '←', 'See more to the left'], ['right', '→', 'See more to the right'], ['up', '↑', 'See more above'], ['down', '↓', 'See more below']]) {
+      html('button', { type: 'button', class: 'btn sm lm-movebtn', id: `${uid}-pan-${dir}`, 'data-lm': 'pan', 'data-dir': dir, 'aria-label': name, title: name }, glyph, D.move);
+    }
+    D.bWhole = html('button', { type: 'button', class: 'btn sm lm-wholebtn', id: `${uid}-whole`, 'data-lm': 'whole' }, 'Back to the whole lot', D.move);
     D.overlap = html('p', { class: 'lm-overlap small muted', hidden: '' }, 'If the front and back yards overlap, the one you changed last keeps the overlap.', D.editBar);
     D.actions = html('div', { class: 'lm-actions', role: 'group', 'aria-label': 'Outline tools' }, null, D.body);
     D.bAddBld = html('button', { type: 'button', class: 'btn sm', id: `${uid}-baddbld`, 'data-lm': 'addbld' }, 'Add a building', D.actions);
@@ -530,6 +595,7 @@ export function initLotMap(opts) {
     D.svg.addEventListener('pointerup', onUp);
     D.svg.addEventListener('pointercancel', onUp);
     D.svg.addEventListener('touchstart', (e) => { if (e.target.closest?.('.lm-h')) e.preventDefault(); }, { passive: false }); // a corner drag by touch must not scroll the page
+    D.svg.addEventListener('touchmove', (e) => { if (M && e.cancelable && e.touches.length === 1 && (M.pan || (M.tap && canPan()))) e.preventDefault(); }, { passive: false }); // nor must one finger moving the photo (for a browser that does not go by touch-action); two fingers are left to the browser
     D.svg.addEventListener('keydown', onKey);
     D.svg.addEventListener('focusin', onFocusIn);
     D.actions.addEventListener('click', onAction);
@@ -538,13 +604,14 @@ export function initLotMap(opts) {
     D.legend.addEventListener('click', onAction);
     D.bSize.addEventListener('click', () => { setBig(!M.big, true); });
     D.body.addEventListener('change', onWhat);
-    D.img.addEventListener('load', () => {
-      if (!M) return;
+    const first = D.img; // the first photo's own element: a wider photo fetched after a move takes its place (see morePhoto)
+    first.addEventListener('load', () => {
+      if (!M || D.img !== first) return;
       M.imgState = 'ok'; D.img.hidden = false; showCredit();
       if (opts.requirePhoto) { mount.hidden = false; layout(); paint(true); afterRender(); }
     });
-    D.img.addEventListener('error', () => {
-      if (!M) return;
+    first.addEventListener('error', () => {
+      if (!M || D.img !== first) return;
       M.imgState = 'none'; D.img.hidden = true; D.img.removeAttribute('src'); D.credit.hidden = true;
       if (opts.requirePhoto) hide();
     });
@@ -600,10 +667,12 @@ export function initLotMap(opts) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     D.canvas.width = Math.round(Wd * dpr); D.canvas.height = Math.round(Hd * dpr);
     D.frame.dataset.bbox = M.frame.bbox.map((v) => v.toFixed(9)).join(',');
+    D.frame.dataset.reach = M.reach.bbox.map((v) => v.toFixed(9)).join(',');
     D.frame.dataset.size = `${Wd}x${Hd}`; D.frame.dataset.world = `${M.WW},${M.HH}`;
     D.bSize.hidden = !ph;
-    M.view = M.edit && M.edit.area !== 'street' && M.edit.zoomed !== false && areaShape(M.edit.area) ? viewFor(areaShape(M.edit.area)) : restView();
+    M.view = targetView(); M.viewTo = null;
     applyView();
+    if (M.edit?.at) morePhoto(); // a resize can show ground the photo does not cover, once the photo has been moved
   }
 
   const proj = () => M.proj ?? (M.proj = frameProject(NAIP_BACKDROP.frame, M.frame.bbox, M.WW, M.HH));
@@ -619,17 +688,91 @@ export function initLotMap(opts) {
     sc = Math.max(sc, minSc);
     const ww = M.Wd / sc, wh = M.Hd / sc;
     let cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
-    cx = ww >= M.WW ? M.WW / 2 : clamp(cx, ww / 2, M.WW - ww / 2); cy = wh >= M.HH ? M.HH / 2 : clamp(cy, wh / 2, M.HH - wh / 2);
+    // an outline with a corner beyond the first photo (it was put there after the photo was moved) is still shown whole
+    const lx0 = box.x0 < 0 ? box.x0 - marginW : 0, lx1 = box.x1 > M.WW ? box.x1 + marginW : M.WW, ly0 = box.y0 < 0 ? box.y0 - marginW : 0, ly1 = box.y1 > M.HH ? box.y1 + marginW : M.HH;
+    cx = ww >= lx1 - lx0 ? (lx0 + lx1) / 2 : clamp(cx, lx0 + ww / 2, lx1 - ww / 2); cy = wh >= ly1 - ly0 ? (ly0 + ly1) / 2 : clamp(cy, ly0 + wh / 2, ly1 - wh / 2);
     return { cx, cy, sc };
   }
   /** nothing being edited: the lot with 15 m round it; on a phone's compact strip the photo cropped close to the lot */
   const restView = () => (M.lot && M.Wd ? windowFor(worldBox(M.lot), (phone() && !M.big ? 3 : 15) * M.upm) : { cx: (M.WW ?? 1000) / 2, cy: 500, sc: 1 });
   const zoomed = () => M.view.sc > restView().sc * 1.06;
+  /** where the photo on show sits in the world (the first photo is the world itself; a wider one fetched after a move reaches beyond it) */
+  const photoRect = () => {
+    if (M.photoBbox === M.frame.bbox) return { x: 0, y: 0, w: M.WW, h: M.HH };
+    const [w, s, e, n] = M.photoBbox, [x0, y0] = proj().toPx(w, n), [x1, y1] = proj().toPx(e, s);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  };
+  /** the part of the world on screen */
+  const viewRect = (v = M.view) => ({ x0: v.cx - M.Wd / 2 / v.sc, x1: v.cx + M.Wd / 2 / v.sc, y0: v.cy - M.Hd / 2 / v.sc, y1: v.cy + M.Hd / 2 / v.sc });
+  /** is everything on screen inside the photo's box? (to half a screen pixel) */
+  const viewCovered = () => { const a = viewRect(), r = photoRect(), e = 0.5 / M.view.sc; return a.x0 >= r.x - e && a.x1 <= r.x + r.w + e && a.y0 >= r.y - e && a.y1 <= r.y + r.h + e; };
   function applyView() {
-    const v = M.view;
-    D.img.style.width = `${M.WW}px`; D.img.style.height = `${M.HH}px`;
-    D.img.style.transform = `translate(${(M.Wd / 2 - v.cx * v.sc).toFixed(2)}px, ${(M.Hd / 2 - v.cy * v.sc).toFixed(2)}px) scale(${v.sc})`;
+    const v = M.view, r = photoRect();
+    D.img.style.width = `${r.w}px`; D.img.style.height = `${r.h}px`;
+    D.img.style.transform = `translate(${(M.Wd / 2 - (v.cx - r.x) * v.sc).toFixed(2)}px, ${(M.Hd / 2 - (v.cy - r.y) * v.sc).toFixed(2)}px) scale(${v.sc})`;
     D.frame.dataset.zoom = (v.sc / restView().sc).toFixed(2); D.frame.dataset.view = `${v.cx.toFixed(3)},${v.cy.toFixed(3)},${v.sc.toFixed(5)}`;
+    D.frame.dataset.moved = M.edit?.at ? '1' : '';
+    const said = (M.wide === 'loading' || M.wide === 'none') && !viewCovered() ? (M.wide === 'loading' ? PHOTO_WAIT_MSG : PHOTO_NONE_MSG) : '';
+    if (D.photoNote.textContent !== said) D.photoNote.textContent = said;
+  }
+  // ----- moving the photo (only while an area is edited) --------------------------------------------------------
+  const canPan = () => Boolean(M.edit && M.edit.area !== 'street');
+  /** the view may not leave the reach (when the frame is wider than the reach, it stays centred on it) */
+  function clampView(v) {
+    const p = M.reach.by * M.upm, x0 = -p, x1 = M.WW + p, y0 = -p, y1 = M.HH + p, ww = M.Wd / v.sc, wh = M.Hd / v.sc;
+    return { cx: ww >= x1 - x0 ? (x0 + x1) / 2 : clamp(v.cx, x0 + ww / 2, x1 - ww / 2), cy: wh >= y1 - y0 ? (y0 + y1) / 2 : clamp(v.cy, y0 + wh / 2, y1 - wh / 2), sc: v.sc };
+  }
+  /** the view to show now: the edited area close up, or the whole lot; centred where the photo was moved to, if it was */
+  function targetView() {
+    const ed = M.edit;
+    const sh = ed && ed.area !== 'street' && ed.zoomed !== false ? areaShape(ed.area) : null;
+    const base = sh ? viewFor(sh) : restView();
+    return ed?.at ? clampView({ cx: ed.at.cx, cy: ed.at.cy, sc: base.sc }) : base;
+  }
+  let panRaf = 0;
+  function panStart(e, from) {
+    if (M.viewTo) { cancelAnimationFrame(M.viewRaf); M.view = { ...M.viewTo }; M.viewTo = null; } // a glide still under way: start from where it was going
+    M.pan = { pid: e.pointerId, x: from.x, y: from.y, view: { ...M.view } }; // measured from where the press began, so the ground that was pressed stays under the pointer
+    M.tap = null; M.lastTap = null;
+    try { D.svg.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+    D.frame.classList.add('is-panning');
+    panMove(e);
+  }
+  function panMove(e) {
+    const p = M.pan;
+    if (!canPan() || (e.pointerType === 'mouse' && !(e.buttons & 1))) { panEnd(); return; }
+    const r = D.svg.getBoundingClientRect(), k = r.width ? M.Wd / r.width : 1;
+    M.view = clampView({ cx: p.view.cx - ((e.clientX - p.x) * k) / p.view.sc, cy: p.view.cy - ((e.clientY - p.y) * k) / p.view.sc, sc: p.view.sc });
+    if (!panRaf) panRaf = requestAnimationFrame(() => { panRaf = 0; if (M && M.Wd) { applyView(); paint(false); } }); // photo and outlines move in the same frame
+  }
+  /** the drag is over: remember where the photo is, and fetch more of it if this place needs it (once, here, never while it moves) */
+  function panEnd() {
+    const p = M?.pan; if (!p) return;
+    M.pan = null;
+    cancelAnimationFrame(panRaf); panRaf = 0;
+    try { D.svg.releasePointerCapture(p.pid); } catch { /* already released */ }
+    D.frame.classList.remove('is-panning');
+    if (!canPan()) return;
+    M.edit.at = { cx: M.view.cx, cy: M.view.cy };
+    if (M.edit.msg === PAN_END_MSG) M.edit.msg = '';
+    applyView(); paint(false);
+    morePhoto();
+  }
+  function panStep(dir) {
+    const ed = M.edit, by = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[dir];
+    if (!canPan() || !by) return;
+    const cur = targetView();
+    const to = clampView({ cx: cur.cx + (by[0] * PAN_STEP * M.Wd) / cur.sc, cy: cur.cy + (by[1] * PAN_STEP * M.Hd) / cur.sc, sc: cur.sc });
+    if (Math.abs(to.cx - cur.cx) * cur.sc < 0.5 && Math.abs(to.cy - cur.cy) * cur.sc < 0.5) { ed.msg = PAN_END_MSG; updateActions(); return; }
+    ed.at = { cx: to.cx, cy: to.cy };
+    if (ed.msg === PAN_END_MSG) ed.msg = '';
+    setView(to, morePhoto); updateActions();
+  }
+  function wholeLot() {
+    const ed = M.edit; if (!canPan()) return;
+    ed.zoomed = false; ed.at = null;
+    if (ed.msg === PAN_END_MSG) ed.msg = '';
+    setView(restView()); updateActions();
   }
   /** the window that fits one area with a margin; if two corners would sit closer than ~46 px, zoom in further (as far as the whole area still fits) */
   function viewFor(sh) {
@@ -644,23 +787,26 @@ export function initLotMap(opts) {
     }
     return v;
   }
-  function setView(target) {
+  /** glide to a view (at once with reduced motion); `then` runs when it has arrived, unless another glide or a drag took over first */
+  function setView(target, then = null) {
     const to = target ?? restView();
-    cancelAnimationFrame(M.viewRaf);
-    if (reduced() || !M.Wd || D.body.hidden) { M.view = { ...to }; applyView(); if (D.els) paint(false); return; }
+    cancelAnimationFrame(M.viewRaf); M.viewTo = null;
+    if (reduced() || !M.Wd || D.body.hidden) { M.view = { ...to }; applyView(); if (D.els) paint(false); then?.(); return; }
     const from = { ...M.view }, t0 = performance.now();
+    M.viewTo = { ...to };
     const step = (t) => {
       if (!M) return;
       const k = Math.min(1, (t - t0) / 180), e = 1 - Math.pow(1 - k, 3);
       M.view = { cx: from.cx + (to.cx - from.cx) * e, cy: from.cy + (to.cy - from.cy) * e, sc: from.sc * Math.pow(to.sc / from.sc, e) };
       applyView(); paint(false);
-      if (k < 1) M.viewRaf = requestAnimationFrame(step);
+      if (k < 1) M.viewRaf = requestAnimationFrame(step); else { M.viewTo = null; then?.(); }
     };
     M.viewRaf = requestAnimationFrame(step);
   }
   function toggleZoom() {
     if (!M.edit || M.edit.area === 'street') return;
-    if (zoomed()) { M.edit.zoomed = false; setView(restView()); } else { M.edit.zoomed = true; const sh = areaShape(M.edit.area); if (sh) setView(viewFor(sh)); }
+    M.edit.zoomed = !zoomed();
+    setView(targetView(), M.edit.at ? morePhoto : null); // the photo stays where it was moved to; only how close it is changes
     updateActions();
   }
   function setBig(big, user) {
@@ -1081,7 +1227,7 @@ export function initLotMap(opts) {
       D.bAdd.hidden = street || !(sel && (sel.type === 'e' || v));
       D.bRemove.hidden = street || !v; D.bRemove.disabled = Boolean(v && v.sh.verts.length <= 3);
       D.bRmDrv.hidden = ed.area !== 'drv';
-      D.bUndo.hidden = street; D.bResetArea.hidden = street; D.bZoom.hidden = street;
+      D.bUndo.hidden = street; D.bResetArea.hidden = street; D.bZoom.hidden = street; D.move.hidden = street;
       D.bUndo.disabled = !ed.undo.length;
       D.bZoom.textContent = zoomed() ? 'Zoom out' : 'Zoom in';
       const bsh = !street && ed.area !== 'lot' && ed.area !== 'drv' && ed.area !== 'house' && ed.area !== 'front' && ed.area !== 'back' ? shapeOf(ed.area) : null;
@@ -1110,7 +1256,7 @@ export function initLotMap(opts) {
   const kindOf = (sh) => (sh.kind === 'lot' ? 'lot' : sh.kind === 'drv' ? 'drv' : sh.kind === 'yard' ? 'yard' : 'bld');
 
   function moveVertex(sh, v, lng, lat) {
-    const [w, s, e, n] = M.frame.bbox;
+    const [w, s, e, n] = M.reach.bbox; // anywhere the photo can be moved to
     lng = Math.max(w, Math.min(e, lng)); lat = Math.max(s, Math.min(n, lat));
     const old = { lng: v.lng, lat: v.lat };
     v.lng = lng; v.lat = lat;
@@ -1120,24 +1266,31 @@ export function initLotMap(opts) {
     return true;
   }
 
-  /** a light pull toward the lot's corners and edges, and toward right angles, when within a few pixels of one (Alt, or a long press, turns it off) */
+  /**
+   * Corners stick (Alt, or a long press, turns it off). Within SNAP_PX screen pixels a dragged corner goes, in this order, to: the nearest
+   * corner of another outline; the nearest side of another outline; a right angle in its own outline. A pull that would make the outline
+   * cross itself, or take the corner beyond the reach, is not made (the next choice is tried, and with none left the corner stays under the
+   * pointer). The answer carries the place in lng/lat: a corner that lands on another corner gets that corner's own numbers.
+   */
   function snapPoint(sh, v, x0, y0) {
+    const [w, s, e, n] = M.reach.bbox;
+    const fits = (lng, lat) => lng >= w && lng <= e && lat >= s && lat <= n && !ringCrosses(sh.verts.map((q) => (q.id === v.id ? { lng, lat } : q)));
+    const others = shapes().filter((o) => o !== sh && !o.inert); // a yard counts once the owner has drawn it; the automatic yards have no corners of their own
+    for (const c of stickTargets(x0, y0, others.map((o) => o.verts.map((q) => px(q.lng, q.lat))), SNAP_PX)) {
+      const a = others[c.s].verts[c.i], b = others[c.s].verts[(c.i + 1) % others[c.s].verts.length];
+      const lng = c.type === 'corner' ? a.lng : a.lng + c.t * (b.lng - a.lng), lat = c.type === 'corner' ? a.lat : a.lat + c.t * (b.lat - a.lat);
+      if (fits(lng, lat)) return { x: c.x, y: c.y, snapped: true, lng, lat };
+    }
     let r = snapOnce(sh, v, x0, y0);
-    if (r.snapped) { const r2 = snapOnce(sh, v, r.x, r.y); if (r2.snapped) r = { x: r2.x, y: r2.y, snapped: true }; } // a second look lets two right angles meet at one point
-    return r;
+    if (r.snapped) { const r2 = snapOnce(sh, v, r.x, r.y); if (r2.snapped) r = r2; } // a second look lets two right angles meet at one point
+    if (r.snapped) { const [lng, lat] = inv(r.x, r.y); if (fits(lng, lat)) return { x: r.x, y: r.y, snapped: true, lng, lat }; }
+    const [lng, lat] = inv(x0, y0);
+    return { x: x0, y: y0, snapped: false, lng, lat };
   }
+  /** the right angles of the outline itself: at the corner before, at the corner after, and at the dragged corner */
   function snapOnce(sh, v, x, y) {
     let best = null;
     const consider = (cx, cy) => { const d = Math.hypot(cx - x, cy - y); if (d <= SNAP_PX && (!best || d < best.d)) best = { x: cx, y: cy, d }; };
-    if (sh.kind !== 'lot') {
-      const L = M.lot.verts.map((q) => px(q.lng, q.lat));
-      L.forEach((p) => consider(p[0], p[1]));
-      L.forEach((p, i) => {
-        const q = L[(i + 1) % L.length]; const dx = q[0] - p[0], dy = q[1] - p[1], l2 = dx * dx + dy * dy || 1;
-        const t = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / l2));
-        consider(p[0] + t * dx, p[1] + t * dy);
-      });
-    }
     const vs = sh.verts, n = vs.length, i = vs.findIndex((q) => q.id === v.id);
     if (n >= 4 && i >= 0) {
       const P = (k) => { const q = vs[(k + n) % n]; return px(q.lng, q.lat); };
@@ -1162,6 +1315,7 @@ export function initLotMap(opts) {
 
   function onDown(e) {
     if (!M || (e.button && e.button !== 0)) return;
+    if (M.pan) return; // the photo is being moved: a second finger starts nothing
     const h = e.target.closest?.('.lm-h');
     if (h) {
       const ref = vertexById(h.dataset.vid); if (!ref) return;
@@ -1184,23 +1338,31 @@ export function initLotMap(opts) {
     M.tap = { pid: e.pointerId, none: true, x: e.clientX, y: e.clientY };
   }
   function onMove(e) {
-    if (!M?.drag || e.pointerId !== M.drag.pid) return;
+    if (!M) return;
+    if (M.pan) { if (e.pointerId === M.pan.pid) panMove(e); return; }
+    const t = M.tap;
+    if (t && !M.drag && t.pid === e.pointerId) { // a press that was not on a corner: once it travels, it moves the photo
+      if (e.pointerType === 'mouse' && !(e.buttons & 1)) M.tap = null; // the button was let go somewhere else
+      else if (canPan() && Math.hypot(e.clientX - t.x, e.clientY - t.y) > PAN_TAP_PX) panStart(e, t);
+      return;
+    }
+    if (!M.drag || e.pointerId !== M.drag.pid) return;
     const d = M.drag;
     const sh = shapeOf(d.shape); const v = sh?.verts.find((x) => x.id === d.vid);
     if (!sh || !v) return;
     if (!d.moved && Math.hypot(e.clientX - d.cx, e.clientY - d.cy) < 2) return;
     if (!d.moved) { d.moved = true; clearTimeout(d.timer); }
     let [x, y] = pointerXY(e); x += d.dx; y += d.dy;
-    let snapped = false;
-    if (!d.free && !e.altKey) ({ x, y, snapped } = snapPoint(sh, v, x, y));
-    const [lng, lat] = inv(x, y);
-    moveVertex(sh, v, lng, lat);
-    D.els.handles.get(v.id)?.classList.toggle('is-snap', snapped);
+    let snapped = false, lng, lat;
+    if (!d.free && !e.altKey) ({ snapped, lng, lat } = snapPoint(sh, v, x, y)); else [lng, lat] = inv(x, y);
+    const went = moveVertex(sh, v, lng, lat);
+    D.els.handles.get(v.id)?.classList.toggle('is-snap', snapped && went);
     paintShapes(); // the corner and its outline follow the pointer in this very event; the figures catch up on the next frame
     schedule(true);
   }
   function onUp(e) {
     if (!M) return;
+    if (M.pan) { if (e.pointerId === M.pan.pid) panEnd(); return; }
     if (M.drag && e.pointerId === M.drag.pid) {
       const d = M.drag; M.drag = null; clearTimeout(d.timer);
       D.els.handles.get(d.vid)?.classList.remove('is-snap', 'is-free');
@@ -1278,6 +1440,8 @@ export function initLotMap(opts) {
     else if (act === 'undo') undoEdit();
     else if (act === 'resetarea') resetArea();
     else if (act === 'zoom') toggleZoom();
+    else if (act === 'pan') panStep(b.dataset.dir);
+    else if (act === 'whole') wholeLot();
   }
 
   // ----- edit one area at a time ------------------------------------------------------------------------------
@@ -1317,7 +1481,7 @@ export function initLotMap(opts) {
       M.yards[area] = sh; created = true;
     }
     if (!sh) return;
-    M.edit = { area, undo: [], created, changed: false, msg: '', zoomed: true };
+    M.edit = { area, undo: [], created, changed: false, msg: '', zoomed: true, at: null }; // at: where the photo was moved to (the world point at the middle of the frame), null until it is moved
     relayout(true); paint(true);
     D.els.handles.values().next().value?.focus({ preventScroll: true });
     announce(`Editing ${areaName(area)}. Drag a corner, or use the arrow keys.`);
@@ -1327,6 +1491,7 @@ export function initLotMap(opts) {
     flushEdit();
     const { area, created, changed } = M.edit;
     if (created && !changed && (area === 'front' || area === 'back')) M.yards[area] = null; // looked at, not changed: back to the automatic split
+    if (M.pan) { M.pan = null; cancelAnimationFrame(panRaf); panRaf = 0; D.frame.classList.remove('is-panning'); }
     M.edit = null; M.sel = null; D.kindKey = null;
     relayout(false); paint(true);
     if (focusBack && area !== 'street') (document.getElementById(`${uid}-edit-${area}`) ?? D.bAddBld)?.focus({ preventScroll: true });
@@ -1359,6 +1524,7 @@ export function initLotMap(opts) {
     if (leave) { exitEdit(); return; }
     const fig = areaFigure(area, M.m);
     M.edit.msg = `Back to what we measured${num(fig) ? ` — ${areaName(area)} is ${fmt(fig)} sq ft` : ''}`; updateActions();
+    M.edit.at = null; // the area is shown again, wherever the photo had been moved to
     setView(viewFor(areaShape(area)));
   }
 
@@ -1608,14 +1774,42 @@ export function initLotMap(opts) {
     D.credit.textContent = `${M.imageInfo?.credit ?? core.credit}${/^\d{4}$/.test(year) ? `, ${year}` : ''}. It is a soft public photo, so treat it as a guide.`;
     D.credit.hidden = false;
   }
+  /** the image request for a box: about 9 px per metre across it (enough for the picture at its largest), never more than 1800 px */
+  function photoRequest(bbox) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const long = Math.round(clamp((bbox[2] - bbox[0]) * M.frame.kx * 9 * (dpr > 1 ? 1.15 : 1), 700, 1800));
+    const url = photoUrl(bbox, long, core.usgs);
+    D.frame.dataset.photoUrl = url;
+    return url;
+  }
   function loadPhoto() {
     if (!M || M.imgState !== 'idle') return;
     M.imgState = 'loading';
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const long = Math.round(clamp(M.wm * 9 * (dpr > 1 ? 1.15 : 1), 700, 1800)); // about 9 px per metre across the whole box: enough for the picture at its largest
-    const url = photoUrl(M.frame.bbox, long, core.usgs);
-    D.frame.dataset.photoUrl = url;
-    D.img.src = url;
+    D.img.src = photoRequest(M.frame.bbox);
+  }
+  /**
+   * The photo was moved and the view came to rest. If it now shows ground outside the photo, ask once for a photo of the whole reach (and of
+   * the view itself, should the frame be wider than the reach), so no later move needs another request. The picture on show stays until
+   * the new one has loaded, then the new one takes its place. If it does not load, a line under the picture says so and the outlines go on
+   * working over the plain background; the next move that ends outside the photo asks again.
+   */
+  function morePhoto() {
+    if (!M || !D.img || M.wide === 'ok' || M.wide === 'loading' || viewCovered()) return;
+    const a = viewRect(), [vw, vn] = proj().toLngLat(a.x0, a.y0), [ve, vs] = proj().toLngLat(a.x1, a.y1), R = M.reach.bbox;
+    const bbox = [Math.min(R[0], vw), Math.min(R[1], vs), Math.max(R[2], ve), Math.max(R[3], vn)];
+    const req = { bbox }, im = D.img.cloneNode(false);
+    M.wideReq = req; M.wide = 'loading';
+    im.removeAttribute('src'); im.hidden = false;
+    im.addEventListener('load', () => {
+      if (!M || M.wideReq !== req) return;
+      D.img.replaceWith(im); D.img = im;
+      M.photoBbox = bbox; M.wide = 'ok'; M.imgState = 'ok';
+      D.frame.dataset.photoBbox = bbox.map((v) => v.toFixed(7)).join(',');
+      showCredit(); applyView();
+    });
+    im.addEventListener('error', () => { if (!M || M.wideReq !== req) return; M.wide = 'none'; applyView(); });
+    im.src = photoRequest(bbox);
+    applyView();
   }
 
   // ----- update (called after every render of the page) -----------------------------------------------------
@@ -1647,7 +1841,7 @@ export function initLotMap(opts) {
         // A host panel reveals its picture once it loads. Use the parent's width
         // while the picture is still hidden to choose its photo box.
         const width = D.stage.clientWidth || mount.parentElement?.clientWidth || 600;
-        M.frame = frameForDisplay(M.lot.verts.map((v) => [v.lng, v.lat]), width / frameHeight()); M.wm = (M.frame.bbox[2] - M.frame.bbox[0]) * M.frame.kx;
+        setFrame(frameForDisplay(M.lot.verts.map((v) => [v.lng, v.lat]), width / frameHeight()));
         layout(); structure(); D.sub.textContent = subline(); paint(true); afterRender();
         setTimeout(() => { if (M) loadPhoto(); }, 0);
       }, 0); });
@@ -1742,7 +1936,7 @@ export function initLotMap(opts) {
   const headerObs = hdr && typeof ResizeObserver === 'function'
     ? new ResizeObserver(() => syncPicLayout(document.getElementById('property')?.classList.contains('has-pic'))) : null;
   headerObs?.observe(hdr);
-  if (mq.addEventListener) mq.addEventListener('change', () => { if (M && D.els) { layout(); if (M.edit && M.edit.area !== 'street') { const sh = areaShape(M.edit.area); if (sh) M.view = viewFor(sh); applyView(); } paint(true); } }, listen);
+  if (mq.addEventListener) mq.addEventListener('change', () => { if (M && D.els) { layout(); if (M.edit && M.edit.area !== 'street' && !M.edit.at) { const sh = areaShape(M.edit.area); if (sh) M.view = viewFor(sh); applyView(); } paint(true); } }, listen);
 
   /** Let go of the mount (a condo owner sees the read-only picture there instead); the next update() builds again. */
   function hide() {
@@ -1752,6 +1946,7 @@ export function initLotMap(opts) {
     pendingCommit = false;
     clearTimeout(M?.drag?.timer);
     cancelAnimationFrame(M?.viewRaf);
+    cancelAnimationFrame(panRaf); panRaf = 0;
     M = null;
     mount.hidden = true;
   }

@@ -1134,12 +1134,12 @@ function renderEarn() {
 // ---- the two views: one document, linked by the History API (#earn) ---------------------------------------------------
 const canEarn = () => S.phase === 'results' && Boolean(S.profile);
 const TITLE_PROPERTY = document.title;
-// "Worth adding": what amenities a host could add go with in comparable listings, from Inside Airbnb's free Los Angeles data
-// (core/value-cards.js). Loaded only when this page is shown. Los Angeles County addresses only, houses and condos with a known
-// number of bedrooms; anything else shows nothing rather than a guess. Nothing is sent anywhere: the table is a file on this site.
+// "What comparable listings ask": how much more Airbnb listings with an amenity ask a night than matching ones without it, from
+// Inside Airbnb's free Los Angeles data (core/value-cards.js, docs/feature-values.md). Loaded only when this page is shown.
+// Los Angeles County addresses only, houses and condos with a known number of bedrooms; anything else shows nothing rather than a
+// guess. A card is a percentage; dollars appear only with a typical asking rate from a neighbourhood near the address. There is no
+// yearly figure here: that needs the host's own booked nights, which this page does not have. Nothing is sent anywhere.
 const WORTH_KIND = { house: 'house', single_family: 'house', condo: 'unit' }; // the owner's words and the lookup's
-const WORTH_NO = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
-const WORTH_RANGE = (r) => (r.low === r.high ? WORTH_NO(r.estimate) : `${WORTH_NO(r.low)} to ${WORTH_NO(r.high)}`);
 async function fillWorthAdding(view) {
   const slot = $('#worth-adding', els.earn);
   if (!slot || S.path !== 'county') return;
@@ -1148,23 +1148,28 @@ async function fillWorthAdding(view) {
   const kind = WORTH_KIND[type];
   const beds = hasValue(at.bedrooms) ? Number(at.bedrooms.value) : NaN;
   if (!kind || !Number.isFinite(beds) || beds < 0) return;
-  let cards;
+  const here = hasValue(at.location) ? at.location.value : null;
+  let vc, res, data;
   try {
-    const [vc, d] = await Promise.all([import('../core/value-cards.js'), import('../core/data/feature-values-la.js')]);
-    cards = vc.valueCards({ kind, bedrooms: beds, has: hasValue(at.pool_present) && at.pool_present.value === true ? ['private_pool'] : [] }, d.FEATURE_VALUES_LA);
+    const [m, d] = await Promise.all([import('../core/value-cards.js'), import('../core/data/feature-values-la.js')]);
+    vc = m; data = d.FEATURE_VALUES_LA;
+    res = vc.valueCards({ kind, bedrooms: beds, lat: Number.isFinite(here?.lat) ? here.lat : null, lng: Number.isFinite(here?.lng) ? here.lng : null,
+      has: hasValue(at.pool_present) && at.pool_present.value === true ? ['private_pool'] : [] }, data);
   } catch { return; } // the table could not be loaded: the page is complete without it
-  if (!cards?.ok || !cards.cards.length || S.view !== view || !slot.isConnected) return;
-  const shown = cards.cards.slice(0, 5);
-  const src = cards.source;
+  if (!res?.ok || (!res.cards.length && !res.notClear.length) || S.view !== view || !slot.isConnected) return;
+  const src = res.source, n = (x) => Number(x).toLocaleString('en-US');
+  const size = (Array.isArray(data.bands) ? data.bands : []).find((b) => b.key === res.band)?.label ?? `${beds} bedrooms`;
   const what = kind === 'house' ? 'houses' : 'condos and apartments';
-  slot.innerHTML = `<h2 id="h-worth">Worth adding</h2>
-    <p class="small muted">What comparable ${what} in ${esc(src.area)} with each amenity go with, next to ones without it, in the same neighbourhood and with the same bedrooms. Typical for ${beds}-bedroom ${kind === 'house' ? 'houses' : 'units'} here: about ${esc(WORTH_NO(cards.baseline.rate))} a night${cards.baseline.nights ? `, booked about ${esc(String(cards.baseline.nights))} nights a year` : ''}.</p>
-    <ul class="worth-list">${shown.map((c) => `<li class="worth-item" data-feature="${esc(c.key)}" data-clear="${c.clear}">
+  const unclear = vc.notClearText(res);
+  slot.innerHTML = `<h2 id="h-worth">${esc(vc.HEADING)}</h2>
+    <p class="small muted">How much more Airbnb listings with each amenity ask a night than ones without it, among ${what} with ${esc(size)} in the same ${esc(src.area)} neighbourhood.</p>
+    ${res.cards.length ? `<ul class="worth-list">${res.cards.slice(0, 5).map((c) => { const t = vc.cardText(res, c); return `<li class="worth-item" data-feature="${esc(c.key)}">
       <div><strong>${esc(c.label)}</strong></div>
-      ${c.clear ? `<div>About <span data-range>${esc(WORTH_RANGE(c.perNight))}</span> more a night, <span data-range>${esc(WORTH_RANGE(c.perYear))}</span> a year at that many bookings.</div>`
-        : '<div>No clear difference in comparable listings, so no gain is counted.</div>'}
-      <div class="tiny muted">${c.comparedWith.with.toLocaleString('en-US')} listings with it, ${c.comparedWith.without.toLocaleString('en-US')} without.${c.extraNights && c.extraNights.estimate > 0 ? ` They are also modelled as booked about ${esc(String(c.extraNights.estimate))} more nights a year.` : ''}</div></li>`).join('')}</ul>
-    <p class="tiny muted" id="worth-source">These are what the amenity goes with, not proof it would earn that for you, and they leave out what it costs to buy, install and run. Rates are Airbnb asking prices and nights are Inside Airbnb's estimate from reviews, not bookings. Source: ${esc(src.name)}, ${esc(src.area)}, ${esc(src.snapshot)} (${esc(src.licence)}), <a href="https://insideairbnb.com/get-the-data/" rel="noopener noreferrer" target="_blank">insideairbnb.com</a>.</p>`;
+      <div data-worth-headline>${esc(t.headline)}</div>
+      ${t.dollars ? `<div data-worth-dollars>${esc(t.dollars)}</div>` : ''}
+      <div class="tiny muted">${n(c.comparedWith.with)} listings with it, ${n(c.comparedWith.without)} without.</div></li>`; }).join('')}</ul>` : ''}
+    ${unclear ? `<p class="small" data-worth-notclear>${esc(unclear)}</p>` : ''}
+    <p class="tiny muted" id="worth-source">${esc(vc.CAVEAT)} Rates are Airbnb asking prices, not what guests paid. Source: ${esc(src.name)}, ${esc(src.area)}, ${esc(src.snapshot)} (${esc(src.licence)}), <a href="https://insideairbnb.com/get-the-data/" rel="noopener noreferrer" target="_blank">insideairbnb.com</a>.</p>`;
   slot.hidden = false;
 }
 

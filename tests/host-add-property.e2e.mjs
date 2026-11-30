@@ -7,7 +7,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser, browserName, tabKey } from './support/browser.mjs';
-import { MAP_ADDRESS, PHOTO_REQUEST, mapScan, mockPhoto, tileValues, dragCorner, measuredOnPhoto } from './support/add-property-map.mjs';
+import { MAP_ADDRESS, PHOTO_REQUEST, mapScan, mockPhoto, tileValues, dragCorner, measuredOnPhoto, viewSettled, pictureNow } from './support/add-property-map.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = process.env.ADDPROP_SHOTS || '';
@@ -307,6 +307,92 @@ await scenario('a missing photo leaves the corresponding findings and the Add pr
   assert.equal(rec.photos.length, 1);
 }, { photo: (route) => mockPhoto(route, { missing: true }) });
 
+let photoAsked = 0;
+await scenario('editable photo: a driveway corner sticks to the roof corner exactly; the photo moves by drag and by button; one more photo is asked for, and when it does not load the panel stays and says so', async (page, rec) => {
+  await open(page, 'case=map');
+  await scanFor(page, MAP_ADDRESS);
+  await headingIs(page, "Here's what we found");
+  const map = page.locator('[data-ap=photo]'), frame = map.locator('.lm-frame');
+  await map.locator('.lm-img:not([hidden])').waitFor();
+  const before = await tileValues(page);
+  const model = async () => JSON.parse(await frame.getAttribute('data-model'));
+  await map.locator('[data-edit="drv"]').first().click();
+  await map.locator('.lm-h[data-shape="drv"]').first().waitFor();
+  await frame.scrollIntoViewIfNeeded(); await viewSettled(frame);
+
+  // sticky: the driveway corner nearest the house, let go 3 px from the roof's corner, is that corner
+  const roof = (await model()).blds.find((b) => b.main).geo.coordinates[0].slice(0, -1);
+  const corners = await map.locator('.lm-h[data-shape="drv"]').evaluateAll((nodes) => nodes.map((n) => ({ id: n.id, lng: Number(n.dataset.lng), lat: Number(n.dataset.lat) })));
+  let pair = null;
+  for (const c of corners) for (const r of roof) { const d = Math.hypot((c.lng - r[0]) * 92290, (c.lat - r[1]) * 110540); if (!pair || d < pair.d) pair = { c, r, d }; }
+  assert.ok(pair.d > 2, 'the driveway starts away from the roof');
+  const from = await pictureNow(frame, pair.c.lng, pair.c.lat), to = await pictureNow(frame, pair.r[0], pair.r[1]);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 5 });
+  await page.mouse.move(to.x + 3, to.y - 2, { steps: 5 });
+  assert.equal(await page.locator('#' + pair.c.id).evaluate((n) => n.classList.contains('is-snap')), true, 'the corner shows it is stuck');
+  await page.mouse.up();
+  const measured = await measuredOnPhoto(page);
+  const fmt = (n) => n.toLocaleString('en-US') + ' sq ft';
+  await page.waitForFunction((text) => document.querySelector('[data-fact=driveway_area_sqft] .ap-fact-text').textContent === text, fmt(measured.driveway_area_sqft));
+  const driveway = (await model()).drv.coordinates[0].slice(0, -1);
+  assert.equal(driveway.filter((p) => p[0] === pair.r[0] && p[1] === pair.r[1]).length, 1, 'the driveway corner has the roof corner\'s own numbers');
+  assert.notEqual(fmt(measured.driveway_area_sqft), before.driveway_area_sqft);
+
+  // move the photo by dragging it: the view moves, no corner does, and nothing new is asked for inside the first photo
+  await viewSettled(frame);
+  const spot = await frame.evaluate((el) => {
+    const f = el.getBoundingClientRect();
+    for (let y = f.top + 24; y < Math.min(f.bottom, innerHeight) - 24; y += 10) for (let x = f.left + 24; x < f.right - 24; x += 10) {
+      const hit = document.elementFromPoint(x, y);
+      if (hit?.closest('.lm-svg') && !hit.closest('.lm-h, .lm-plus, .lm-edge')) return { x, y };
+    }
+    return null;
+  });
+  assert.ok(spot, 'a free place on the photo');
+  const v0 = await pictureNow(frame);
+  await page.mouse.move(spot.x, spot.y);
+  await page.mouse.down();
+  await page.mouse.move(spot.x + 30, spot.y + 24, { steps: 6 });
+  await page.mouse.up();
+  const v1 = await pictureNow(frame);
+  assert.ok(Math.abs((v0.view[0] - v1.view[0]) * v0.view[2] - 30) < 0.6 && Math.abs((v0.view[1] - v1.view[1]) * v0.view[2] - 24) < 0.6, 'the photo followed the pointer');
+  assert.equal(v1.moved, '1');
+  assert.deepEqual((await model()).drv.coordinates[0].slice(0, -1), driveway, 'no corner moved');
+  assert.equal(rec.photos.length, 1);
+
+  // by button, off the first photo: one more request, and this one does not load
+  const left = map.getByRole('button', { name: 'See more to the left' });
+  for (let i = 0; i < 14 && rec.photos.length < 2; i++) { await left.click(); await viewSettled(frame); await page.waitForTimeout(50); }
+  assert.equal(rec.photos.length, 2, 'one more photo was asked for');
+  const note = map.locator('.lm-photonote');
+  await page.waitForFunction(() => /did not load/.test(document.querySelector('[data-ap=photo] .lm-photonote').textContent));
+  assert.equal(await note.textContent(), 'This part of the photo did not load. The outlines still work here.');
+  assert.equal(await map.getByRole('heading', { name: 'Check it on the photo' }).isVisible(), true, 'the picture stays in the panel');
+  assert.deepEqual(await map.locator('.lm-img').evaluateAll((imgs) => imgs.map((img) => [img.hidden, img.naturalWidth > 0])), [[false, true]], 'with the first photo still in place');
+  assert.equal(await map.locator('.lm-credit').isVisible(), true);
+  await checkWords(page, 'photo moved, more of it did not load');
+  assert.equal(await tileValues(page).then((t) => t.driveway_area_sqft), fmt(measured.driveway_area_sqft));
+
+  // the next move asks once more; it loads, covers what is on screen, and the line goes
+  await left.click();
+  await viewSettled(frame);
+  await page.waitForFunction(() => document.querySelector('[data-ap=photo] .lm-frame').dataset.photoBbox);
+  assert.equal(rec.photos.length, 3);
+  assert.equal(await note.textContent(), '');
+  const asked = new URL(rec.photos[2]).searchParams.get('bbox').split(',').map(Number), shown = (await pictureNow(frame)).ground;
+  assert.ok(asked[0] <= shown[0] + 2e-7 && asked[1] <= shown[1] + 2e-7 && asked[2] >= shown[2] - 2e-7 && asked[3] >= shown[3] - 2e-7, `the photo asked for (${asked}) covers what is on screen (${shown})`);
+  assert.deepEqual(await map.locator('.lm-img').evaluateAll((imgs) => imgs.map((img) => [img.hidden, img.complete && img.naturalWidth > 0])), [[false, true]]);
+  await shot(page, 'photo-moved');
+
+  await map.getByRole('button', { name: 'Back to the whole lot' }).click();
+  await viewSettled(frame);
+  const back = await pictureNow(frame);
+  assert.deepEqual([back.zoom, back.moved], ['1.00', '']);
+  assert.equal(rec.photos.length, 3, 'going back asks for nothing');
+}, { photo: (route) => mockPhoto(route, { missing: ++photoAsked === 2 }) });
+
 await scenario('the photo fits at 320 px in dark mode and measurement edits respect reduced motion', async (page) => {
   await open(page, 'case=map');
   await scanFor(page, MAP_ADDRESS);
@@ -319,6 +405,14 @@ await scenario('the photo fits at 320 px in dark mode and measurement edits resp
   await page.waitForFunction((text) => document.querySelector('[data-fact=driveway_area_sqft] .ap-fact-text').textContent !== text, before.driveway_area_sqft);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
   assert.deepEqual(await page.locator('[data-ap=fact]').evaluateAll((nodes) => nodes.flatMap((node) => node.getAnimations()).length), 0);
+  // the buttons that move the photo fit the narrow panel, are big enough to tap, and moving it adds no sideways scroll
+  const move = await map.locator('.lm-move button').evaluateAll((nodes) => nodes.map((n) => { const r = n.getBoundingClientRect(); return [n.getAttribute('aria-label') || n.textContent, r.width >= 44 && r.height >= 44, r.left >= 0 && r.right <= 320]; }));
+  assert.deepEqual(move, ['See more to the left', 'See more to the right', 'See more above', 'See more below', 'Back to the whole lot'].map((name) => [name, true, true]));
+  const view = await map.locator('.lm-frame').getAttribute('data-view');
+  await map.getByRole('button', { name: 'See more above' }).click();
+  await page.waitForFunction((v) => document.querySelector('[data-ap=photo] .lm-frame').dataset.view !== v, view);
+  assert.equal(await map.locator('.lm-frame').getAttribute('data-moved'), '1');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
 }, { viewport: { width: 320, height: 720 }, colorScheme: 'dark', reducedMotion: 'reduce', photo: mockPhoto });
 
 await scenario('pasted links: told apart by the host name alone, never fetched, and only the page files are requested', async (page, rec) => {

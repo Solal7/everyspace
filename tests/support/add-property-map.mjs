@@ -96,6 +96,35 @@ export async function dragCorner(page, area, dx, dy, { duringDrag } = {}) {
   await page.keyboard.up('Alt');
 }
 
+/** Wait until the picture has stopped gliding to its view. */
+export const viewSettled = (frame) => frame.evaluate((el) => new Promise((resolve) => {
+  let previous = '', stable = 0;
+  function sample() {
+    const view = el.dataset.view + '|' + el.dataset.size;
+    stable = view === previous ? stable + 1 : 0;
+    previous = view;
+    if (stable >= 5) resolve();
+    else requestAnimationFrame(sample);
+  }
+  requestAnimationFrame(sample);
+}));
+
+/** Where a longitude and latitude are on the page now, and the ground the picture shows as [west, south, east, north]. */
+export const pictureNow = (frame, lng = 0, lat = 0) => frame.evaluate((el, [lng, lat]) => {
+  const [cx, cy, sc] = el.dataset.view.split(',').map(Number);
+  const [w, h] = el.dataset.size.split('x').map(Number);
+  const [ww, hh] = el.dataset.world.split(',').map(Number);
+  const b = el.dataset.bbox.split(',').map(Number);
+  const r = el.getBoundingClientRect();
+  const toLng = (x) => b[0] + x / ww * (b[2] - b[0]), toLat = (y) => b[3] - y / hh * (b[3] - b[1]);
+  return {
+    x: r.left + 1 + ((lng - b[0]) / (b[2] - b[0]) * ww - cx) * sc + w / 2,
+    y: r.top + 1 + ((b[3] - lat) / (b[3] - b[1]) * hh - cy) * sc + h / 2,
+    ground: [toLng(cx - w / 2 / sc), toLat(cy + h / 2 / sc), toLng(cx + w / 2 / sc), toLat(cy - h / 2 / sc)],
+    view: [cx, cy, sc], zoom: el.dataset.zoom, moved: el.dataset.moved,
+  };
+}, [lng, lat]);
+
 export async function measuredOnPhoto(page) {
   const m = JSON.parse(await page.locator('[data-ap=photo] .lm-frame').getAttribute('data-model'));
   return measureFromGeometry({

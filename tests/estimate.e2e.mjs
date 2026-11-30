@@ -783,27 +783,35 @@ const noNominatim = (rec) => assert.equal(rec.mocked.some((u) => u.includes('nom
 const countyFetch = async (u, init) => { const a = answer(String(u)); if (!a) throw new Error(`unmocked ${u}`); return json(a.body, a.status); };
 async function countyPage(page) { await page.goto(URL_PAGE); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page); }
 
-await scenario('worth adding: a Los Angeles County house with bedrooms shows what amenities go with, as ranges, with the source and what it leaves out', withCounty({}, async (page, rec) => {
+await scenario('what comparable listings ask: a Los Angeles County house with bedrooms gets percentages, dollars only from a nearby neighbourhood, and no yearly figure', withCounty({}, async (page, rec) => {
   await countyPage(page);
   const before = rec.mocked.length;
   await toEarn(page);
   await page.waitForSelector('#worth-adding:not([hidden])');
   const card = page.locator('#worth-adding');
   const text = (await card.innerText()).replace(/\s+/g, ' ');
-  assert.match(text, /Worth adding/);
-  assert.match(text, /3-bedroom houses here: about \$[\d,]+ a night/);
-  assert.ok(await card.locator('.worth-item').count() >= 3 && await card.locator('.worth-item').count() <= 5);
-  assert.match(await card.locator('.worth-item[data-feature="hot_tub"], .worth-item').first().innerText(), /About \$[\d,]+ to \$[\d,]+ more a night/);
-  assert.match(text, /not proof it would earn that for you, and they leave out what it costs/);
-  assert.match(text, /Inside Airbnb, Los Angeles, 2026-09-14 \(CC BY 4\.0\)/);
-  assert.match(text, /asking prices .* not bookings/);
+  assert.equal(await card.locator('h2').innerText(), 'What comparable listings ask');
+  assert.match(text, /among houses with 3 bedrooms in the same Los Angeles neighbourhood/);
+  const items = await card.locator('.worth-item').evaluateAll((els) => els.map((e) => ({ key: e.dataset.feature, headline: e.querySelector('[data-worth-headline]').textContent, dollars: e.querySelector('[data-worth-dollars]')?.textContent ?? null })));
+  assert.ok(items.length >= 1 && items.length <= 5, JSON.stringify(items));
+  assert.equal(items[0].key, 'private_pool', 'the largest clear difference comes first');
+  for (const it of items) assert.match(it.headline, /^Houses like yours with an? [a-z ]+ ask about \d+% more a night \(roughly (under 1|\d+)% to \d+%\)\.$/);
+  assert.ok(!items.some((it) => it.key === 'hot_tub'), 'among 3-bedroom houses a hot tub shows no clear difference, so it has no card');
+  assert.match(await card.locator('[data-worth-notclear]').innerText(), /^No clear difference in asking rates: .*hot tub/);
+  // dollars only where a neighbourhood near the address lends a rate; the two must agree on every card
+  const withDollars = items.filter((it) => it.dollars);
+  assert.ok(withDollars.length === 0 || withDollars.length === items.length);
+  for (const it of withDollars) assert.match(it.dollars, /^At the typical asking rate near you \(\$[\d,]+ for 3 bedrooms in [^)]+\) that is about \$[\d,]+ to \$[\d,]+ a night\.$/);
+  assert.doesNotMatch(text, /a year|nights a year|more nights|will earn|worth \$/i, 'no yearly figure and no promise');
+  assert.match(text, /It is not proof that adding one would earn this/);
+  assert.match(text, /leaves out what the amenity costs to buy, install and run/);
+  assert.match(text, /asking prices, not what guests paid/);
+  assert.match(text, /Inside Airbnb, Los Angeles, \d{4}-\d{2}-\d{2} \(CC BY 4\.0\)/);
   assert.equal(await card.locator('a[href="https://insideairbnb.com/get-the-data/"]').count(), 1);
   assert.equal(rec.mocked.length, before, 'showing it asks no service for anything');
-  const pool = await card.locator('.worth-item[data-feature="private_pool"]').count();
-  assert.ok(pool <= 1);
 }));
 
-await scenario('worth adding: a different address area, or no bedrooms, shows nothing at all', async (page, rec) => {
+await scenario('what comparable listings ask: a different address area, or no bedrooms, shows nothing at all', async (page, rec) => {
   await happy(page, rec); // the older, non-county path
   await toEarn(page);
   assert.equal(await page.locator('#worth-adding').isHidden(), true);
