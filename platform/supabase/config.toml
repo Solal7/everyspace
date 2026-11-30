@@ -29,3 +29,9 @@ verify_jwt = true
 # labels. It reads and writes no rows and stores no photos. Uses the ANTHROPIC_API_KEY function secret. Not deployed.
 [functions.photo-tag]
 verify_jwt = true
+
+# Host Console optimizer: proposes next actions (connect a site, add an amenity worth $X, add photos) for the host to approve.
+# Script-first: figures come from tools over core/value-cards.js, never from the model's text. Acts on nothing. Uses the
+# ANTHROPIC_API_KEY function secret. Not deployed. See docs/optimizer.md.
+[functions.optimizer]
+verify_jwt = true

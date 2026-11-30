@@ -783,6 +783,32 @@ const noNominatim = (rec) => assert.equal(rec.mocked.some((u) => u.includes('nom
 const countyFetch = async (u, init) => { const a = answer(String(u)); if (!a) throw new Error(`unmocked ${u}`); return json(a.body, a.status); };
 async function countyPage(page) { await page.goto(URL_PAGE); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page); }
 
+await scenario('worth adding: a Los Angeles County house with bedrooms shows what amenities go with, as ranges, with the source and what it leaves out', withCounty({}, async (page, rec) => {
+  await countyPage(page);
+  const before = rec.mocked.length;
+  await toEarn(page);
+  await page.waitForSelector('#worth-adding:not([hidden])');
+  const card = page.locator('#worth-adding');
+  const text = (await card.innerText()).replace(/\s+/g, ' ');
+  assert.match(text, /Worth adding/);
+  assert.match(text, /3-bedroom houses here: about \$[\d,]+ a night/);
+  assert.ok(await card.locator('.worth-item').count() >= 3 && await card.locator('.worth-item').count() <= 5);
+  assert.match(await card.locator('.worth-item[data-feature="hot_tub"], .worth-item').first().innerText(), /About \$[\d,]+ to \$[\d,]+ more a night/);
+  assert.match(text, /not proof it would earn that for you, and they leave out what it costs/);
+  assert.match(text, /Inside Airbnb, Los Angeles, 2026-09-14 \(CC BY 4\.0\)/);
+  assert.match(text, /asking prices .* not bookings/);
+  assert.equal(await card.locator('a[href="https://insideairbnb.com/get-the-data/"]').count(), 1);
+  assert.equal(rec.mocked.length, before, 'showing it asks no service for anything');
+  const pool = await card.locator('.worth-item[data-feature="private_pool"]').count();
+  assert.ok(pool <= 1);
+}));
+
+await scenario('worth adding: a different address area, or no bedrooms, shows nothing at all', async (page, rec) => {
+  await happy(page, rec); // the older, non-county path
+  await toEarn(page);
+  assert.equal(await page.locator('#worth-adding').isHidden(), true);
+});
+
 await scenario('county path: an LA address uses the county services; floors, bathrooms, roof and yards are filled in; earnings equal core', withCounty({}, async (page, rec) => {
   await countyPage(page);
   noNominatim(rec);

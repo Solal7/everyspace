@@ -52,6 +52,8 @@ See [`platform/README.md`](platform/README.md) and the game plan in [`platform/d
 
 **Already listed?** The estimator has an optional "Already renting it out?" box. A pasted listing link says "Already listed on Airbnb"; with no link it says "Not detected", never "not listed", because searching an address cannot tell (sites hide it). The link is read in the page and not opened.
 
+**Worth adding.** For Los Angeles County houses and condos with a known number of bedrooms, the earnings page shows what amenities such as a hot tub or pool go with in comparable listings (free Inside Airbnb data), as ranges, with the source and what the figures leave out. See [`docs/optimizer.md`](docs/optimizer.md).
+
 **Set up after adding.** Adding a property asks only for the address. Then a "Set up" card walks through: connect the sites already used (Airbnb first), add photos (labelled by you, or suggested by Claude once the `photo-tag` function is deployed), and choose where else to list. See [`docs/photos.md`](docs/photos.md).
 
 ## Shared logic (`core/`)
@@ -60,6 +62,7 @@ Plain JavaScript with no dependencies, used by the estimator and tests (and mean
 
 - `availability.js`: which bookings conflict (mirrors the database rules).
 - `geometry.js`: area and distance helpers for lots and roofs.
+- `airbnb-amenities.js`, `value-cards.js`: what an amenity goes with in comparable listings, and the "worth adding" cards.
 - `listing-status.js`: is it already listed, from a pasted link.
 - `opportunities.js`: which ways a property could earn, and what is still unknown.
 - `optimizer.js`: the best combination of opportunities (not a plain sum).

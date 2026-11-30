@@ -1053,6 +1053,7 @@ function earnHtml(view) {
     <div class="earn-columns">
       ${nextSteps ? `<section class="card earn-next" id="earn-next" aria-labelledby="h-next"><h2 id="h-next" tabindex="-1">What to do next</h2>${nextSteps}</section>` : ''}
       ${other || permits ? `<div class="earn-ideas">${other}${permits}</div>` : ''}
+      <section class="card earn-group" id="worth-adding" aria-labelledby="h-worth" hidden></section>
       ${controlsHtml()}
     </div>
     ${hostHandoffHtml(view)}
@@ -1107,6 +1108,7 @@ function renderEarn() {
   const drafts = [...els.earn.querySelectorAll('.earn-need input, .earn-seasonality input')].map((input) => [input.id, input.value]);
   S.view = view;
   els.earn.innerHTML = earnHtml(view);
+  fillWorthAdding(view);
   for (const [id, value] of drafts) {
     const input = document.getElementById(id);
     if (input) input.value = value;
@@ -1132,6 +1134,40 @@ function renderEarn() {
 // ---- the two views: one document, linked by the History API (#earn) ---------------------------------------------------
 const canEarn = () => S.phase === 'results' && Boolean(S.profile);
 const TITLE_PROPERTY = document.title;
+// "Worth adding": what amenities a host could add go with in comparable listings, from Inside Airbnb's free Los Angeles data
+// (core/value-cards.js). Loaded only when this page is shown. Los Angeles County addresses only, houses and condos with a known
+// number of bedrooms; anything else shows nothing rather than a guess. Nothing is sent anywhere: the table is a file on this site.
+const WORTH_KIND = { house: 'house', single_family: 'house', condo: 'unit' }; // the owner's words and the lookup's
+const WORTH_NO = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
+const WORTH_RANGE = (r) => (r.low === r.high ? WORTH_NO(r.estimate) : `${WORTH_NO(r.low)} to ${WORTH_NO(r.high)}`);
+async function fillWorthAdding(view) {
+  const slot = $('#worth-adding', els.earn);
+  if (!slot || S.path !== 'county') return;
+  const at = S.profile?.attributes ?? {};
+  const type = S.ownerType ?? (hasValue(at.property_type) ? at.property_type.value : null);
+  const kind = WORTH_KIND[type];
+  const beds = hasValue(at.bedrooms) ? Number(at.bedrooms.value) : NaN;
+  if (!kind || !Number.isFinite(beds) || beds < 0) return;
+  let cards;
+  try {
+    const [vc, d] = await Promise.all([import('../core/value-cards.js'), import('../core/data/feature-values-la.js')]);
+    cards = vc.valueCards({ kind, bedrooms: beds, has: hasValue(at.pool_present) && at.pool_present.value === true ? ['private_pool'] : [] }, d.FEATURE_VALUES_LA);
+  } catch { return; } // the table could not be loaded: the page is complete without it
+  if (!cards?.ok || !cards.cards.length || S.view !== view || !slot.isConnected) return;
+  const shown = cards.cards.slice(0, 5);
+  const src = cards.source;
+  const what = kind === 'house' ? 'houses' : 'condos and apartments';
+  slot.innerHTML = `<h2 id="h-worth">Worth adding</h2>
+    <p class="small muted">What comparable ${what} in ${esc(src.area)} with each amenity go with, next to ones without it, in the same neighbourhood and with the same bedrooms. Typical for ${beds}-bedroom ${kind === 'house' ? 'houses' : 'units'} here: about ${esc(WORTH_NO(cards.baseline.rate))} a night${cards.baseline.nights ? `, booked about ${esc(String(cards.baseline.nights))} nights a year` : ''}.</p>
+    <ul class="worth-list">${shown.map((c) => `<li class="worth-item" data-feature="${esc(c.key)}" data-clear="${c.clear}">
+      <div><strong>${esc(c.label)}</strong></div>
+      ${c.clear ? `<div>About <span data-range>${esc(WORTH_RANGE(c.perNight))}</span> more a night, <span data-range>${esc(WORTH_RANGE(c.perYear))}</span> a year at that many bookings.</div>`
+        : '<div>No clear difference in comparable listings, so no gain is counted.</div>'}
+      <div class="tiny muted">${c.comparedWith.with.toLocaleString('en-US')} listings with it, ${c.comparedWith.without.toLocaleString('en-US')} without.${c.extraNights && c.extraNights.estimate > 0 ? ` They are also modelled as booked about ${esc(String(c.extraNights.estimate))} more nights a year.` : ''}</div></li>`).join('')}</ul>
+    <p class="tiny muted" id="worth-source">These are what the amenity goes with, not proof it would earn that for you, and they leave out what it costs to buy, install and run. Rates are Airbnb asking prices and nights are Inside Airbnb's estimate from reviews, not bookings. Source: ${esc(src.name)}, ${esc(src.area)}, ${esc(src.snapshot)} (${esc(src.licence)}), <a href="https://insideairbnb.com/get-the-data/" rel="noopener noreferrer" target="_blank">insideairbnb.com</a>.</p>`;
+  slot.hidden = false;
+}
+
 function showEarn(push) {
   if (!canEarn()) return false;
   S.page = 'earn';
