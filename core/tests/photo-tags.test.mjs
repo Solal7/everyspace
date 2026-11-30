@@ -98,7 +98,7 @@ test('bestSpaceFor: the first space the label helps; nothing is guessed when non
 test('every amenity a photo can show is one the asking-rate table knows; every issue says what to do', () => {
   for (const id of PHOTO_FEATURE_IDS) { assert.ok(FEATURE_KEYS.includes(id), id); assert.ok(PHOTO_FEATURES[id].length > 2); }
   for (const id of PHOTO_ISSUE_IDS) { assert.ok(PHOTO_ISSUES[id].label && PHOTO_ISSUES[id].fix.length > 10, id); }
-  assert.deepEqual(PHOTO_ISSUE_IDS.filter((id) => !MODEL_ISSUE_IDS.includes(id)), ['small'], 'the page measures size itself');
+  assert.deepEqual(PHOTO_ISSUE_IDS.filter((id) => !MODEL_ISSUE_IDS.includes(id)), ['small', 'duplicate'], 'the page measures these itself');
 });
 
 test('normalizeTag keeps only known features and issues, once each, and none when the label is not known', () => {

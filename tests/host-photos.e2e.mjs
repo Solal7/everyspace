@@ -131,6 +131,56 @@ await scenario('a photo worth retaking says why and what to do; a small photo is
   assert.match(await page.locator('[data-ph=issue]').innerText(), /^Small photo\./);
 });
 
+// Pictures big enough for the page to measure, drawn in the browser: a sharp one, a second sharp one, the first made nearly black, and a smooth blur.
+async function pictures(page) {
+  const urls = await page.evaluate(() => {
+    const draw = (kind) => {
+      const c = document.createElement('canvas'); c.width = 1200; c.height = 900; const x = c.getContext('2d');
+      if (kind === 'blurry') { const g = x.createLinearGradient(0, 0, 1200, 900); g.addColorStop(0, '#89a'); g.addColorStop(1, '#cba'); x.fillStyle = g; x.fillRect(0, 0, 1200, 900); return c.toDataURL('image/png'); }
+      x.fillStyle = kind === 'sharp2' ? '#e8e0d0' : '#d0dde8'; x.fillRect(0, 0, 1200, 900);
+      for (let i = 0; i < 60; i++) { x.fillStyle = `hsl(${(i * (kind === 'sharp2' ? 97 : 47)) % 360} 60% ${30 + (i % 5) * 10}%)`; x.fillRect((i * (kind === 'sharp2' ? 211 : 137)) % 1100, (i * (kind === 'sharp2' ? 89 : 173)) % 800, 90, 60); }
+      if (kind === 'sharp2') { x.fillStyle = '#111'; x.fillRect(0, 0, 600, 450); }
+      if (kind === 'dark') { x.fillStyle = 'rgba(0,0,0,.93)'; x.fillRect(0, 0, 1200, 900); }
+      return c.toDataURL('image/png');
+    };
+    return Object.fromEntries(['sharp', 'sharp2', 'dark', 'blurry'].map((k) => [k, draw(k)]));
+  });
+  return Object.fromEntries(Object.entries(urls).map(([k, u]) => [k, (name) => ({ name, mimeType: 'image/png', buffer: Buffer.from(u.split(',')[1], 'base64') })]));
+}
+const issueTexts = (page) => page.evaluate(() => [...document.querySelectorAll('.ph-tile')].map((t) => t.querySelector('[data-ph=issue]')?.textContent ?? ''));
+
+await scenario('the page itself spots a dark photo and a blurry one, with labels switched off and nothing sent', async (page) => {
+  await open(page, 'ai=off');
+  const pic = await pictures(page);
+  await add(page, [pic.sharp('good.png'), pic.dark('night.png'), pic.blurry('soft.png')]); await settle(page, 3);
+  const t = await issueTexts(page);
+  assert.equal(t[0], '', 'a sharp, bright photo has nothing against it');
+  assert.match(t[1], /^Looks dark\. Retake it in daylight/);
+  assert.match(t[2], /^Looks blurry\. Hold the phone still/);
+});
+
+await scenario('the same shot twice is said so and sent once; a photo read before is not sent again after a reload', async (page) => {
+  await open(page);
+  const pic = await pictures(page);
+  await add(page, [pic.sharp('a.png'), pic.sharp('a-copy.png'), pic.sharp2('b.png')]); await settle(page, 3);
+  let calls = await page.evaluate(() => window.__classify);
+  assert.deepEqual(calls.map((c) => c.length), [2], 'three photos, two different shots: two sent');
+  assert.deepEqual(await badges(page), ['Suggested: Pool', 'Suggested: Pool', 'Suggested: Kitchen'], 'the copy takes the label of the shot it repeats');
+  const t = await issueTexts(page);
+  assert.equal(t[0], ''); assert.match(t[1], /Same shot as another photo\. Keep the better one/); assert.equal(t[2], '');
+  assert.deepEqual(await page.evaluate(() => [window.__store.info.sent, window.__store.info.reused]), [2, 1]);
+  await open(page); // a reload: photos are gone from the page, but what was read is remembered in this browser
+  await add(page, [pic.sharp2('b-again.png'), pic.sharp('a-again.png')]); await settle(page, 2);
+  calls = await page.evaluate(() => window.__classify);
+  assert.deepEqual(calls, [], 'nothing is sent the second time');
+  assert.deepEqual(await badges(page), ['Suggested: Kitchen', 'Suggested: Pool']);
+  await page.evaluate(() => localStorage.clear());
+  await open(page, 'ai=issues');
+  await add(page, [pic.blurry('soft.png')]); await settle(page, 1);
+  assert.doesNotMatch((await issueTexts(page))[0], /blurry/i, "once a model has looked, its word on dark and blurry replaces the page's");
+  assert.match((await issueTexts(page))[0], /Looks dark/);
+});
+
 await scenario('labels switched off: the host labels by hand and is told so plainly', async (page) => {
   await open(page, 'ai=off');
   await add(page, [png('a.png')]); await settle(page, 1);

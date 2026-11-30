@@ -61,6 +61,8 @@ test('a normal call: one tag per photo, in order, from the model, with the key o
   assert.equal(headers['x-api-key'], KEY);
   const sent = JSON.parse(String(seen[0].init.body));
   assert.equal(sent.model, 'claude-haiku-5-5');
+  assert.deepEqual(sent.output_config, { effort: 'low' }, 'low effort keeps the reasoning, and so the bill, small');
+  assert.ok(!('temperature' in sent) && !('thinking' in sent), 'nothing the current models reject');
   assert.equal(sent.messages[0].content.filter((c: { type: string }) => c.type === 'image').length, 2);
   assert.ok(!JSON.stringify(logs).includes(KEY) && !JSON.stringify(logs).includes(PIXELS) && !JSON.stringify(logs).includes('Blue pool'), 'no key, photo or caption in the log');
   assert.deepEqual(logs[0], { fn: 'photo-tag', status: 200, upstream: 200, photos: 2, input_tokens: 900, output_tokens: 80 });

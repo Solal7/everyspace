@@ -44,7 +44,8 @@ export const PHOTO_FEATURE_IDS = Object.freeze(Object.keys(PHOTO_FEATURES));
 
 /**
  * What can make a photo worth retaking, with what to do about it. These are Everyspace's own suggestions, not any site's rules.
- * `small` is measured in the page from the photo's size; the rest come from the model, or from nobody when labels are off.
+ * The page measures `small`, `duplicate`, and (cautiously) `dark` and `blurry` from the pixels, for free. When a model has looked
+ * at the photo its word on dark and blurry replaces the page's; the other three only a model can see.
  * @type {Readonly<Record<string, {label: string, fix: string}>>}
  */
 export const PHOTO_ISSUES = Object.freeze({
@@ -54,10 +55,13 @@ export const PHOTO_ISSUES = Object.freeze({
   people: { label: 'People are in it', fix: 'Retake it with nobody in the shot.' },
   private_details: { label: 'Shows something private', fix: 'A number plate, a house number, a screen or a document can be read. Crop it out or retake it.' },
   small: { label: 'Small photo', fix: 'It may look soft on a big screen. Use the original from your phone if you have it.' },
+  duplicate: { label: 'Same shot as another photo', fix: 'Keep the better one and remove the other.' },
 });
+/** Issues only the page can know (it measures them from the pixels: core/photo-measure.js). A model's answer never sets these. */
+export const PAGE_ISSUE_IDS = Object.freeze(['small', 'duplicate']);
 export const PHOTO_ISSUE_IDS = Object.freeze(Object.keys(PHOTO_ISSUES));
 /** The issues a model is asked about (the page measures the others itself). */
-export const MODEL_ISSUE_IDS = Object.freeze(PHOTO_ISSUE_IDS.filter((id) => id !== 'small'));
+export const MODEL_ISSUE_IDS = Object.freeze(PHOTO_ISSUE_IDS.filter((id) => !PAGE_ISSUE_IDS.includes(id)));
 /** A photo whose longer side is under this many pixels is marked small. */
 export const SMALL_SIDE_PX = 1024;
 
