@@ -345,6 +345,69 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
   .toast.done, .toast.done svg path { animation: none; }
   .toast.done svg path { stroke-dashoffset: 0; }
 }
+
+/* one way in to add a listing: a button in the header on wide screens, the raised middle button of the bottom bar on phones */
+.plus { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.addbtn { flex: none; min-height: 44px; }
+.addbtn i { display: inline-grid; place-items: center; }
+.addbtn .short { display: none; }
+@media (max-width: 800px) {
+  .tabs { grid-template-columns: repeat(6, minmax(0, 1fr)); } /* five tabs and, fourth along, the gap the Add button sits in */
+  .tabs button:nth-child(4) { grid-column: 5; }
+  .btn.addbtn { --bl: max(4px, env(safe-area-inset-left)); --br: max(4px, env(safe-area-inset-right));
+    position: fixed; z-index: 21; left: calc(var(--bl) + (100% - var(--bl) - var(--br)) / 2); width: calc((100% - var(--bl) - var(--br)) / 6); bottom: calc(4px + env(safe-area-inset-bottom));
+    flex-direction: column; justify-content: flex-end; gap: 2px; min-height: 66px; padding: 0 2px 5px; border: 0; border-radius: 12px; background: transparent; color: var(--accent); font-size: .6875rem; font-weight: 700; line-height: 1.2; filter: none; }
+  .addbtn i { width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 4px var(--surface), 0 4px 12px rgba(15, 23, 32, .22); }
+  .addbtn .plus { width: 22px; height: 22px; }
+  .addbtn .long { display: none; }
+  .addbtn .short { display: block; }
+}
+/* "What are you adding?": two large choices */
+.choices { display: grid; gap: 12px; }
+.choice { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); text-align: start; cursor: pointer; }
+.choice:hover { border-color: var(--accent-line); background: var(--accent-soft); }
+.choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.choice .thumb { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+.choice .thumb svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.choice b { display: block; font-size: 1rem; }
+.choice .small { display: block; }
+.choice-group { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
+.choice-group .choice { min-height: 56px; }
+.choice-head { display: flex; align-items: center; gap: 14px; }
+/* the kinds of space, as big choices */
+.kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 108px), 1fr)); gap: 8px; }
+.kind { position: relative; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; font-weight: 600; line-height: 1.25; cursor: pointer; }
+.kind input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.kind svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); }
+.kind:hover { border-color: var(--accent-line); }
+.kind:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.kind:has(input:checked) svg { color: var(--accent); }
+.kind:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+[data-inside][hidden] { display: none; }
+/* one editor for a listing: basics, details, where it is listed */
+.editor { display: grid; gap: 14px; }
+.epart { min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.epart > h3 { margin-bottom: 4px; }
+.epart > h3 + p { margin: 0 0 12px; }
+.savebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.saved { margin: 0; font-size: 13px; font-weight: 600; color: var(--ok); }
+.saved.bad { color: var(--bad); }
+.saved.wait { color: var(--muted); }
+.pastebox { padding: 12px; border-radius: 10px; background: var(--surface-2); }
+.esite + .esite { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.esite .copy input { font-family: inherit; font-size: 14px; }
+.esite .copy { flex-wrap: wrap; }
+.esite .copy input { flex: 1 1 12rem; }
+.lhead { margin-top: 2px; font-weight: 600; color: var(--ink); }
+.lprice { font-size: 13px; color: var(--ink-2); }
+/* after adding: where each new listing could go */
+.where { margin: 0 0 6px; border-color: var(--accent-line); }
+.where > p { margin: 4px 0 0; }
+.where-item { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.where-sites { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; padding: 0; list-style: none; }
+.where-sites li { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; max-width: 100%; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 13px; }
+.where-sites li span.note { color: var(--muted); font-size: 12px; }
+.place, .lcard, .where { scroll-margin-top: 4.5rem; }
 </style>
 <link rel="stylesheet" href="./add-property.css">
 </head>
@@ -500,7 +563,8 @@ const must = ({ data, error }) => { if (error) throw fail(error); return data; }
 
 // ------------------------------------------------------------------ state
 const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] },
-  resFilter: null, calSpace: null, calMonth: null }; // which reservations Today lists, and the listing and month the calendar shows
+  resFilter: null, calSpace: null, calMonth: null, // which reservations Today lists, and the listing and month the calendar shows
+  justAdded: [] }; // the spaces added a moment ago, for the "Where to list it" card on Listings
 const RESERVATION_LIMIT = 1000;
 
 // ------------------------------------------------------------------ helper modules, loaded on first use (the page works without them)
@@ -594,7 +658,7 @@ const STATE_ZONE = { CA: 0, WA: 0, OR: 0, NV: 0, MT: 1, WY: 1, UT: 1, CO: 1, NM:
 const zoneForState = (st) => TIME_ZONES[STATE_ZONE[st] ?? (/^[A-Z]{2}$/.test(st ?? '') ? 4 : 0)][0];
 const notify = (text, ok = false) => { S.notice = text ? { text, ok } : null; };
 function showAuth() { $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
-const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null });
+const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [] });
 const tzOf = (spaceId) => validTz(S.properties.find((p) => p.id === S.spaces.find((s) => s.id === spaceId)?.property_id)?.timezone ?? 'America/Los_Angeles');
 const spaceTitle = (id) => S.spaces.find((s) => s.id === id)?.title ?? 'Space';
 function descendants(spaceId) { const out = new Set(); let grew = true; while (grew) { grew = false; for (const s of S.spaces) if ((s.parent_space_id === spaceId || out.has(s.parent_space_id)) && !out.has(s.id)) { out.add(s.id); grew = true; } } return out; }
@@ -640,6 +704,9 @@ const authHeader = `<header class="top"><div class="wrap">${brand}<nav class="to
 const TABS = [['today', 'Today'], ['calendar', 'Calendar'], ['places', 'Listings'], ['requests', 'Requests'], ['earnings', 'Earnings']];
 // Small line drawings, made for this page. The tab ones show only in the phone's bottom bar.
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
+const PLUS = '<svg class="plus" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>';
+// The one way in to adding anything. `from` says where the button sits, so the keyboard focus can be put back on the same one.
+const addButton = (from, cls = 'btn primary') => `<button class="${cls}" data-act="addlisting" data-from="${from}">${PLUS}Add listing</button>`;
 const TAB_ICONS = {
   today: 'M3 18h18M7 18a5 5 0 0 1 10 0M12 6v3M5.3 9.3l2 2M18.7 9.3l-2 2',
   calendar: 'M5 6h14v14H5zM5 10.5h14M9 4v4M15 4v4M9 14.5h2M13 14.5h2',
@@ -672,11 +739,13 @@ function render() {
     <header class="top"><div class="wrap">
       ${brand}
       <nav class="tabs" aria-label="Sections">${TABS.map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${icon(TAB_ICONS[k])}<span>${label}</span>${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
+      <button class="btn primary addbtn" data-act="addlisting" data-from="top" aria-label="Add listing"><i aria-hidden="true">${PLUS}</i><span class="long">Add listing</span><span class="short">Add</span></button>
       <div class="who">${ESTIMATE_LINK}<span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-act="signout">Sign out</button></div>
     </div></header>
     <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
   enhanceAddress();
   inlinePanel();
+  refocus();
 }
 
 function statusView() {
@@ -726,7 +795,7 @@ function authView() {
 
 // Every setup check that applies to this account, done or not. The same checks as before: only the ones not done are listed.
 function setupSteps() {
-  const steps = [{ done: S.properties.length > 0, msg: 'Add your first place to get started.', go: 'places' }];
+  const steps = [{ done: S.properties.length > 0, msg: 'Add your first place to get started.', go: 'places', add: true }];
   for (const sp of S.spaces) {
     const ls = S.listings.filter((l) => l.space_id === sp.id && liveListing(l));
     steps.push({ done: ls.length > 0, msg: `“${sp.title}”: add the sites it's listed on.`, go: 'places', space: sp.id });
@@ -776,7 +845,7 @@ function reservationsHtml() {
   const chosen = RES_GROUPS.some(([k]) => k === S.resFilter) ? S.resFilter : (RES_GROUPS.find(([k]) => g[k].length)?.[0] ?? RES_GROUPS[0][0]);
   const rows = g[chosen]; const [, , none] = RES_GROUPS.find(([k]) => k === chosen);
   const nothing = RES_GROUPS.every(([k]) => !g[k].length);
-  const body = !rows.length ? `<div class="blank" data-res-empty>${nothing ? `${ART.reservations}<b>No reservations yet</b>` : ''}<p>${none}</p></div>`
+  const body = !rows.length ? `<div class="blank" data-res-empty>${nothing ? `${ART.reservations}<b>No reservations yet</b>` : ''}<p>${none}</p>${nothing && !S.spaces.length ? `<div class="small">Start by adding what you rent.</div><div style="margin-top:6px">${addButton('today')}</div>` : ''}</div>`
     : chosen === 'requests' ? `<div class="list">${rows.map(holdRow).join('')}</div>`
     : `<div class="rcards">${rows.slice(0, RES_SHOWN).map(resCard).join('')}</div>${rows.length > RES_SHOWN ? `<p class="small muted" data-res-more style="margin:10px 0 0">Showing the first ${RES_SHOWN} of ${rows.length.toLocaleString('en-US')}. The rest are on the <a href="#" data-tab="calendar">Calendar</a>.</p>` : ''}`;
   return `<div class="section-title"><h2>Your reservations</h2><div class="row"><a href="#" data-tab="requests" class="small">All requests</a><a href="#" data-tab="calendar" class="small">Calendar</a></div></div>
@@ -804,7 +873,7 @@ function todayView() {
     ${assistantHtml()}
     ${gaps.length ? `<div class="section-title"><h2>Finish setting up</h2><span class="small muted" data-setup-progress>${done} of ${steps.length} done</span></div>
       <div class="progress" role="progressbar" aria-label="Setup steps done" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${done}"><i style="width:${Math.round((done / steps.length) * 100)}%"></i></div>
-      <div class="list">${gaps.slice(0, 8).map((g) => `<div class="item"><span class="chip ${g.bad ? 'bad' : 'warn'}">${g.bad ? 'Fix' : 'To do'}</span><div class="grow small">${esc(g.msg)}</div><button class="btn sm" data-tab="places" ${g.space ? `data-space="${g.space}"` : ''}>Open</button></div>`).join('')}</div>` : ''}
+      <div class="list">${gaps.slice(0, 8).map((g) => `<div class="item"><span class="chip ${g.bad ? 'bad' : 'warn'}">${g.bad ? 'Fix' : 'To do'}</span><div class="grow small">${esc(g.msg)}</div>${g.add ? addButton('setup', 'btn sm primary') : `<button class="btn sm" data-tab="places" ${g.space ? `data-space="${g.space}"` : ''}>Open</button>`}</div>`).join('')}</div>` : ''}
     <p class="tiny muted" style="margin-top:22px">Times shown in ${esc(tzDefault.replace('_', ' '))} time.</p>`;
 }
 
@@ -957,7 +1026,7 @@ function monthView() {
 
 function calendarView() {
   const N = window.innerWidth < 760 ? 14 : 28;
-  if (!S.spaces.length) return `<div class="section-title"><h1>Calendar</h1></div><div class="blank">${ART.reservations}<p>Add a place and its spaces first.</p><div style="margin-top:8px"><button class="btn primary" data-tab="places">Go to Listings</button></div></div>`;
+  if (!S.spaces.length) return `<div class="section-title"><h1>Calendar</h1></div><div class="blank">${ART.reservations}<p>Add a place and its spaces first.</p><div class="row" style="margin-top:8px;justify-content:center">${addButton('calendar')}<button class="btn" data-tab="places">Go to Listings</button></div></div>`;
   const now = Date.now();
   const byProp = S.properties.map((p) => {
     const tz = validTz(p.timezone); const today = localDay(now, tz);
@@ -998,7 +1067,8 @@ function placesView() {
       ? "A place is an address. Tick what you rent there (the whole home, rooms, the pool, parking); next you'll add the sites each one is listed on."
       : 'A place is an address. Start with the address, then tick what you rent there (the whole home, rooms, the pool, parking) and add the sites it is listed on.'}</p></div></div>
       ${ADD.failed ? placeForm(S.pending ?? {}) : '<div class="add-slot" data-add-slot><p class="muted small" role="status" style="margin:0">Loading…</p></div>'}</div>`;
-  return `<div class="section-title"><div><h1>Listings</h1><p class="muted small" style="margin:4px 0 0">Connect each site's calendar both ways, and choose the one site that books instantly.</p></div><button class="btn primary" data-act="addplace">Add a place</button></div>
+  return `<div class="section-title"><div><h1>Listings</h1><p class="muted small" style="margin:4px 0 0">Connect each site's calendar both ways, and choose the one site that books instantly.</p></div><div class="row">${addButton('listings')}<button class="btn" data-act="addplace">Add a place</button></div></div>
+    ${whereHtml()}
     ${S.properties.map((p) => `<section class="place" id="place-${p.id}">
       <div class="place-head"><div><h2>${esc(p.title)}</h2><div class="small muted" data-place-address>${esc(fullAddress(p) || 'No address yet')}</div></div>
         <div class="place-actions"><button class="btn sm" data-act="addspace" data-id="${p.id}">Add a space</button><button class="btn sm" data-act="editplace" data-id="${p.id}">Edit</button>${p.address ? `<a class="btn sm" data-earn href="../estimate/#address=${encodeURIComponent(fullAddress(p))}">See what it could earn</a>` : ''}<button class="btn sm ghost danger" data-act="delplace" data-id="${p.id}">Remove</button></div></div>
@@ -1023,25 +1093,38 @@ function spaceCard(s) {
   const doors = doorsFor(s.id);
   const open = S.openSpace === s.id;
   const st = listingStatus(s);
+  const d = readDraft(s.id); const headline = clean(d.headline, 120); const price = priceLine(d);
   return `<div class="step lcard" id="space-${s.id}">
     <div class="thumb" aria-hidden="true">${icon(KIND_ICONS[s.category] ?? KIND_ICONS.other)}</div>
-    <div class="lbody"><h3>${esc(s.title)}</h3><div class="small muted">${esc(SPACE_TYPES[s.category] ?? s.category)}${parent ? ` · inside “${esc(parent.title)}”` : ''}${s.quantity > 1 ? ` · ${s.quantity} available` : ''}</div>
+    <div class="lbody"><h3>${esc(s.title)}</h3>${headline ? `<div class="lhead" data-card-headline>${esc(headline)}</div>` : ''}${price ? `<div class="lprice" data-card-price>${esc(price)}</div>` : ''}<div class="small muted">${esc(SPACE_TYPES[s.category] ?? s.category)}${parent ? ` · inside “${esc(parent.title)}”` : ''}${s.quantity > 1 ? ` · ${s.quantity} available` : ''}</div>
       <div class="lstatus" data-status="${st.key}">${esc(st.text)}${st.more ? `<span>${esc(st.more)}</span>` : ''}</div></div>
     <div class="row lacts">${doors.length ? `<span class="chip accent">Instant: ${doors.map((d) => siteName(d.channel)).join(', ')}</span>` : ls.length ? '<span class="chip">All request-to-book</span>' : ''}
-        <button class="btn sm" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm" data-act="listspace" data-id="${s.id}">Write a listing</button><button class="btn sm" data-act="editspace" data-id="${s.id}">Edit</button><button class="btn sm ghost danger" data-act="delspace" data-id="${s.id}">Remove</button></div>
-    <div class="lsites">${ls.length ? `<div class="list">${ls.map((l) => siteRow(s, l, open)).join('')}</div>` : '<p class="small muted" style="margin:0">Already listed somewhere? Use “Add a site”. Not listed yet? “Write a listing” prepares it for each site.</p>'}</div>
+        <button class="btn sm" data-act="editspace" data-id="${s.id}">Edit listing</button><button class="btn sm" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm ghost danger" data-act="delspace" data-id="${s.id}">Remove</button></div>
+    <div class="lsites">${ls.length ? `<div class="list">${ls.map((l) => siteRow(s, l, open)).join('')}</div>` : '<p class="small muted" style="margin:0">Already listed somewhere? Use “Add a site”. Not listed yet? “Edit listing” has its details and prepares it for each site.</p>'}</div>
   </div>`;
+}
+
+// How a site's calendar connection stands, as two chips: what Everyspace reads from it, and whether it reads Everyspace.
+function siteChips(s, l) {
+  const imp = S.imports.find((i) => i.space_id === s.id && i.channel === l.channel);
+  const feed = S.feeds.find((f) => f.space_id === s.id && f.for_channel === l.channel);
+  const status = !imp ? '<span class="chip warn">Link needed</span>' : imp.last_status === 'error' ? '<span class="chip bad">Can\'t read</span>' : imp.last_synced_at ? `<span class="chip ok">Synced ${ago(imp.last_synced_at)}</span>` : '<span class="chip">Not synced yet</span>';
+  const reading = feed?.last_fetched_at ? `<span class="chip ok">${siteName(l.channel)} reads Everyspace</span>` : '<span class="chip warn">Paste Everyspace link</span>';
+  return status + reading;
+}
+// The price a host typed for a listing, as one line ("$150 per month"), or '' when there is none.
+function priceLine(d) {
+  const dollars = Number(d?.price); const unit = PRICE_UNITS.find(([k]) => k === d?.unit);
+  return d?.price !== '' && d?.price != null && Number.isFinite(dollars) && dollars > 0 && unit ? `${money(Math.round(dollars * 100))} ${unit[1]}` : '';
 }
 
 function siteRow(s, l, openSpace) {
   const imp = S.imports.find((i) => i.space_id === s.id && i.channel === l.channel);
   const feed = S.feeds.find((f) => f.space_id === s.id && f.for_channel === l.channel);
   const h = helpFor(l.channel);
-  const status = !imp ? '<span class="chip warn">Link needed</span>' : imp.last_status === 'error' ? '<span class="chip bad">Can\'t read</span>' : imp.last_synced_at ? `<span class="chip ok">Synced ${ago(imp.last_synced_at)}</span>` : '<span class="chip">Not synced yet</span>';
-  const reading = feed?.last_fetched_at ? `<span class="chip ok">${siteName(l.channel)} reads Everyspace</span>` : '<span class="chip warn">Paste Everyspace link</span>';
   const key = `${s.id}:${l.channel}`;
   return `<div class="item" style="display:block">
-    <div class="row between"><div class="row"><span class="site" style="${siteVar(l.channel)}">${siteName(l.channel)}</span>${status}${reading}</div>
+    <div class="row between"><div class="row"><span class="site" style="${siteVar(l.channel)}">${siteName(l.channel)}</span>${siteChips(s, l)}</div>
       <div class="seg" role="group" aria-label="How ${esc(siteName(l.channel))} takes bookings">
         <button data-act="mode" data-id="${l.id}" data-mode="instant" aria-pressed="${l.booking_mode === 'instant'}">Instant Book</button>
         <button data-act="mode" data-id="${l.id}" data-mode="request" aria-pressed="${l.booking_mode === 'request'}">Request to book</button></div></div>
@@ -1285,27 +1368,107 @@ function enhanceAddress() {
     } });
   });
 }
+// ---- one editor for a listing. Three parts, each with its own Save: the basics (kept in the account), the details (kept in this
+// browser, the same draft the listing kit reads) and where it is listed (each site's web address, kept in the account).
 function editSpaceDialog(spaceId) {
   const s = S.spaces.find((x) => x.id === spaceId); if (!s) return;
-  openDialog(`<form method="dialog" data-form="editspace" data-id="${s.id}">
-    <div class="dh"><h2>Edit “${esc(s.title)}”</h2></div>
-    <div class="db stack"><div class="fields">
-      <label class="f">Name<input type="text" name="title" required maxlength="120" value="${esc(s.title)}"></label>
-      <label class="f">Type<select name="category">${Object.entries(SPACE_TYPES).map(([k, v]) => `<option value="${k}" ${k === s.category ? 'selected' : ''}>${v}</option>`).join('')}${SPACE_TYPES[s.category] ? '' : `<option value="${esc(s.category)}" selected>${esc(s.category)}</option>`}</select></label></div>
-      <label class="f">How many are there?<input type="number" name="quantity" min="1" max="500" value="${Number(s.quantity) || 1}"></label>
+  const d = readDraft(spaceId);
+  dlg().classList.add('wide');
+  openDialog(`<div class="dh"><h2 data-editor-title>Edit “${esc(s.title)}”</h2></div>
+    <div class="db editor" data-editor="${s.id}">
+      <form class="epart" method="dialog" data-form="editspace" data-id="${s.id}"><h3>Basics</h3><p class="small muted">The name, what kind of space it is and how many there are.</p>
+        <div class="stack"><div class="fields">
+          <label class="f">Name<input type="text" name="title" required maxlength="120" value="${esc(s.title)}"></label>
+          <label class="f">Kind<select name="category">${Object.entries(SPACE_TYPES).map(([k, v]) => `<option value="${k}" ${k === s.category ? 'selected' : ''}>${v}</option>`).join('')}${SPACE_TYPES[s.category] ? '' : `<option value="${esc(s.category)}" selected>${esc(s.category)}</option>`}</select></label>
+          <label class="f">How many are there?<input type="number" name="quantity" min="1" max="500" value="${Number(s.quantity) || 1}"></label></div>
+          <div class="savebar"><button class="btn primary" type="submit">Save basics</button><p class="saved" data-saved="basics" role="status"></p></div></div></form>
+      <form class="epart" data-form="details" data-space="${s.id}" novalidate><h3>Details</h3><p class="small muted">What a guest reads. Kept on this device for now.</p>
+        <div class="stack">
+          <div class="pastebox"><label class="f">Paste the text of a listing you already have<textarea data-paste maxlength="6000" style="min-height:4rem" placeholder="Paste the words here, not a link"></textarea></label>
+            <p class="tiny muted" style="margin:6px 0 0">The first line becomes the headline and the rest the description. A price written like “$120 per night” is picked up. Only empty boxes are filled, and Everyspace does not open other sites.</p>
+            <div class="savebar" style="margin-top:8px"><button class="btn sm" type="button" data-act="pastefill">Fill in the empty boxes</button><p class="saved" data-paste-msg role="status"></p></div></div>
+          <label class="f">Headline<input type="text" name="headline" maxlength="120" value="${esc(d.headline ?? '')}" placeholder="Dry, lockable garage storage"></label>
+          <label class="f">Description<textarea name="description" maxlength="4000" placeholder="What it is, how big, how to get in, what makes it good.">${esc(d.description ?? '')}</textarea></label>
+          <div class="fields"><label class="f">Price ($)<input type="number" name="price" min="0" step="0.01" inputmode="decimal" value="${esc(d.price ?? '')}"></label>
+            <label class="f">Charged<select name="unit">${PRICE_UNITS.map(([k, v]) => `<option value="${k}" ${k === (d.unit ?? defaultUnit(s.category)) ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
+          <label class="f">Good to know <span class="muted" style="font-weight:400">(one per line)</span><textarea name="rules" maxlength="1200" style="min-height:4rem">${esc(d.rules ?? '')}</textarea></label>
+          <label class="f">When it's available<input type="text" name="availability" maxlength="160" value="${esc(d.availability ?? '')}" placeholder="Any day, 8 am to 8 pm"></label>
+          <div class="savebar"><button class="btn primary" type="submit">Save details</button><p class="saved" data-saved="details" role="status"></p></div></div></form>
+      <section class="epart" aria-labelledby="editor-sites-h"><h3 id="editor-sites-h">Where it is listed</h3><p class="small muted">Each site this listing is on, and its web address there.</p>
+        <div data-editor-sites>${editorSites(s)}</div></section>
     </div>
-    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`);
+    <div class="df"><button class="btn" type="button" data-act="close">Close</button></div>`);
+}
+// The "Where it is listed" part of the editor. Redrawn by itself after a save or a removal, so what is typed in the other parts stays.
+function editorSites(s) {
+  const ls = S.listings.filter((l) => l.space_id === s.id);
+  const safe = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : ''); // only a plain https address is ever made into a link
+  return `${ls.length ? ls.map((l) => `<div class="esite" data-esite="${esc(l.id)}">
+      <div class="row"><span class="site" style="${siteVar(l.channel)}">${esc(siteName(l.channel))}</span>${siteChips(s, l)}</div>
+      <form class="copy" data-form="siteurl" data-id="${esc(l.id)}" novalidate style="margin-top:8px;align-items:flex-end">
+        <label class="f" style="flex:1 1 14rem;min-width:0">Listing web address<input type="url" name="url" maxlength="500" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(l.url ?? '')}"></label>
+        <button class="btn sm primary" type="submit" style="min-height:40px">Save address</button></form>
+      <p class="saved" data-saved="site-${esc(l.id)}" role="status" style="margin-top:6px"></p>
+      <div class="row" style="margin-top:6px">${safe(l.url) ? `<a class="btn sm" href="${esc(safe(l.url))}" target="_blank" rel="noopener noreferrer">Open it on ${esc(siteName(l.channel))}</a>` : ''}<button class="btn sm" type="button" data-act="opencal" data-id="${s.id}" data-channel="${esc(l.channel)}">Calendar connection</button><button class="btn sm ghost danger" type="button" data-act="delsite" data-id="${esc(l.id)}">Remove ${esc(siteName(l.channel))}</button></div>
+    </div>`).join('') : '<p class="small muted" style="margin:0">Not on any site yet.</p>'}
+    <div class="row" style="margin-top:14px"><button class="btn sm" type="button" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm" type="button" data-act="listspace" data-id="${s.id}">Prepare it for more sites</button></div>`;
+}
+const editorOpen = () => (dlg().open ? dlg().querySelector('[data-editor]') : null);
+function refreshEditorSites() {
+  const ed = editorOpen(); const s = ed && S.spaces.find((x) => x.id === ed.dataset.editor);
+  if (s) ed.querySelector('[data-editor-sites]').innerHTML = editorSites(s);
+}
+const savedNote = (name, text, tone = '') => { const m = dlg().querySelector(`[data-saved="${name}"]`); if (m) { m.className = `saved ${tone}`.trim(); m.textContent = text; } };
+// What the Details part holds right now, in the shape the draft is kept in.
+function detailsOf(f) {
+  const fd = new FormData(f); const v = (n) => String(fd.get(n) ?? '');
+  return { headline: v('headline').trim(), description: v('description'), price: v('price').trim(), unit: v('unit'), rules: v('rules'), availability: v('availability').trim() };
+}
+// Details are kept in this browser. Returns false when the browser would not keep them (a private window, storage switched off).
+function keepDetails(f) {
+  const id = f.dataset.space; const d = { ...readDraft(id), ...detailsOf(f) };
+  saveDraft(id, d);
+  const back = readDraft(id);
+  return ['headline', 'description', 'price', 'unit', 'rules', 'availability'].every((k) => (back[k] ?? '') === d[k]);
+}
+// ---- "Paste the text of a listing you already have". Three plain rules and nothing else; no link is ever opened.
+//   1. the first line that is not empty is the headline (cut to 120 characters at a word)
+//   2. the lines after it are the description
+//   3. the first amount written like $120 that is followed, within a few words, by per / a / an / each / "/" and hour, day, night, week or month is the price
+const PASTE_PRICE = /\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?(?![\d.,]*\d)\s*(?:(?:[A-Za-z]+\s+){0,3}?(?:per|a|an|each)\s+|\/\s*)(hour|day|night|week|month)\b/i;
+function readPastedListing(text) {
+  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').trim());
+  const first = lines.findIndex((l) => l);
+  if (first < 0) return { headline: '', description: '', price: '', unit: '' };
+  let headline = lines[first].replace(/\s+/g, ' ');
+  if (headline.length > 120) { const head = headline.slice(0, 120); const cut = /\s/.test(headline[120]) ? head : head.replace(/\s+\S*$/, ''); headline = (cut || head).replace(/[\s,;:.\-–—]+$/u, ''); }
+  const description = lines.slice(first + 1).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
+  const m = PASTE_PRICE.exec(lines.join('\n'));
+  return { headline, description, price: m ? m[1].replace(/,/g, '') + (m[2] ?? '') : '', unit: m ? m[3].toLowerCase() : '' };
+}
+function pasteFill() {
+  const f = dlg().querySelector('form[data-form="details"]'); const box = f?.querySelector('[data-paste]'); const msg = f?.querySelector('[data-paste-msg]'); if (!f || !box || !msg) return;
+  const say = (text, tone = '') => { msg.className = `saved ${tone}`.trim(); msg.textContent = text; };
+  const text = box.value;
+  if (!text.trim()) return say('Paste the text first.', 'bad');
+  if (/^(?:https?:\/\/|www\.)\S+$/i.test(text.trim())) return say('That is a link. Paste the words of the listing; Everyspace does not open other sites.', 'bad');
+  const got = readPastedListing(text); const el = f.elements; let filled = 0;
+  if (!el.headline.value.trim() && got.headline) { el.headline.value = got.headline; filled++; }
+  if (!el.description.value.trim() && got.description) { el.description.value = got.description; filled++; }
+  if (!el.price.value.trim() && got.price) { el.price.value = got.price; el.unit.value = got.unit; filled++; }
+  if (filled) { say('Filled in from your text. Check it.'); savedNote('details', 'Not saved yet.', 'wait'); }
+  else say('Nothing was filled in: those boxes already have something in them.', 'wait');
 }
 // ---- one listing, written once, prepared for each site. Everyspace does not post it: the host pastes it in on each site.
 const PRICE_UNITS = [['hour', 'per hour'], ['day', 'per day'], ['night', 'per night'], ['week', 'per week'], ['month', 'per month']];
-function listingDialog(spaceId) {
+function listingDialog(spaceId, tick = null) { // tick: sites to arrive ticked (from "Where to list it")
   const s = S.spaces.find((x) => x.id === spaceId); if (!s) return;
   if (!MODS.kit) { toast('This part is still loading. Try again in a moment.', true); loadMods(); return; }
   const have = S.listings.filter((l) => l.space_id === spaceId).map((l) => l.channel);
   const d = readDraft(spaceId);
   const suggested = MODS.kit.suggestSites(s.category, have).filter((c) => SITES[c]);
   const others = SITE_GROUPS.flatMap(([, cs]) => cs).filter((c) => !['direct', 'other'].includes(c) && !have.includes(c) && !suggested.includes(c));
-  const picked = new Set(Array.isArray(d.channels) ? d.channels.filter((c) => !have.includes(c)) : suggested.slice(0, 3));
+  const picked = new Set((Array.isArray(tick) && tick.length ? tick : Array.isArray(d.channels) ? d.channels : suggested.slice(0, 3)).filter((c) => !have.includes(c)));
   const box = (c) => `<label class="pick"><input type="checkbox" name="channel" value="${c}" ${picked.has(c) ? 'checked' : ''}> ${esc(SITES[c])}</label>`;
   const d2 = dlg(); d2.classList.add('wide');
   openDialog(`<div class="dh"><h2>Write a listing for “${esc(s.title)}”</h2>
@@ -1361,15 +1524,39 @@ function kitChanged() {
   if (out._html !== html) { const urls = Object.fromEntries([...out.querySelectorAll('[data-listing-url]')].map((i) => [i.dataset.listingUrl, i.value])); out.innerHTML = html; out._html = html; for (const i of out.querySelectorAll('[data-listing-url]')) if (urls[i.dataset.listingUrl]) i.value = urls[i.dataset.listingUrl]; }
 }
 const dlg = () => $('#dlg');
-function openDialog(html) { const d = dlg(); delete d.dataset.pending; d.innerHTML = html; if (!d.open) d.showModal(); d.querySelector('input, select, button')?.focus(); }
+// When a dialog closes, the keyboard focus goes back to the control that opened it. Most saves redraw the page, so that control is
+// found again by what it does (its data- attributes), for a few seconds after the close and only while nothing else holds the focus.
+const FOCUS = { opener: null, back: null, until: 0 };
+function keyOf(el) {
+  if (!el?.closest?.('#app')) return null;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const data = [...el.attributes].filter((a) => a.name.startsWith('data-'));
+  if (!data.some((a) => a.name === 'data-act' || a.name === 'data-tab')) return null;
+  return `${el.closest('header') ? 'header' : 'main'} ${el.tagName.toLowerCase()}${data.map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('')}`;
+}
+function refocus() {
+  if (!FOCUS.back || Date.now() > FOCUS.until || dlg().open) return;
+  const a = document.activeElement; if (a && a !== document.body && a.isConnected) return; // something else has the focus: leave it there
+  let el = null; try { el = $(`#app ${FOCUS.back}`) ?? (FOCUS.back.includes('data-act="addlisting"') ? $('#app [data-act="addlisting"]') : null); } catch { /* not a selector: nothing to go back to */ }
+  try { el?.focus({ preventScroll: true }); } catch { /* focus is a convenience */ }
+}
+function openDialog(html) { const d = dlg(); delete d.dataset.pending; if (!d.open) { FOCUS.opener = keyOf(document.activeElement); FOCUS.back = null; } d.innerHTML = html; if (!d.open) d.showModal(); d.querySelector('input, select, button')?.focus(); }
 function closeDialog() { dlg().close(); }
 // Closing the dialog ends the add panel in it. Closing the one that came from the estimator (Cancel or Escape) drops the handed-over address.
 $('#dlg').addEventListener('close', () => {
   dlg().classList.remove('wide');
   if (ADD.dialog) { try { ADD.dialog.handle.destroy(); } catch { /* already gone */ } ADD.dialog = null; }
   if (dlg().dataset.pending) { delete dlg().dataset.pending; clearPending(); }
+  FOCUS.back = FOCUS.opener; FOCUS.opener = null; FOCUS.until = Date.now() + 3000; refocus();
 });
-$('#dlg').addEventListener('input', (e) => { if (e.target.closest('form[data-form="listing"]')) kitChanged.soon(); });
+$('#dlg').addEventListener('paste', (e) => { if (e.target.matches?.('[data-paste]')) setTimeout(pasteFill, 0); }); // after the pasted text has landed in the box
+$('#dlg').addEventListener('input', (e) => {
+  if (e.target.closest('form[data-form="listing"]')) kitChanged.soon();
+  if (e.target.closest('form[data-form="details"]') && !e.target.matches('[data-paste]')) savedNote('details', 'Not saved yet.', 'wait');
+  if (e.target.closest('form[data-form="editspace"]')) savedNote('basics', '');
+  const row = e.target.closest('form[data-form="siteurl"]'); if (row) savedNote(`site-${row.dataset.id}`, '');
+  if (e.target.matches('form[data-form="space"] input[name="title"]')) delete e.target.dataset.auto; // the host named it: a change of kind leaves the name alone
+});
 kitChanged.soon = () => { clearTimeout(kitChanged.t); kitChanged.t = setTimeout(kitChanged, 120); };
 
 function newRequestDialog() {
@@ -1393,32 +1580,78 @@ function newRequestDialog() {
   dlg().dataset.kind = 'nights';
   dlg()._siteOpts = siteOpts;
 }
+// ---- "Add listing": the one way in. With no place yet it goes straight to the add-a-property panel; otherwise it asks which of the two.
+function addListing() {
+  if (!S.properties.length) return firstPlace();
+  const many = S.properties.length > 1;
+  const pick = (p, big) => `<button class="choice" type="button" data-act="addlisting-space" data-id="${p.id}">${big ? `<span class="thumb" aria-hidden="true">${icon(KIND_ICONS.private_room)}</span>` : ''}<span><b>${big ? 'A listing at a place you have' : esc(p.title)}</b><span class="small muted">${big ? `At ${esc(p.title)}: a room, the pool, parking or anything else you rent there` : esc(fullAddress(p) || 'No address yet')}</span></span></button>`;
+  openDialog(`<div class="dh"><h2>What are you adding?</h2></div>
+    <div class="db choices">
+      <button class="choice" type="button" data-act="addlisting-property"><span class="thumb" aria-hidden="true">${icon(KIND_ICONS.entire_home)}</span><span><b>A new property</b><span class="small muted">Type the address and Everyspace finds what's there</span></span></button>
+      ${many ? `<div class="choice-group" role="group" aria-labelledby="add-at-h"><div class="choice-head"><span class="choice thumb-only" style="display:contents"><span class="thumb" aria-hidden="true">${icon(KIND_ICONS.private_room)}</span></span><span><b id="add-at-h" style="display:block">A listing at a place you have</b><span class="small muted">A room, the pool, parking or anything else you rent there. Pick the place.</span></span></div>
+        ${S.properties.map((p) => pick(p, false)).join('')}</div>` : pick(S.properties[0], true)}
+    </div>
+    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+}
+// No place yet: the panel is already on the Listings tab (inlinePanel), so go there and put the caret in it.
+function firstPlace() {
+  S.tab = 'places'; render(); window.scrollTo(0, 0);
+  const go = () => { const slot = $('#app [data-add-slot]'); (slot?.querySelector('input[name=address]') ?? slot?.querySelector('input, button, select, textarea') ?? $('#place-address'))?.focus(); };
+  if (ADD.mods || ADD.failed) go(); else loadAddMods().then(() => setTimeout(go, 0));
+}
+// What you rent at a place you already have. The kind is picked from big choices, the name follows the kind until the host types
+// their own, and "inside the whole home?" is asked only for a room at a place that has a whole home.
 function addSpaceDialog(propertyId) {
-  const others = S.spaces.filter((s) => s.property_id === propertyId);
-  openDialog(`<form method="dialog" data-form="space" data-property="${propertyId}">
-    <div class="dh"><h2>Add a space</h2><p class="small muted" style="margin:4px 0 0">Anything you rent out at this place.</p></div>
-    <div class="db stack"><div class="fields">
-      <label class="f">Name<input type="text" name="title" placeholder="Whole house" required maxlength="120"></label>
-      <label class="f">Type<select name="category">${Object.entries(SPACE_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label></div>
-      ${others.length ? `<label class="f">Is it inside another space? <span class="muted" style="font-weight:400">(a room inside the whole home)</span><select name="parent"><option value="">No</option>${others.map((s) => `<option value="${s.id}">Inside “${esc(s.title)}”</option>`).join('')}</select></label>
-      <p class="tiny muted" style="margin:0">If it's inside, a booking of the whole home blocks it, and a booking of it blocks the whole home.</p>` : ''}
+  const p = S.properties.find((x) => x.id === propertyId); if (!p) return;
+  const homes = S.spaces.filter((x) => x.property_id === propertyId && ['entire_home', 'adu'].includes(x.category));
+  const first = S.spaces.some((x) => x.property_id === propertyId && x.category === 'entire_home') ? 'private_room' : 'entire_home';
+  const inside = first === 'private_room' && homes.length > 0;
+  openDialog(`<form method="dialog" data-form="space" data-property="${p.id}">
+    <div class="dh"><h2>Add a listing</h2><p class="small muted" style="margin:4px 0 0">At ${esc(p.title)}. Anything you rent out there.</p></div>
+    <div class="db stack">
+      <fieldset class="picks-set"><legend>What is it?</legend>
+        <div class="kinds">${Object.entries(SPACE_TYPES).map(([k, v]) => `<label class="kind"><input type="radio" name="category" value="${k}" ${k === first ? 'checked' : ''}>${icon(KIND_ICONS[k] ?? KIND_ICONS.other)}<span>${v}</span></label>`).join('')}</div></fieldset>
+      <label class="f">Name <span class="muted" style="font-weight:400">(you can change it)</span><input type="text" name="title" required maxlength="120" value="${esc(SPACE_TYPES[first])}" data-auto="1"></label>
+      <label class="f" data-inside ${inside ? '' : 'hidden'}>Is it inside the whole home?<select name="parent" ${inside ? '' : 'disabled'}>${homes.map((h) => `<option value="${h.id}">Yes, inside “${esc(h.title)}”</option>`).join('')}<option value="">No, it is separate</option></select>
+        <span class="tiny muted" style="display:block;margin-top:5px;font-weight:400">If it's inside, a booking of the whole home blocks it, and a booking of it blocks the whole home.</span></label>
       <label class="f">How many are there? <span class="muted" style="font-weight:400">(1 for a home; more for identical kayaks or parking spots)</span><input type="number" name="quantity" min="1" max="500" value="1"></label>
     </div>
-    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add space</button></div></form>`);
+    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add listing</button></div></form>`);
+  dlg().querySelector('input[name="category"]:checked')?.focus();
+}
+// ---- "Where to list it": shown on Listings for the spaces added a moment ago that are not on any site yet. Nothing here posts
+// anything: it names sites that suit each kind of space and leads to the two things a host can do next.
+const CAL_TAGS = { 'two-way': 'calendar links both ways', 'reads-site': 'Everyspace reads its calendar', 'site-reads': "it reads Everyspace's calendar", 'by-hand': 'no calendar link', unknown: 'calendar link not confirmed' };
+const calTag = (channel) => { try { return CAL_TAGS[MODS.caps?.connectLevel?.(channel)] ?? ''; } catch { return ''; } };
+const whereSites = (s) => { try { return MODS.kit.suggestSites(s.category, S.listings.filter((l) => l.space_id === s.id).map((l) => l.channel)).filter((c) => SITES[c]).slice(0, 3); } catch { return []; } };
+function whereRows() {
+  if (!MODS.kit) return []; // without the helper modules there is nothing to suggest from
+  return S.justAdded.map((id) => S.spaces.find((x) => x.id === id)).filter((x) => x && !S.listings.some((l) => l.space_id === x.id)).map((x) => ({ space: x, sites: whereSites(x) })).filter((r) => r.sites.length);
+}
+function whereHtml() {
+  const rows = whereRows(); if (!rows.length) return '';
+  return `<section class="card where" id="wherelist" aria-labelledby="where-h">
+    <div class="row between"><h2 id="where-h">Where to list it</h2><button class="btn sm" data-act="wheredismiss">Not now</button></div>
+    <p class="small muted">Everyspace prepares the listing for each site. You publish it there.</p>
+    ${rows.map(({ space, sites }) => `<div class="where-item" data-where="${space.id}"><b>${esc(space.title)}</b> <span class="small muted">${esc(SPACE_TYPES[space.category] ?? '')}</span>
+      <ul class="where-sites" aria-label="Sites that suit it">${sites.map((c) => `<li data-site="${c}"><span class="site" style="${siteVar(c)}">${esc(SITES[c])}</span>${calTag(c) ? `<span class="note">${esc(calTag(c))}</span>` : ''}</li>`).join('')}</ul>
+      <div class="row"><button class="btn sm primary" data-act="whereprep" data-id="${space.id}">Prepare the listing</button><button class="btn sm" data-act="whereadd" data-id="${space.id}">Already on one of these</button></div></div>`).join('')}
+  </section>`;
 }
 const capSentence = (channel) => { try { return MODS.caps?.connectSentence?.(channel) ?? ''; } catch { return ''; } };
 const firstNewSite = (have) => SITE_GROUPS.flatMap(([, cs]) => cs).find((c) => !have.has(c));
-function addSiteDialog(spaceId) {
+function addSiteDialog(spaceId, first = null) { // first: the site to arrive chosen (from "Where to list it")
   const have = new Set(S.listings.filter((l) => l.space_id === spaceId).map((l) => l.channel));
   const doors = doorsFor(spaceId);
+  const chosen = first && SITES[first] && !have.has(first) ? first : firstNewSite(have);
   openDialog(`<form method="dialog" data-form="site" data-space="${spaceId}">
     <div class="dh"><h2>Add a site for “${esc(spaceTitle(spaceId))}”</h2></div>
     <div class="db stack">
-      <label class="f">Site<select name="channel" required>${SITE_GROUPS.map(([g, cs]) => `<optgroup label="${g}">${cs.filter((c) => !have.has(c)).map((c) => `<option value="${c}">${SITES[c]}</option>`).join('')}</optgroup>`).join('')}</select></label>
+      <label class="f">Site<select name="channel" required>${SITE_GROUPS.map(([g, cs]) => `<optgroup label="${g}">${cs.filter((c) => !have.has(c)).map((c) => `<option value="${c}" ${c === chosen ? 'selected' : ''}>${SITES[c]}</option>`).join('')}</optgroup>`).join('')}</select></label>
       <fieldset style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0"><legend class="small" style="font-weight:600;padding:0 6px">Does this site confirm guests instantly?</legend>
         <label class="row small" style="margin-bottom:8px"><input type="radio" name="mode" value="request" checked> Request to book (you approve each one)</label>
         <label class="row small"><input type="radio" name="mode" value="instant" ${doors.length ? 'disabled' : ''}> Instant Book ${doors.length ? `<span class="muted">(already ${esc(siteName(doors[0].channel))}; only one site can)</span>` : ''}</label></fieldset>
-      <p class="small muted" id="siteCap" style="margin:0">${esc(capSentence(firstNewSite(have)))}</p>
+      <p class="small muted" id="siteCap" style="margin:0">${esc(capSentence(chosen))}</p>
       <p class="tiny muted" style="margin:0">Only one site per space can book instantly. Turn Instant Book off on the others in their settings, so Everyspace can check every request first.</p>
       <p class="small" id="siteMsg" role="alert" style="margin:0;color:var(--bad)"></p>
     </div>
