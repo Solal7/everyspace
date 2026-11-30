@@ -727,6 +727,36 @@ await scenario('earnings page: one button hands the property to the Host Console
   assert.equal(await page.getByRole('link', { name: 'Already renting? Manage your spaces in the Host Console' }).count(), 1, 'the footer link is still there, once');
 });
 
+await scenario('already renting it out: a pasted listing link says "Listed", needs no network, and travels to the Host Console in the link only', async (page, rec) => {
+  await page.goto(URL_PAGE);
+  assert.equal(await page.locator('#listing-status').isHidden(), true, 'nothing is said before anything is pasted');
+  const before = rec.mocked.length;
+  await page.fill('#listing-link', 'https://www.airbnb.com/rooms/123456789');
+  assert.match(await text(page, '#listing-status'), /^Already listed on Airbnb\./);
+  await page.fill('#listing-link', 'https://example.com/my-place');
+  assert.match(await text(page, '#listing-status'), /^We did not recognise that link/);
+  await page.fill('#listing-link', '');
+  assert.equal(await page.locator('#listing-status').isHidden(), true);
+  assert.equal(rec.mocked.length, before, 'reading a pasted link sends nothing');
+  await page.fill('#listing-link', 'https://www.airbnb.com/rooms/123456789');
+  await search(page, VENICE);
+  await page.waitForSelector('#facts');
+  await settled(page);
+  await toEarn(page);
+  assert.match(await text(page, '#listing-line'), /^Already listed on Airbnb\./);
+  const q = new URLSearchParams((await page.locator('#add-to-host').getAttribute('href')).split('#')[1]);
+  assert.equal(q.get('listing'), 'https://www.airbnb.com/rooms/123456789');
+});
+
+await scenario('already renting it out: with no link the earnings page says "Not detected" and sends no listing', async (page, rec) => {
+  await happy(page, rec);
+  await toEarn(page);
+  assert.match(await text(page, '#listing-line'), /^Not detected\./);
+  assert.doesNotMatch(await text(page, '#listing-line'), /not listed|unlisted/i, 'it never claims the place is unlisted');
+  const q = new URLSearchParams((await page.locator('#add-to-host').getAttribute('href')).split('#')[1]);
+  assert.equal(q.get('listing'), null);
+});
+
 // ---- the county path (first choice): Los Angeles County's public services, mocked from synthetic fixtures ----------------
 const PFX = path.join(ROOT, 'core/tests/fixtures/providers');
 const pfx = (n) => JSON.parse(fs.readFileSync(path.join(PFX, n), 'utf8'));
