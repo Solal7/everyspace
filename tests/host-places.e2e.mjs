@@ -160,14 +160,15 @@ async function wire(context, backend, seen) {
     seen.other.push(`${route.request().method()} ${u.href}`); return route.abort();
   });
 }
-function watch(page, errors) {
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+function watch(page, errors, expectedError = () => false) {
+  page.on('console', (m) => { if (m.type() === 'error' && !expectedError(m)) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e));
 }
 const hscroll = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const failures = []; const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) failures.push(msg); };
 // ======================================================================= end shared harness
 import { MAP_ADDRESS, PHOTO_REQUEST, mapScan, mockPhoto, tileValues, dragCorner, measuredOnPhoto, summarizeScanProfile } from './support/add-property-map.mjs';
+import { helpFor } from '../core/data/site-help.js';
 
 const now = Date.now(); const iso = (ms) => new Date(ms).toISOString();
 const empty = () => ({ profiles: [{ id: U, full_name: 'Test Host' }], properties: [], spaces: [], channel_listings: [], calendar_imports: [], calendar_feeds: [], reservations: [], booking_holds: [], booking_alerts: [], conflicts: [], earnings_ledger: [] });
@@ -211,12 +212,12 @@ const seen = { supabase: 0, other: [], blockCdn: false, county: [], lookup: null
   candidates: (street) => (street === CORBIN ? [{ address: `${CORBIN}, Los Angeles, CA, 91356`, score: 100, location: { x: -118.56, y: 34.17 } }, { address: `${CORBIN}, Tarzana, CA, 91356`, score: 100, location: { x: -118.56, y: 34.17 } }] : []) };
 const browser = await launchBrowser();
 const session = JSON.stringify({ access_token: 'mock-token', refresh_token: 'r', user: { id: U, email: EMAIL } });
-async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn = true, fake = true, photo = false } = {}) {
+async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn = true, fake = true, photo = false, expectedError } = {}) {
   const context = await browser.newContext({ viewport }); await wire(context, backend, seen);
   if (photo) await context.route(PHOTO_REQUEST, (route) => mockPhoto(route));
   if (fake) await context.addInitScript(FAKE_SCAN, photo ? mapScan() : null);
   if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', s); } catch {} }, session);
-  const page = await context.newPage(); watch(page, errors); return { context, page };
+  const page = await context.newPage(); watch(page, errors, expectedError); return { context, page };
 }
 const SHOTS = process.env.HOST_SHOTS; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `places-${name}.png`), fullPage: true }); };
@@ -700,6 +701,62 @@ try {
     await goPlaces(ph.page); await ph.page.click('#space-s1 [data-act=editspace]'); await ph.page.click('dialog[open] [data-act=listspace]'); await ph.page.waitForSelector('dialog[open] form[data-form=listing]');
     check(await ph.page.evaluate(() => { const d = document.querySelector('dialog').getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth; }) && await hscroll(ph.page) <= 0, 'phone: the listing dialog fits the screen');
     await ph.context.close();
+  }
+
+  // Calendar connection uses the verified guides for each direction.
+  {
+    const data = onePlace();
+    const channels = ['hipcamp', 'outdoorsy', 'craigslist', 'airbnb'];
+    data.channel_listings = channels.map((channel, i) => ({ id: 'help-l' + i, space_id: 's1', channel, status: 'live', booking_mode: 'request', url: null }));
+    data.calendar_feeds = channels.map((channel, i) => ({ id: 'help-f' + i, space_id: 's1', for_channel: channel, token: String(i).repeat(64), last_fetched_at: null }));
+    const panel = (page, channel) => page.locator('details[data-key="s1:' + channel + '"]');
+    const steps = (part) => part.locator('ol li').allTextContents();
+
+    const { context, page } = await open(new Backend(data), { viewport: { width: 390, height: 844 } });
+    await page.goto(PAGE);
+    await page.waitForSelector('.tabs');
+    await goPlaces(page);
+    const hipcamp = panel(page, 'hipcamp');
+    await hipcamp.locator('ol').first().waitFor();
+    const guide = helpFor('hipcamp');
+    const from = hipcamp.locator('.step').filter({ has: page.getByRole('heading', { name: 'Hipcamp → Everyspace' }) });
+    const to = hipcamp.locator('.step').filter({ has: page.getByRole('heading', { name: 'Everyspace → Hipcamp' }) });
+    assert.deepEqual(await steps(from), guide.exportSteps);
+    assert.deepEqual(await steps(to), guide.importSteps);
+    check(await from.getByRole('textbox', { name: 'Hipcamp calendar link' }).count() === 1
+      && await to.getByRole('textbox', { name: 'Everyspace calendar link for Hipcamp' }).count() === 1,
+    'Hipcamp shows its exact steps next to the matching calendar fields');
+    assert.deepEqual(await hipcamp.locator('.calendar-note').allTextContents(), [guide.notes.join(' ')]);
+    check(await hscroll(page) <= 0, 'the calendar steps and note fit at 390 px');
+
+    const outdoorsy = panel(page, 'outdoorsy');
+    const outdoorsyFrom = outdoorsy.locator('.step').filter({ has: page.getByRole('heading', { name: 'Outdoorsy → Everyspace' }) });
+    const outdoorsyTo = outdoorsy.locator('.step').filter({ has: page.getByRole('heading', { name: 'Everyspace → Outdoorsy' }) });
+    assert.deepEqual(await steps(outdoorsyFrom), helpFor('outdoorsy').exportSteps);
+    check(await outdoorsyTo.locator('ol').count() === 0 && !/look for “Import calendar”/.test(await outdoorsyTo.innerText()), 'an export-only guide offers the confirmed direction');
+
+    const craigslist = panel(page, 'craigslist');
+    check(/look for “Export calendar”/.test(await craigslist.innerText())
+      && /look for “Import calendar”/.test(await craigslist.innerText()) && await craigslist.locator('ol, .calendar-note').count() === 0,
+    'a site without an entry keeps the generic fallback');
+    await context.close();
+
+    const modulePath = '/everyspace/core/data/site-help.js';
+    const offline = await open(new Backend(data), { expectedError: (message) =>
+      message.location().url === base + modulePath || message.text().includes(base + modulePath) });
+    const failed = [];
+    offline.page.on('requestfailed', (request) => failed.push(new URL(request.url()).pathname));
+    await offline.context.route(base + modulePath, (route) => route.abort('failed'));
+    await offline.page.goto(PAGE);
+    await offline.page.waitForSelector('.tabs');
+    await offline.page.evaluate(() => loadMods());
+    await goPlaces(offline.page);
+    const airbnb = panel(offline.page, 'airbnb');
+    assert.deepEqual(failed, [modulePath]);
+    check(/Airbnb: Calendar → pick the listing/.test(await airbnb.innerText())
+      && /On that same Airbnb screen/.test(await airbnb.innerText()) && await airbnb.locator('ol, .calendar-note').count() === 0,
+    'the three-site table still supplies instructions when the module is missing');
+    await offline.context.close();
   }
 
   // ---------------------------------------------------------------- 9. the scan's ideas stay with the place
