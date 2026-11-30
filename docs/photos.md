@@ -33,7 +33,7 @@ Request shape and the `anthropic-version` value are copied from the assistant fu
 Free, in the browser, nothing sent (`core/photo-measure.js`, used by `host/photos.js`):
 - **Small**: the longer side is under 1,024 px.
 - **Dark**: average brightness under 50 of 255 and more than 60% of the picture nearly black.
-- **Blurry**: no part of the picture has crisp edges (variance of the Laplacian in 4 x 4 tiles, second most detailed tile under 12, measured on a 512 px copy).
+- **Blurry**: the second most detailed of 16 tiles scores under 150 for sharpness (variance of the Laplacian on a 512 px copy).
 - **Same shot twice**: an 8 x 8 brightness fingerprint within 4 bits of another photo's.
 - **Never sent twice**: a repeat of a shot borrows the first one's answer, and every answer is remembered in the browser by the photo's SHA-256, so adding the same photos again after a reload sends nothing.
 
@@ -41,11 +41,53 @@ Sent to the model (Claude Haiku 5.5, `effort: low`), because pixel arithmetic ca
 - what the photo shows (one of the fixed labels), a caption, the amenities plainly visible (`features`), and `cluttered`, `people`, `private_details`.
 - its own word on `dark` and `blurry`, which replaces the page's once it has looked.
 
-**How far to trust the page's checks.** The thresholds were set on two pictures (an aerial photo and a screenshot) made darker and blurrier on purpose: a blur of 4 px or more at 1,024 px is caught, 3 px or less is not; a picture at a quarter of its brightness is caught, at half it is not. No photo site is reachable from the build machine, so **they have not been checked against real hosts' photos**. They are cautious by design, and the wording is "Looks dark" / "Looks blurry" with the host deciding. A sharp photo of a plain, evenly lit wall could be called blurry.
+**How far to trust the page's checks.** “Looks dark” and “Looks blurry” are suggestions. The visual calibration below covers several kinds of property photos and shows the cases the checks missed.
 
 **Cost (an estimate, not a measurement).** Haiku 5.5 is $0.10 per million tokens in and $0.50 out (Anthropic's price list as of 2026-11-03). A photo shrunk to 1,024 px is on the order of 1,000 to 1,500 tokens in, and the answer plus a little reasoning a few hundred out: roughly $0.0002 to $0.0005 a photo, so about one cent for a 30-photo property and $5 to $15 per 1,000 properties. The first real call should log `input_tokens` and `output_tokens` (the function already does) to replace this estimate.
 
 **Why not a rule-based or on-device recogniser for "what is it".** Colour-and-shape rules work on StreetForge's aerial photos because every picture is the same straight-down view; a host's photos are any room from any angle. A neural model running in the browser would cost nothing per photo, but means a download on the order of 100 MB to the host's phone and a third-party library and model files, and its accuracy could not be measured here. At about a cent a property it is not worth it.
+
+## Real-photo calibration (2026-11-30)
+
+I judged 52 licensed property photographs by eye before reading any scores. The sample includes rooms, yards, pools, garages and driveways from Wikimedia Commons and Creative Commons Flickr photos indexed by Openverse. The same published images went through `shrinkInBrowser` in native Safari 18.6 and Firefox 161.0 on macOS. The study used the page's 512 px measurement copy and kept the images and source list outside the repo. A night shot counted as readable if the main property feature was still clear.
+
+Each measurement shows **min / median / max**. Brightness is on a 0–255 scale. Dark share is the percent of pixels below 40.
+
+| Browser | By-eye group | Count | Brightness | Dark share (%) | Sharpness |
+| --- | --- | ---: | --- | --- | --- |
+| Safari | Sharp, textured | 19 | 74.98 / 112.73 / 201.89 | 0.01 / 15.69 / 41.44 | 812.53 / 7798.64 / 30677.76 |
+| Firefox | Sharp, textured | 19 | 74.51 / 112.63 / 201.73 | 0.01 / 15.45 / 42.06 | 813.09 / 7710.37 / 27312.25 |
+| Safari | Plain wall or empty room | 9 | 111.05 / 141.01 / 237.73 | 0.00 / 1.22 / 26.40 | 181.02 / 400.29 / 4962.70 |
+| Firefox | Plain wall or empty room | 9 | 111.03 / 140.94 / 237.72 | 0.00 / 1.23 / 26.40 | 181.33 / 400.43 / 4965.56 |
+| Safari | Night or dim, readable | 8 | 37.88 / 52.85 / 121.54 | 15.95 / 50.74 / 65.05 | 387.06 / 3613.42 / 9815.08 |
+| Firefox | Night or dim, readable | 8 | 45.72 / 52.81 / 121.44 | 15.95 / 50.43 / 65.16 | 386.31 / 3963.71 / 9048.78 |
+| Safari | Too dark by eye | 7 | 11.30 / 34.55 / 64.12 | 52.83 / 81.11 / 92.04 | 337.30 / 1494.75 / 4668.94 |
+| Firefox | Too dark by eye | 7 | 11.24 / 34.53 / 64.12 | 52.83 / 81.18 / 92.03 | 301.75 / 1371.48 / 4222.33 |
+| Safari | Visibly blurry | 9 | 90.26 / 126.64 / 158.19 | 0.23 / 3.35 / 22.53 | 37.74 / 569.09 / 1452.45 |
+| Firefox | Visibly blurry | 9 | 90.22 / 126.60 / 158.13 | 0.23 / 3.35 / 22.56 | 37.93 / 569.91 / 1397.51 |
+
+The browsers agreed on the flags for **52 of 52 photos**, at both cutoffs. Across browsers the same photo could differ by up to 7.85 brightness points, 7.88 percentage points of dark share, or 4,096.18 sharpness units. **Zero of nine** plain-wall or empty-room photos were called blurry at either cutoff.
+
+I raised `BLURRY_BELOW` from **12 to 150**. P45, P46, P49 and P51 were visibly blurry and scored 37.74–134.92 across both browsers. P22, the sharp blue-door stair wall, had the lowest score among the sharp controls at 181.02. P23, the empty white studio, was next at 199.89. At 150, both browsers flagged four of nine visibly blurry photos, up from zero, with no new false flags in this sample. The other five blurry scores overlap the sharp controls. The second most detailed tile can come from a sharp foreground or a high-contrast edge even when the property is soft. The plain-wall examples have visible boundaries or surface detail.
+
+`DARK_MEAN` stays at **50** and `DARK_SHARE` at **60%**. P31's floodlit facade was readable by eye, yet it scored darker by both measures than P37 and P39, which hid useful property detail. A cutoff that catches P37 and P39 also catches P31.
+
+These are all the photos whose original flag differed from the visual review. Safari and Firefox gave the same result in every row.
+
+| ID | Scene | Expected by eye | At 12 | At 150 |
+| --- | --- | --- | --- | --- |
+| P31 | Readable floodlit night facade | None | Dark | Dark |
+| P37 | Nearly black yard with smeared holiday lights | Dark | None | None |
+| P39 | Moonlit house and lot in deep shadow | Dark | None | None |
+| P44 | Out-of-focus house behind a sharp stone foreground | Blurry | None | None |
+| P45 | House and surroundings smeared by camera motion | Blurry | None | Blurry |
+| P46 | Bright room with sweeping motion streaks | Blurry | None | Blurry |
+| P47 | Living room with soft fireplace and furniture detail | Blurry | None | None |
+| P48 | Billiards room with doubled edges | Blurry | None | None |
+| P49 | Sofa and windows smeared by motion | Blurry | None | Blurry |
+| P50 | Interior with smeared furniture and blown-out windows | Blurry | None | None |
+| P51 | Soft garden path and plants | Blurry | None | Blurry |
+| P52 | Pool lanes and gallery doubled by camera movement | Blurry | None | None |
 
 ## Not done yet (needs the owner's go-ahead)
 - **Photos are not saved.** They live in the page until reload (`PHOTO_CLOUD = false` in `host/index.html`). Saving needs a private Storage bucket plus `label`, `label_source`, `confidence`, `caption` columns on `property_photos` (a new migration, applied to production only with approval).
