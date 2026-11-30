@@ -11,7 +11,10 @@ import { PHOTO_LABELS, PHOTO_LABEL_IDS, PHOTO_ISSUES, PHOTO_ISSUE_IDS, PAGE_ISSU
 export const MAX_PHOTOS = 30;
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const BATCH = 6;
-const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const HEIF_TYPES = ['image/heic', 'image/heif'];
+const TYPES = ['image/jpeg', 'image/png', 'image/webp', ...HEIF_TYPES];
+const ACCEPT = [...TYPES, '.heic', '.heif'].join(',');
+const formatRefusal = (file) => `${file.name}: use a JPEG, PNG or WebP photo`;
 
 /**
  * A shrunk copy of a photo for the model: longest side 1024 px, JPEG. Runs in the browser.
@@ -102,7 +105,7 @@ export function createPhotoStore(deps) {
       space_id: cur.space_id ?? (sure ? bestSpaceFor(t.label, deps.spaces()) : null) });
   };
   const rawOf = (x) => ({ label: x.ai_label, confidence: x.ai_confidence, caption: x.caption, features: x.features, issues: x.issues });
-  let seq = 0;
+  let seq = 0, generation = 0;
   const notify = () => { for (const f of [...listeners]) f(); };
   const shrink = deps.shrink ?? shrinkInBrowser;
   const makeUrl = deps.makeUrl ?? ((f) => URL.createObjectURL(f));
@@ -111,9 +114,9 @@ export function createPhotoStore(deps) {
 
   async function read(batch) {
     const sent = []; /** @type {Array<{id: string, twin: string}>} */ const borrow = [];
-    for (const { id, file } of batch) {
+    for (const { id, file, prepared } of batch) {
       try {
-        const { media_type, data, width, height, measure } = await shrink(file);
+        const { media_type, data, width, height, measure } = prepared ?? await shrink(file);
         // What the page can tell by itself, for free and whether or not labels are switched on: size, darkness, focus, repeats.
         const m = measure ?? null;
         const twin = m ? items.find((x) => x.id !== id && sameShot(x.hash, m.hash)) : null;
@@ -156,14 +159,23 @@ export function createPhotoStore(deps) {
     /** @param {Iterable<File>} files @returns {Promise<{added: number, refused: string[]}>} */
     async addFiles(files) {
       const refused = [];
-      /** @type {Array<{id: string, file: Blob}>} */ const batch = [];
+      const current = generation;
+      /** @type {Array<{id: string, file: Blob, prepared?: Awaited<ReturnType<typeof shrink>>}>} */ const batch = [];
       for (const file of files) {
         if (items.length >= MAX_PHOTOS) { refused.push(`${file.name}: a place holds up to ${MAX_PHOTOS} photos`); continue; }
-        if (!TYPES.includes(file.type)) { refused.push(`${file.name}: use a JPEG, PNG or WebP photo`); continue; }
+        if (!TYPES.includes(file.type)) { refused.push(formatRefusal(file)); continue; }
         if (file.size > MAX_FILE_BYTES) { refused.push(`${file.name}: larger than 20 MB`); continue; }
+        let prepared;
+        if (HEIF_TYPES.includes(file.type)) {
+          // Check the browser's decoder before taking a slot. Reuse that JPEG for the batch.
+          try { prepared = await shrink(file); } catch { refused.push(formatRefusal(file)); }
+          if (current !== generation) return { added: 0, refused };
+          if (!prepared) continue;
+          if (items.length >= MAX_PHOTOS) { refused.push(`${file.name}: a place holds up to ${MAX_PHOTOS} photos`); continue; }
+        }
         const id = `ph${++seq}`;
         items = [...items, { id, name: String(file.name ?? 'photo').slice(0, 80), src: makeUrl(file), space_id: null, ai_label: null, ai_confidence: null, owner_label: null, caption: '', status: 'reading', features: [], issues: [], hash: null, pageIssues: [] }];
-        batch.push({ id, file });
+        batch.push({ id, file, prepared });
       }
       notify();
       const chunks = []; for (let i = 0; i < batch.length; i += BATCH) chunks.push(batch.slice(i, i + BATCH));
@@ -183,7 +195,7 @@ export function createPhotoStore(deps) {
       patch(id, { space_id: spaceId || null }); notify();
     },
     remove(id) { const cur = items.find((x) => x.id === id); if (cur) freeUrl(cur.src); items = items.filter((x) => x.id !== id); notify(); },
-    destroy() { for (const x of items) freeUrl(x.src); items = []; listeners.clear(); },
+    destroy() { generation++; for (const x of items) freeUrl(x.src); items = []; listeners.clear(); },
   };
 }
 
@@ -211,7 +223,7 @@ export function mountPhotos(root, store, deps) {
   const live = h('p', { class: 'ph-status', role: 'status', 'aria-live': 'polite' });
   const grid = h('ul', { class: 'ph-grid', 'aria-label': 'Your photos' });
   const advice = h('div', { class: 'ph-advice' });
-  const input = h('input', { type: 'file', class: 'ph-file', accept: TYPES.join(','), multiple: true, id: `ph-file-${Math.random().toString(36).slice(2, 8)}`, 'data-ph': 'file' });
+  const input = h('input', { type: 'file', class: 'ph-file', accept: ACCEPT, multiple: true, id: `ph-file-${Math.random().toString(36).slice(2, 8)}`, 'data-ph': 'file' });
   input.addEventListener('change', async () => {
     const files = [...(input.files ?? [])]; input.value = '';
     if (!files.length) return;

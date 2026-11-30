@@ -89,11 +89,16 @@ These are all the photos whose original flag differed from the visual review. Sa
 | P51 | Soft garden path and plants | Blurry | None | Blurry |
 | P52 | Pool lanes and gallery doubled by camera movement | Blurry | None | None |
 
+## iPhone photos
+
+The picker accepts `image/heic` and `image/heif`, including the `.heic` and `.heif` extensions Safari's picker needs. The browser tries `createImageBitmap` before the file takes a slot. If the decoder fails, the panel says “use a JPEG, PNG or WebP photo.” When decoding succeeds, the copy prepared for labels is still a JPEG with a longest side of at most 1,024 px.
+
+In native Safari 18.6 on macOS, I selected and saw the thumbnail for a 2,738 × 1,825 HEIC made locally from a licensed living-room photo. The browser produced a JPEG from it. Automated Firefox 155 and Chrome 158 refused the same HEIC with the format message. An iPhone was outside this check.
+
 ## Not done yet (needs the owner's go-ahead)
 - **Photos are not saved.** They live in the page until reload (`PHOTO_CLOUD = false` in `host/index.html`). Saving needs a private Storage bucket plus `label`, `label_source`, `confidence`, `caption` columns on `property_photos` (a new migration, applied to production only with approval).
 - **Listing on Swimply and other sites is still "prepare the listing, host posts it".** Everyspace posts nothing. The photos do not yet feed the listing kit.
 - Photos are sent to Claude when labels are on. The privacy line on the panel says so; the site's privacy policy should too.
-- `heic` photos (iPhone default) are refused: "use a JPEG, PNG or WebP photo".
 
 ## Tests
 `core/tests/{listing-status,setup-plan,photo-tags,setup-guide}.test.mjs`, `platform/tests/photo-tag.test.ts`, `tests/host-photos.e2e.mjs`, new scenarios in `tests/host-places.e2e.mjs` (the guide, end to end, with a mocked backend and a mocked photo function) and `tests/estimate.e2e.mjs` (the link field).
