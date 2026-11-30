@@ -85,6 +85,18 @@ Method: `core/driveway.js`. Evidence order: (a) a mapped driveway line (Overture
 
 Tally: right 3, partly right 5, missed 2, clear false positive on a lot with no visible driveway 0. DECISION RULE (>= 7 right or partly right, no clear false positive): MET, so detection is ON (`detectDriveway: false` switches it off). Confidence 0.3 (photo) / 0.4 (map+photo). Limits: canopy hides drives; a paved front yard looks the same as a driveway (warned when wider than 26 ft); shared driveways and drives mostly off the parcel are cut at the lot line.
 
+### Front yard, back yard, and driveway rule (worked example)
+**Rule (both `core/property-profile.js` and `core/measure.js`):**
+- `front_yard_sqft` = all open ground in front of the house, **including** the part of the driveway that lies there.
+- `back_yard_sqft` = all open ground behind the house, **including** any part of the driveway that lies behind the rear building line.
+- `yard_area_sqft` (total yard) = `front_yard_sqft + back_yard_sqft + side_yard_sqft` (unchanged).
+- `usable_front_yard_sqft` / `usable_back_yard_sqft` / `usable_yard_sqft` = the matching open ground **minus** the driveway and **minus** any remaining strips narrower than `minWidthFt` (10 ft default).
+
+**Worked example** (`50 x 100 ft` lot, `5,000 sq ft`; `30 x 40 ft` house at `x 5..35, y 20..60`; `10 x 20 ft` rear garage at `x 38..48, y 75..95`):
+- **No driveway:** `front_yard_sqft = 1,000`, `back_yard_sqft = 1,800`, `yard_area_sqft = 3,600`; `usable_front_yard_sqft ≈ 989` (1,000 minus 10 ft disc corner losses), `usable_back_yard_sqft ≈ 1,666` (the 2 ft strip east and 5 ft strip north of the rear garage are narrower than 10 ft).
+- **Driveway wholly in front (`12 x 20 ft = 240 sq ft` at `x 8..20, y 0..20`):** `front_yard_sqft` stays **1,000**, `back_yard_sqft` stays **1,800**, `yard_area_sqft` stays **3,600**. In `usable_front_yard_sqft`, the 240 sq ft driveway is excluded AND the remaining `8 x 20 ft` strip (`160 sq ft`) on the left is narrower than 10 ft so it drops out too, leaving `usable_front_yard_sqft ≈ 589`; `usable_back_yard_sqft` stays `≈ 1,666`.
+- **Driveway running past the house to the rear garage (`10 x 75 ft = 750 sq ft` at `x 38..48, y 0..75`):** `200 sq ft` lies in the front band, `400 sq ft` in the side band, and `150 sq ft` in the back band. `front_yard_sqft` stays **1,000**, `back_yard_sqft` stays **1,800**, `yard_area_sqft` stays **3,600**. `usable_front_yard_sqft` drops by ~200 sq ft (`≈ 789`) and `usable_back_yard_sqft` drops by ~150 sq ft (`≈ 1,516`).
+
 ## Building kinds
 `core/building-kind.js`: the main building is 'house' (product rule); others get a kind only from the data (Overture building `class`, OSM `building` tag: garage, shed, carport, house); LARIAC outlines say nothing, so in LA County they stay `null`. `fields.garage_present` is `estimated` only when a source maps a garage; `adu_present` stays unavailable (no source states it). `measureFromGeometry` takes `kind` on each building and returns per-building `{index, kind, areaSqft, minor}` (minor under 100 sq ft) and kind totals.
 

@@ -194,6 +194,9 @@ input:focus, select:focus, .btn:focus-visible, .tabs button:focus-visible, a:foc
 .empty { text-align: center; padding: 26px 16px; color: var(--muted); }
 details.more > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 13px; list-style: none; }
 details.more > summary::-webkit-details-marker { display: none; }
+.calendar-help { margin: 0 0 8px; padding-inline-start: 1.25rem; }
+.calendar-help li + li { margin-top: 2px; }
+.calendar-note { margin: 8px 0 0; }
 main a[data-tab] { display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; }
 .kpi { font-family: var(--display); font-size: 28px; font-weight: 700; }
 dialog { border: 1px solid var(--line); border-radius: var(--card-radius); padding: 0; background: var(--surface); color: var(--ink); width: min(560px, calc(100% - 32px)); box-shadow: 0 20px 60px rgba(0,0,0,.25); }
@@ -417,6 +420,7 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 .where-sites li span.note { color: var(--muted); font-size: 12px; }
 .place, .lcard, .where { scroll-margin-top: 4.5rem; }
 </style>
+<link rel="stylesheet" href="../estimate/lot-map.css">
 <link rel="stylesheet" href="./add-property.css">
 </head>
 <body>
@@ -576,13 +580,12 @@ const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [],
 const RESERVATION_LIMIT = 1000;
 
 // ------------------------------------------------------------------ helper modules, loaded on first use (the page works without them)
-// The assistant's suggestions (core/advisor.js), what each site's calendar can do (core/data/channel-capabilities.js) and the
-// listing kit (core/listing-kit.js) are plain modules shared with the tests. None of them talks to a network.
-const MODS = { advisor: null, caps: null, kit: null };
+// The assistant, calendar capabilities and steps, and listing kit are plain modules shared with the tests.
+const MODS = { advisor: null, caps: null, kit: null, siteHelp: null };
 let modsLoading = null;
 function loadMods() {
-  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js'].map((u) => import(u).catch(() => null)))
-    .then(([advisor, caps, kit]) => { Object.assign(MODS, { advisor, caps, kit }); if (S.user && S.ready && !dlg().open) render(); });
+  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js'].map((u) => import(u).catch(() => null)))
+    .then(([advisor, caps, kit, siteHelp]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp }); if (S.user && S.ready && !dlg().open) render(); });
   return modsLoading;
 }
 // Questions in the host's own words need the `assistant` server function and its key (docs/assistant.md). Until the owner
@@ -737,20 +740,26 @@ const ART = {
 };
 function render() {
   const app = $('#app');
-  noteInlineFocus(); // the add panel on the page is kept across this redraw (see inlinePanel)
   if (S.recovering && S.user) { showAuth(); return; } // a reset link must never be replaced by the dashboard
   if (!S.user) { dropInline(); if (dlg().open) dlg().close(); showAuth(); return; }
   if (!S.ready) { app.innerHTML = statusView(); return; }
   const alertCount = S.alerts.length + S.conflicts.length;
   const waiting = S.holds.filter((h) => h.status === 'holding' && Date.parse(h.expires_at) > Date.now()).length;
-  app.innerHTML = `
-    <header class="top"><div class="wrap">
+  const header = `<div class="wrap">
       ${brand}
       <nav class="tabs" aria-label="Sections">${TABS.map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${icon(TAB_ICONS[k])}<span>${label}</span>${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
       <button class="btn primary addbtn" data-act="addlisting" data-from="top" aria-label="Add listing"><i aria-hidden="true">${PLUS}</i><span class="long">Add listing</span><span class="short">Add</span></button>
       <div class="who">${ESTIMATE_LINK}<span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-act="signout">Sign out</button></div>
-    </div></header>
-    <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
+    </div>`;
+  const keepPanel = S.tab === 'places' && wantsInline() && ADD.inline?.root.isConnected && ADD.inline.key === (S.pending?.address ?? '');
+  if (keepPanel) {
+    // The first-place view is static around its panel. A redraw can update the
+    // header without disconnecting focused fields, map pointers or findings.
+    app.querySelector('header.top').innerHTML = header;
+  } else {
+    app.innerHTML = `<header class="top">${header}</header>
+      <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
+  }
   enhanceAddress();
   inlinePanel();
   refocus();
@@ -1126,10 +1135,16 @@ function priceLine(d) {
   return d?.price !== '' && d?.price != null && Number.isFinite(dollars) && dollars > 0 && unit ? `${money(Math.round(dollars * 100))} ${unit[1]}` : '';
 }
 
+function calendarHelpSteps(steps, fallback) {
+  if (!steps) return `<p class="small muted" style="margin:0 0 8px">${esc(fallback)}</p>`;
+  return steps.length ? `<ol class="calendar-help small muted">${steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>` : '';
+}
+
 function siteRow(s, l, openSpace) {
   const imp = S.imports.find((i) => i.space_id === s.id && i.channel === l.channel);
   const feed = S.feeds.find((f) => f.space_id === s.id && f.for_channel === l.channel);
-  const h = helpFor(l.channel);
+  const help = MODS.siteHelp?.helpFor?.(l.channel);
+  const fallback = helpFor(l.channel);
   const key = `${s.id}:${l.channel}`;
   return `<div class="item" style="display:block">
     <div class="row between"><div class="row"><span class="site" style="${siteVar(l.channel)}">${siteName(l.channel)}</span>${siteChips(s, l)}</div>
@@ -1137,11 +1152,13 @@ function siteRow(s, l, openSpace) {
         <button data-act="mode" data-id="${l.id}" data-mode="instant" aria-pressed="${l.booking_mode === 'instant'}">Instant Book</button>
         <button data-act="mode" data-id="${l.id}" data-mode="request" aria-pressed="${l.booking_mode === 'request'}">Request to book</button></div></div>
     <details class="more" style="margin-top:8px" ${openSpace || !imp || !feed?.last_fetched_at ? 'open' : ''} data-key="${esc(key)}"><summary>Calendar connection</summary>
+      ${help?.notes.length ? `<p class="calendar-note tiny muted">${esc(help.notes.join(' '))}</p>` : ''}
       <div class="steps" style="margin-top:10px">
-        <div class="step"><h4>${siteName(l.channel)} → Everyspace</h4><div class="small muted" style="margin-bottom:8px">${esc(h.out)}</div>
+        <div class="step"><h4>${siteName(l.channel)} → Everyspace</h4>${calendarHelpSteps(help?.exportSteps, fallback.out)}
           <form class="copy" data-form="import" data-space="${s.id}" data-channel="${l.channel}"><input type="url" name="url" placeholder="https://… (${esc(siteName(l.channel))} calendar link)" value="${esc(imp?.url ?? '')}" required aria-label="${esc(siteName(l.channel))} calendar link"><button class="btn sm primary" type="submit">${imp ? 'Save & sync' : 'Connect'}</button></form>
           ${imp?.last_status === 'error' ? `<div class="small" style="color:var(--bad);margin-top:6px">${esc(syncWords(imp.last_error))}</div>` : imp?.last_synced_at ? `<div class="tiny muted" style="margin-top:6px">Read ${imp.event_count ?? 0} dates · ${ago(imp.last_synced_at)}</div>` : ''}</div>
-        <div class="step"><h4>Everyspace → ${siteName(l.channel)}</h4><div class="small muted" style="margin-bottom:8px">${esc(h.in)} This link shows everything booked on your other sites as “Not available”, never guest names or prices.</div>
+        <div class="step"><h4>Everyspace → ${siteName(l.channel)}</h4>${calendarHelpSteps(help?.importSteps, fallback.in)}
+          <p class="small muted" style="margin:0 0 8px">This link shows everything booked on your other sites as “Not available”, never guest names or prices.</p>
           ${feed ? `<div class="copy"><input type="text" readonly value="${esc(feedUrl(feed.token))}" aria-label="Everyspace calendar link for ${esc(siteName(l.channel))}"><button class="btn sm" data-act="copy" data-text="${esc(feedUrl(feed.token))}">Copy</button></div>
             <div class="tiny muted" style="margin-top:6px">${feed.last_fetched_at ? `${siteName(l.channel)} last read it ${ago(feed.last_fetched_at)}` : `Waiting for ${siteName(l.channel)} to read it. Sites check every few hours.`}</div>` : `<button class="btn sm" data-act="makefeed" data-space="${s.id}" data-channel="${l.channel}">Create link</button>`}</div>
       </div>
@@ -1220,6 +1237,7 @@ function mountAdd(root, { pending = null, onCancel = null } = {}) {
   const m = ADD.mods;
   const handle = m.panel.mountAddProperty(root, {
     scan: (address, opts) => (scanSeam() ?? m.scan?.scanProperty)(address, opts),
+    summarizeScanProfile: m.scan?.summarizeScanProfile,
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
     prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [] } : null,
@@ -1247,27 +1265,18 @@ function addDialog(pending = null) {
     if (!pending) root.querySelector('input')?.focus();
   });
 }
-// The panel on the page (an account with no places yet). render() rebuilds the page, so the mounted element is kept and put back
-// into the new page: a scan in progress, what is ticked and what is pasted all stay. It is dropped once it is no longer wanted:
-// the account has a place, the host signed out, or the handed-over address it was opened for is gone.
+// This panel stays connected on the Listings tab and keeps its state on other tabs.
+function wantsInline() { return Boolean(S.user && S.ready && !S.recovering && !S.properties.length && !ADD.failed); }
 function dropInline() { if (!ADD.inline) return; try { ADD.inline.handle.destroy(); } catch { /* already gone */ } ADD.inline = null; }
-function noteInlineFocus() {
-  const p = ADD.inline; if (!p) return;
-  const a = document.activeElement;
-  p.focus = a && a !== p.root && p.root.contains(a) ? a : null; p.caret = null;
-  if (p.focus) { try { if (typeof a.selectionStart === 'number') p.caret = [a.selectionStart, a.selectionEnd]; } catch { /* not a text field */ } }
-}
 function inlinePanel() {
-  const want = Boolean(S.user && S.ready && !S.recovering && !S.properties.length && !ADD.failed);
+  const want = wantsInline();
   const key = S.pending?.address ?? '';
   if (ADD.inline && (!want || ADD.inline.key !== key)) dropInline();
   const slot = $('#app [data-add-slot]');
   if (!slot || !want) return; // on another tab a mounted panel waits for the host to come back
   const p = ADD.inline;
   if (p) {
-    slot.replaceChildren(p.root);
-    if (p.focus?.isConnected) { try { p.focus.focus({ preventScroll: true }); if (p.caret) p.focus.setSelectionRange(p.caret[0], p.caret[1]); } catch { /* focus is a convenience */ } }
-    p.focus = null;
+    if (p.root.parentElement !== slot) slot.replaceChildren(p.root);
     return;
   }
   if (!ADD.mods) { // first use: load, then come back here (or, if it cannot be loaded, redraw with the plain form)
@@ -1277,7 +1286,7 @@ function inlinePanel() {
   const pending = S.pending;
   const root = document.createElement('div');
   slot.replaceChildren(root);
-  ADD.inline = { root, key, handle: null, focus: null, caret: null };
+  ADD.inline = { root, key, handle: null };
   ADD.inline.handle = mountAdd(root, { pending, onCancel: pending ? () => { clearPending(); render(); } : null }); // with nothing handed over there is nothing to go back to, so no Cancel
 }
 // "Add property" was pressed. Saves the place, each space, and where each is already listed. Once the place itself is saved this
@@ -1541,7 +1550,7 @@ function kitChanged() {
 const dlg = () => $('#dlg');
 // When a dialog closes, the keyboard focus goes back to the control that opened it. Most saves redraw the page, so that control is
 // found again by what it does (its data- attributes), for a few seconds after the close and only while nothing else holds the focus.
-const FOCUS = { opener: null, back: null, until: 0 };
+const FOCUS = { trigger: null, opener: null, back: null, until: 0 };
 function keyOf(el) {
   if (!el?.closest?.('#app')) return null;
   if (el.id) return `#${CSS.escape(el.id)}`;
@@ -1555,7 +1564,21 @@ function refocus() {
   let el = null; try { el = $(`#app ${FOCUS.back}`) ?? (FOCUS.back.includes('data-act="addlisting"') ? $('#app [data-act="addlisting"]') : null); } catch { /* not a selector: nothing to go back to */ }
   try { el?.focus({ preventScroll: true }); } catch { /* focus is a convenience */ }
 }
-function openDialog(html) { const d = dlg(); delete d.dataset.pending; if (!d.open) { FOCUS.opener = keyOf(document.activeElement); FOCUS.back = null; } d.innerHTML = html; if (!d.open) d.showModal(); d.querySelector('input, select, button')?.focus(); }
+function openDialog(html) {
+  const d = dlg();
+  delete d.dataset.pending;
+  if (!d.open) {
+    // Safari does not focus buttons clicked with a pointer. Focus the actual
+    // invoker before showModal so the browser can restore it when the dialog closes.
+    const opener = FOCUS.trigger?.isConnected ? FOCUS.trigger : document.activeElement;
+    FOCUS.opener = keyOf(opener);
+    FOCUS.back = null;
+    if (FOCUS.opener && opener !== document.activeElement) opener.focus({ preventScroll: true });
+  }
+  d.innerHTML = html;
+  if (!d.open) d.showModal();
+  d.querySelector('input, select, button')?.focus();
+}
 function closeDialog() { dlg().close(); }
 // Closing the dialog ends the add panel in it. Closing the one that came from the estimator (Cancel or Escape) drops the handed-over address.
 $('#dlg').addEventListener('close', () => {
@@ -1702,6 +1725,8 @@ document.addEventListener('click', async (e) => {
     return;
   }
   const a = t.dataset.act;
+  FOCUS.trigger = t;
+  queueMicrotask(() => { if (FOCUS.trigger === t) FOCUS.trigger = null; });
   if (a === 'authmode') { e.preventDefault(); S.authMode = t.dataset.mode || (S.authMode === 'signup' ? 'signin' : 'signup'); notify(null); render(); }
   else if (a === 'signout') {
     e.preventDefault(); S.signingOut = true;

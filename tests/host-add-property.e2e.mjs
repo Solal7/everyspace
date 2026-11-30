@@ -1,5 +1,5 @@
 // "Add a property" e2e (host/add-property.js, mounted by tests/support/add-property.html with fake deps). Chromium via Playwright.
-// The scan is a fake inside the test page. Anything that leaves the local test server is ABORTED and recorded, and the run fails.
+// The test page supplies a synthetic scan. The estimator's photo request is mocked, and unexpected outside requests fail the run.
 // Run: node tests/host-add-property.e2e.mjs      (ADDPROP_SHOTS=<folder> also saves screenshots there)
 import http from 'node:http';
 import fs from 'node:fs';
@@ -7,6 +7,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser, browserName, tabKey } from './support/browser.mjs';
+import { MAP_ADDRESS, PHOTO_REQUEST, mapScan, mockPhoto, tileValues, dragCorner, measuredOnPhoto } from './support/add-property-map.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = process.env.ADDPROP_SHOTS || '';
@@ -29,17 +30,18 @@ const browser = await launchBrowser();
 const failures = [];
 let passed = 0;
 const allExternal = [];
-async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, colorScheme = 'light', reducedMotion = 'no-preference' } = {}) {
+async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, colorScheme = 'light', reducedMotion = 'no-preference', photo = null } = {}) {
   const ctx = await browser.newContext({ viewport, colorScheme, reducedMotion });
   const page = await ctx.newPage();
   page.setDefaultTimeout(10000);
-  const rec = { external: [], consoleErrors: [], pageErrors: [], local: [] };
+  const rec = { external: [], consoleErrors: [], pageErrors: [], local: [], photos: [] };
   page.on('console', (m) => { if (m.type() === 'error') rec.consoleErrors.push(m.text()); });
   page.on('pageerror', (e) => rec.pageErrors.push(String(e)));
   await ctx.route('**/*', (route) => {
     const url = route.request().url();
     if (url.startsWith(`${ORIGIN}/`)) { rec.local.push(url.slice(ORIGIN.length)); return route.continue(); }
     if (url.startsWith('data:')) return route.continue();
+    if (photo && PHOTO_REQUEST.test(url)) { rec.photos.push(url); return photo(route); }
     rec.external.push(url); allExternal.push(url);
     return route.abort('failed');
   });
@@ -167,7 +169,7 @@ await scenario('happy path: type, scan, ticks, tiles, ideas, links, and the exac
   await liveText(page, 'Found 6 things about your property.');
   assert.equal(await page.locator('[data-ap="where"] .ap-where-text').innerText(), '12 Oak St, Venice, CA 90291');
   assert.deepEqual(await page.locator('[data-ap="fact"]').evaluateAll((els) => els.map((li) => [li.querySelector('.ap-fact-label').textContent, li.querySelector('.ap-fact-text').textContent])), FACTS, 'tiles in the scan order');
-  assert.equal(await css(page, '[data-ap="fact"]', 'animationName'), 'ap-rise', 'tiles appear with a small rise');
+  assert.equal(await css(page, '[data-ap="fact"]', 'animationName'), 'none', 'the first findings appear without a staggered entrance');
   assert.equal(await page.locator('[data-ap="easy"] h3').innerText(), 'Easy to add');
   assert.deepEqual(await ideaCards(page.locator('[data-ap="easy"]')), [
     { name: 'Driveway parking', why: 'Your driveway fits two cars and is near the train.', range: 'about $1,200 to $3,457 a year', ticked: false },
@@ -242,6 +244,82 @@ await scenario('happy path: type, scan, ticks, tiles, ideas, links, and the exac
   await add.click({ force: true }).catch(() => {});
   assert.equal((await calls(page)).done.length, 1, 'added once');
 });
+
+let releasePhoto;
+const photoGate = new Promise((resolve) => { releasePhoto = resolve; });
+await scenario('editable photo: only the measurements changed by a driveway drag animate', async (page, rec) => {
+  await page.addInitScript(() => {
+    window.__tileAnimations = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      if (this.matches('[data-ap=fact]')) window.__tileAnimations.push(this.dataset.fact);
+      return animate.apply(this, args);
+    };
+  });
+  await open(page, 'case=map');
+  await scanFor(page, MAP_ADDRESS);
+  await headingIs(page, "Here's what we found");
+  const before = await tileValues(page);
+  await page.evaluate(() => {
+    window.__originalFindings = [...document.querySelectorAll('[data-ap=fact], [data-ap=idea]')];
+    window.__lateProgress({ key: 'late', label: 'A late result', done: false });
+  });
+  releasePhoto();
+  const map = page.locator('[data-ap=photo]');
+  await map.locator('.lm-img:not([hidden])').waitFor();
+  assert.equal(await map.getByRole('heading', { name: 'Check it on the photo' }).count(), 1);
+  assert.deepEqual(await tileValues(page), before, 'the photo and late progress leave the findings alone');
+  assert.deepEqual(await map.locator('.lm-img').evaluate((img) => [img.complete, img.naturalWidth > 0]), [true, true]);
+  assert.deepEqual(await page.locator('[data-ap=fact] .ap-fact-label').allTextContents(), mapScan().facts.map((f) => f.label));
+  await page.locator('[data-idea=backyard]').check();
+
+  await dragCorner(page, 'drv', 28, 35);
+  const measured = await measuredOnPhoto(page);
+  const expected = mapScan().facts.filter(({ key, value }) => Number.isFinite(measured[key]) && measured[key] !== value).map((f) => f.key);
+  const fmt = (n) => n.toLocaleString('en-US') + ' sq ft';
+  await page.waitForFunction((text) => document.querySelector('[data-fact=driveway_area_sqft] .ap-fact-text').textContent === text, fmt(measured.driveway_area_sqft));
+  const after = await tileValues(page);
+  const changed = Object.keys(before).filter((key) => after[key] !== before[key]);
+  assert.deepEqual(changed, expected);
+  assert.ok(changed.includes('driveway_area_sqft') && changed.includes('usable_yard_sqft'), changed.join(' '));
+  for (const key of changed) assert.equal(after[key], fmt(measured[key]), key);
+  assert.deepEqual(await page.evaluate(() => window.__tileAnimations), changed, 'only changed tiles animate');
+  assert.ok(await page.evaluate(() => window.__originalFindings.every((node, i) => node === document.querySelectorAll('[data-ap=fact], [data-ap=idea]')[i])), 'all surviving tiles and cards keep their nodes');
+  assert.equal(await page.locator('[data-idea=backyard]').isChecked(), true, 'the selected idea stays ticked');
+
+  await map.getByRole('button', { name: 'Reset this area' }).click();
+  await page.waitForFunction((text) => document.querySelector('[data-fact=driveway_area_sqft] .ap-fact-text').textContent === text, before.driveway_area_sqft);
+  assert.deepEqual(await tileValues(page), before, 'reset restores the looked-up values');
+  assert.equal(rec.photos.length, 1, 'editing and resetting reuse the same photo');
+}, { photo: async (route) => { await photoGate; return mockPhoto(route); } });
+
+await scenario('a missing photo leaves the corresponding findings and the Add property flow usable', async (page, rec) => {
+  await open(page, 'case=map');
+  await scanFor(page, MAP_ADDRESS);
+  await headingIs(page, "Here's what we found");
+  await page.locator('[data-ap=photo].lm[hidden] .lm-frame[data-photo-url] .lm-img:not([src])').waitFor({ state: 'attached' });
+  assert.equal(await page.getByRole('heading', { name: 'Check it on the photo' }).isVisible(), false);
+  assert.deepEqual(await tileValues(page), Object.fromEntries(mapScan().facts.map((f) => [f.key, f.text])));
+  await page.locator('[data-idea=backyard]').check();
+  await page.locator('[data-ap=add]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap=add]').textContent === 'Added');
+  assert.deepEqual((await calls(page)).done[0].spaces.map((space) => space.fromIdea), ['backyard']);
+  assert.equal(rec.photos.length, 1);
+}, { photo: (route) => mockPhoto(route, { missing: true }) });
+
+await scenario('the photo fits at 320 px in dark mode and measurement edits respect reduced motion', async (page) => {
+  await open(page, 'case=map');
+  await scanFor(page, MAP_ADDRESS);
+  const map = page.locator('[data-ap=photo]');
+  await map.locator('.lm-img:not([hidden])').waitFor();
+  assert.equal(await css(page, '[data-ap=photo] .lm-frame', 'backgroundColor'), 'rgb(27, 37, 46)');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  const before = await tileValues(page);
+  await dragCorner(page, 'drv', 20, 25);
+  await page.waitForFunction((text) => document.querySelector('[data-fact=driveway_area_sqft] .ap-fact-text').textContent !== text, before.driveway_area_sqft);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  assert.deepEqual(await page.locator('[data-ap=fact]').evaluateAll((nodes) => nodes.flatMap((node) => node.getAnimations()).length), 0);
+}, { viewport: { width: 320, height: 720 }, colorScheme: 'dark', reducedMotion: 'reduce', photo: mockPhoto });
 
 await scenario('pasted links: told apart by the host name alone, never fetched, and only the page files are requested', async (page, rec) => {
   await open(page, 'case=happy');
@@ -544,7 +622,7 @@ await scenario('change address, a picked suggestion, cancel and destroy', async 
   await page.waitForTimeout(700);
   assert.equal(await page.locator('#mount h2').innerText(), 'Where is it?', 'a scan that was left behind changes nothing');
   assert.equal(await address(page).evaluate((el) => el.selectionEnd - el.selectionStart), 27, 'the old address is selected, ready to be typed over');
-  await address(page).press('End');
+  await address(page).press('ArrowRight'); // collapse the selected address to the right, including on macOS
   await address(page).pressSequentially(' ');
   await address(page).press('Backspace');
   await address(page).press('Enter');
@@ -688,8 +766,9 @@ await scenario('keyboard only: the whole happy path without a pointer', async (p
   await page.keyboard.type('junk');
   await tabTo(page, 'select');
   assert.equal(await page.evaluate(() => document.activeElement.value), 'new:entire_home');
-  if (browserName === 'chromium') { // a closed select steps through its options with the arrow keys here; other engines open a native menu
-    await page.keyboard.press('ArrowUp');
+  if (browserName === 'chromium') {
+    // Type ahead to the same option. On macOS ArrowUp alone keeps the old selection.
+    for (const key of 'pool by') await page.keyboard.press(key === ' ' ? 'Space' : key);
     assert.equal(await page.evaluate(() => document.activeElement.value), 'idea:pool');
     assert.equal(await summary(page), '3 spaces and 2 sites will be added');
   }

@@ -271,10 +271,11 @@ test('LA fixture yields exactly the auto-evidenced set', () => {
   assert.ok(o.every((x) => x.basis !== 'existing'), 'estimated yard/pool never produce an existing-basis rv/court/etc.');
 });
 
-test('LA fixture: Census-style jurisdiction gives entire_home a real (restricted) status', () => {
+test('LA fixture: Census-style jurisdiction gives entire_home a real verified (restricted) status', () => {
   const eh = by(identifyOpportunities(laFixture(), { now: NOW }), 'entire_home');
   assert.equal(eh.feasibility.status, 'restricted');
-  assert.ok(eh.feasibility.confidence > 0 && eh.feasibility.confidence <= 0.3);
+  // CHANGED: City of LA home-sharing rules are now verified against LAMC § 12.22 A.32 / Ord. 188,796 (confidence > 0.3).
+  assert.ok(eh.feasibility.confidence > 0.3);
   const pool = by(identifyOpportunities(laFixture(), { now: NOW }), 'pool');
   assert.equal(pool.feasibility.status, 'unknown');
 });

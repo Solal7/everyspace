@@ -469,3 +469,59 @@ test('builder: driveway field and geometry.driveway; garage kind from the source
   const off = await buildPropertyProfile(Q, { registry: reg2(), fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard, detectDriveway: false });
   assert.equal(off.fields.driveway_area_sqft.tag, 'unavailable'); assert.equal(off.geometry.driveway, null); assert.ok(off.usable_yard_sqft > pj.usable_yard_sqft);
 });
+
+test('yard + driveway rule in both paths: front/back totals include driveway; usable front/back exclude it and narrow strips; total yard unchanged', async () => {
+  // Lot 50 x 100 ft (5,000 sq ft), house x 5..35 y 20..60 (1,200 sq ft), rear garage x 38..48 y 75..95 (200 sq ft).
+  // Front band (y 0..20) = 1,000 sq ft; back band (y 60..100 minus garage) = 1,800 sq ft; side band = 800 sq ft; total yard = 3,600 sq ft.
+  const runCase = async (paint, dvPoly) => {
+    const f = { ...baseP, id: 'f-foot', label: 'Fake outlines', kind: 'footprint', async lookup() { return { ok: true, buildings: [{ polygon: H50, areaSqft: footprintAreaSqft(H50) }, { polygon: GAR, areaSqft: footprintAreaSqft(GAR), buildingClass: 'garage' }] }; } };
+    const a = { ...baseP, id: 'f-aerial', label: 'Fake photo', kind: 'aerial', async lookup() { const im = synthImage(paint); return { ok: true, image: im, source: 'USDA NAIP (test)', date: im.date, attribution: 'x' }; } };
+    const reg = [recs(), f, street(), a].reduce((r, p) => r.register(p), createRegistry());
+    const pj = await buildPropertyProfile(Q, { registry: reg, fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard });
+    const sp = toSourcedProfile(pj).attributes;
+    const m = measureFromGeometry(pj.geometry, { now: NOW });
+    const mExplicit = measureFromGeometry({ parcel: L50, buildings: [{ polygon: H50, main: true }, { polygon: GAR }], streets: elm, streetName: 'ELM ST', ...(dvPoly ? { driveway: dvPoly } : {}) }, { now: NOW });
+    return { pj, sp, m, mExplicit };
+  };
+
+  // 1. No driveway
+  const none = await runCase(drivePaint({ strip: false }), null);
+  assert.equal(none.pj.driveway_area_sqft, null);
+  assert.equal(none.pj.front_yard_sqft, 1000);
+  assert.equal(none.pj.back_yard_sqft, 1800);
+  assert.equal(none.sp.yard_area_sqft.value, 3600);
+  near(none.pj.usable_front_yard_sqft, 989, 40, 'no driveway: usable front');
+  // Back band = 1,800 sq ft; 2 ft east strip (40) + 5 ft north strip (50) around garage are < 10 ft wide -> ~1,666 sq ft
+  near(none.pj.usable_back_yard_sqft, 1666, 40, 'no driveway: usable back');
+  assert.deepEqual([none.m.front_yard_sqft, none.m.back_yard_sqft, none.m.yard_area_sqft, none.m.usable_front_yard_sqft, none.m.usable_back_yard_sqft],
+    [none.pj.front_yard_sqft, none.pj.back_yard_sqft, none.sp.yard_area_sqft.value, none.pj.usable_front_yard_sqft, none.pj.usable_back_yard_sqft]);
+
+  // 2. Driveway wholly in front: 12 x 20 ft (x 8..20, y 0..20 = 240 sq ft), leaving an 8 ft (< 10 ft) strip on the left (160 sq ft)
+  const frontOnlyPaint = (x, y) => (x >= 8 && x <= 20 && y >= -20 && y <= 20 ? [150, 150, 150, 140] : [80, 130, 60, 200]);
+  const frontDv = await runCase(frontOnlyPaint, rect(8, 0, 20, 20));
+  near(frontDv.pj.driveway_area_sqft, 240, 60, 'front-only driveway');
+  assert.equal(frontDv.pj.front_yard_sqft, 1000, 'front_yard_sqft still includes the driveway');
+  assert.equal(frontDv.pj.back_yard_sqft, 1800, 'back_yard_sqft unchanged');
+  assert.equal(frontDv.sp.yard_area_sqft.value, 3600, 'total yard unchanged');
+  // usable_front drops both the 240 sq ft driveway and the 160 sq ft 8 ft strip beside it, leaving ~589 sq ft of the 30x20 east side
+  near(frontDv.pj.usable_front_yard_sqft, 589, 70, 'usable_front excludes driveway + narrow 8 ft strip');
+  assert.equal(frontDv.pj.usable_back_yard_sqft, none.pj.usable_back_yard_sqft, 'back usable unchanged by front-only driveway');
+  assert.equal(frontDv.mExplicit.front_yard_sqft, 1000);
+  near(frontDv.mExplicit.usable_front_yard_sqft, 589, 40, 'measureFromGeometry matches front-only rule');
+
+  // 3. Driveway runs past the house to the rear garage: x 38..48, y 0..75 (200 sq ft front, 400 sq ft side, 150 sq ft back)
+  const thruDv = await runCase(drivePaint(), rect(38, 0, 48, 75));
+  near(thruDv.pj.driveway_area_sqft, 750, 120, 'through driveway');
+  assert.equal(thruDv.pj.front_yard_sqft, 1000, 'front_yard_sqft includes the 200 sq ft front part');
+  assert.equal(thruDv.pj.back_yard_sqft, 1800, 'back_yard_sqft includes the 150 sq ft back part');
+  assert.equal(thruDv.sp.yard_area_sqft.value, 3600, 'total yard unchanged');
+  // Front (y 0..20): 200 sq ft driveway excluded -> ~789 sq ft usable; Back (y 60..100): 150 sq ft driveway excluded -> ~1580 sq ft usable
+  assert.ok(none.pj.usable_front_yard_sqft - thruDv.pj.usable_front_yard_sqft >= 150, 'usable front drops ~200 sq ft');
+  assert.ok(none.pj.usable_back_yard_sqft - thruDv.pj.usable_back_yard_sqft >= 100, 'usable back drops ~150 sq ft');
+  assert.deepEqual([thruDv.m.front_yard_sqft, thruDv.m.back_yard_sqft, thruDv.m.yard_area_sqft, thruDv.m.usable_front_yard_sqft, thruDv.m.usable_back_yard_sqft],
+    [thruDv.pj.front_yard_sqft, thruDv.pj.back_yard_sqft, thruDv.sp.yard_area_sqft.value, thruDv.pj.usable_front_yard_sqft, thruDv.pj.usable_back_yard_sqft]);
+  assert.equal(thruDv.mExplicit.front_yard_sqft, 1000);
+  assert.equal(thruDv.mExplicit.back_yard_sqft, 1800);
+  assert.ok(none.mExplicit.usable_front_yard_sqft - thruDv.mExplicit.usable_front_yard_sqft >= 180);
+  assert.ok(none.mExplicit.usable_back_yard_sqft - thruDv.mExplicit.usable_back_yard_sqft >= 120);
+});

@@ -35,6 +35,12 @@
   border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink);
   font: inherit; font-size: 1rem; line-height: 1.4;
 }
+/* WebKit's native menu can ignore the field's 44px minimum height. */
+.ap select[data-ap=link-space] {
+  -webkit-appearance: none; appearance: none; padding-inline-end: 2rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 15px center, right 10px center; background-size: 5px 5px; background-repeat: no-repeat;
+}
 .ap textarea { min-height: 5.5rem; resize: vertical; }
 .ap input[type=text]::placeholder, .ap textarea::placeholder { color: var(--muted); opacity: 1; }
 .ap input[type=text]:focus, .ap select:focus, .ap textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -96,12 +102,20 @@
 .ap-fact {
   display: grid; align-content: start; gap: .0625rem; min-width: 0; padding: .625rem .75rem;
   border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2);
-  animation: ap-rise .34s ease-out both; animation-delay: calc(var(--i, 0) * 45ms);
 }
+.ap-facts[hidden], .ap-fact-label:empty, .ap-fact-text:empty { display: none; }
 .ap-fact-label { color: var(--muted); font-size: .8125rem; font-weight: 600; }
 .ap-fact-text { font-weight: 650; line-height: 1.3; }
 
+/* The estimator's photo, in the panel's available width. */
+.ap [data-ap=photo] { margin: 0; }
+.ap .lm-legend { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.25rem), 1fr)); }
+.ap .lm .linkbtn { padding: .375rem .5rem; border: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.ap .lm-kindwrap .lm-what { width: auto; }
+
 /* ideas to tick */
+.ap-idea-groups { display: grid; gap: 1.125rem; min-width: 0; }
+.ap-idea-groups:empty { display: none; }
 .ap-part { display: grid; gap: .5rem; min-width: 0; }
 .ap-part > h3 + .ap-muted { margin-top: -.25rem; }
 .ap-ideas { display: grid; gap: .5rem; min-width: 0; }
@@ -174,7 +188,6 @@
 /* the running line and the one button */
 .ap-foot { display: grid; gap: .625rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .ap-summary { font-weight: 650; }
-.ap-summary.ap-pulse { animation: ap-pulse .4s ease-out; }
 .ap-error { color: var(--bad); font-weight: 600; }
 .ap-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .ap-actions-start { justify-content: flex-start; }
@@ -189,7 +202,6 @@
 @keyframes ap-spin { to { transform: rotate(360deg); } }
 @keyframes ap-pop { from { transform: scale(.6); } }
 @keyframes ap-draw { from { stroke-dashoffset: 16; } }
-@keyframes ap-pulse { from { color: var(--accent); transform: translateY(2px); } }
 
 @media (prefers-reduced-motion: reduce) {
   .ap *, .ap *::before, .ap *::after { animation: none !important; transition: none !important; }
