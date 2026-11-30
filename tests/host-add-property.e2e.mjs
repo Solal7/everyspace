@@ -622,7 +622,7 @@ await scenario('change address, a picked suggestion, cancel and destroy', async 
   await page.waitForTimeout(700);
   assert.equal(await page.locator('#mount h2').innerText(), 'Where is it?', 'a scan that was left behind changes nothing');
   assert.equal(await address(page).evaluate((el) => el.selectionEnd - el.selectionStart), 27, 'the old address is selected, ready to be typed over');
-  await address(page).press('End');
+  await address(page).press('ArrowRight'); // collapse the selected address to the right, including on macOS
   await address(page).pressSequentially(' ');
   await address(page).press('Backspace');
   await address(page).press('Enter');

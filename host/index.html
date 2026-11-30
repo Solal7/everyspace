@@ -1540,7 +1540,7 @@ function kitChanged() {
 const dlg = () => $('#dlg');
 // When a dialog closes, the keyboard focus goes back to the control that opened it. Most saves redraw the page, so that control is
 // found again by what it does (its data- attributes), for a few seconds after the close and only while nothing else holds the focus.
-const FOCUS = { opener: null, back: null, until: 0 };
+const FOCUS = { trigger: null, opener: null, back: null, until: 0 };
 function keyOf(el) {
   if (!el?.closest?.('#app')) return null;
   if (el.id) return `#${CSS.escape(el.id)}`;
@@ -1554,7 +1554,21 @@ function refocus() {
   let el = null; try { el = $(`#app ${FOCUS.back}`) ?? (FOCUS.back.includes('data-act="addlisting"') ? $('#app [data-act="addlisting"]') : null); } catch { /* not a selector: nothing to go back to */ }
   try { el?.focus({ preventScroll: true }); } catch { /* focus is a convenience */ }
 }
-function openDialog(html) { const d = dlg(); delete d.dataset.pending; if (!d.open) { FOCUS.opener = keyOf(document.activeElement); FOCUS.back = null; } d.innerHTML = html; if (!d.open) d.showModal(); d.querySelector('input, select, button')?.focus(); }
+function openDialog(html) {
+  const d = dlg();
+  delete d.dataset.pending;
+  if (!d.open) {
+    // Safari does not focus buttons clicked with a pointer. Focus the actual
+    // invoker before showModal so the browser can restore it when the dialog closes.
+    const opener = FOCUS.trigger?.isConnected ? FOCUS.trigger : document.activeElement;
+    FOCUS.opener = keyOf(opener);
+    FOCUS.back = null;
+    if (FOCUS.opener && opener !== document.activeElement) opener.focus({ preventScroll: true });
+  }
+  d.innerHTML = html;
+  if (!d.open) d.showModal();
+  d.querySelector('input, select, button')?.focus();
+}
 function closeDialog() { dlg().close(); }
 // Closing the dialog ends the add panel in it. Closing the one that came from the estimator (Cancel or Escape) drops the handed-over address.
 $('#dlg').addEventListener('close', () => {
@@ -1701,6 +1715,8 @@ document.addEventListener('click', async (e) => {
     return;
   }
   const a = t.dataset.act;
+  FOCUS.trigger = t;
+  queueMicrotask(() => { if (FOCUS.trigger === t) FOCUS.trigger = null; });
   if (a === 'authmode') { e.preventDefault(); S.authMode = t.dataset.mode || (S.authMode === 'signup' ? 'signin' : 'signup'); notify(null); render(); }
   else if (a === 'signout') {
     e.preventDefault(); S.signingOut = true;
