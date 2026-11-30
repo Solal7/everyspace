@@ -93,7 +93,13 @@ These are all the photos whose original flag differed from the visual review. Sa
 
 The picker accepts `image/heic` and `image/heif`, including the `.heic` and `.heif` extensions Safari's picker needs. The browser tries `createImageBitmap` before the file takes a slot. If the decoder fails, the panel says “use a JPEG, PNG or WebP photo.” When decoding succeeds, the copy prepared for labels is still a JPEG with a longest side of at most 1,024 px.
 
-In native Safari 18.6 on macOS, I selected and saw the thumbnail for a 2,738 × 1,825 HEIC made locally from a licensed living-room photo. The browser produced a JPEG from it. Automated Firefox 155 and Chrome 158 refused the same HEIC with the format message. An iPhone was outside this check.
+In native Safari 18.6 on macOS, I selected a 2,738 × 1,825 HEIC in the file picker and saw its thumbnail. The browser produced a JPEG from it. The HEIC was made on the Mac from a licensed living-room photo. Automated Firefox 155 and Chrome 158 refused the same HEIC with the format message. Verification on a physical iPhone remains open.
+
+## Photo panel verification (2026-11-30)
+
+In native Safari 18.6, I saw “Same shot as another photo” on the second copy of the living-room photo, “Small photo” on a 500 × 375 driveway photo, and “Automatic labels aren't switched on yet” above the photos. The duplicate also worked through Safari's file picker in an earlier run. For the three-photo run, a temporary control on the local test page selected the licensed files and fired the panel's regular file input. The test page used the real panel with a mock that reports labels unavailable. Resource Timing and the content security policy recorded zero outside requests or attempts.
+
+The photo-panel suite passed all 20 scenarios in Playwright WebKit and Firefox, run separately. It also passed in Chromium. The new codec scenarios simulate decoder success and failure, check the JPEG passed to the labeller on success, and check that refused photos leave no tiles or labelling requests. The native Safari check used a real HEIC file.
 
 ## Not done yet (needs the owner's go-ahead)
 - **Photos are not saved.** They live in the page until reload (`PHOTO_CLOUD = false` in `host/index.html`). Saving needs a private Storage bucket plus `label`, `label_source`, `confidence`, `caption` columns on `property_photos` (a new migration, applied to production only with approval).
