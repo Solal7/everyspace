@@ -29,12 +29,13 @@ const normFips = (s) => (typeof s === 'string' || typeof s === 'number' ? String
  * Specificity of a rule for a location: 3 city, 2 county, 1 state, 0 generic, -1 no match.
  * County matches by FIPS when both sides carry one (a differing FIPS never matches), otherwise by normalised name.
  * A city-scoped rule never matches a location without a city.
+ * An unincorporated-county rule (`unincorporated: true`) matches only when `loc.unincorporated === true` and `loc.city` is absent/unincorporated.
  * @param {JurisdictionRule['jurisdiction']} rj
  * @param {any} loc
  */
 function specificity(rj, loc) {
   if (!rj) return 0;
-  const hasAny = rj.state || rj.county || rj.countyFips || rj.city;
+  const hasAny = rj.state || rj.county || rj.countyFips || rj.city || rj.unincorporated;
   if (!hasAny) return 0;
   if (!loc) return -1;
   if (rj.state && norm(rj.state) !== norm(loc.state)) return -1;
@@ -43,6 +44,11 @@ function specificity(rj, loc) {
     if (rf && lf) { if (rf !== lf) return -1; }
     else if (rj.county) { if (normCounty(rj.county) === '' || normCounty(rj.county) !== normCounty(loc.county)) return -1; }
     else return -1;
+  }
+  if (rj.unincorporated === true) {
+    if (loc.unincorporated !== true) return -1;
+    const c = norm(loc.city);
+    if (c !== '' && c !== 'unincorporated' && c !== 'unincorporated la county' && c !== 'unincorporated los angeles county') return -1;
   }
   if (rj.city && (norm(rj.city) === '' || norm(rj.city) !== norm(loc.city))) return -1;
   return rj.city ? 3 : (rj.county || rj.countyFips) ? 2 : 1;
@@ -53,7 +59,7 @@ function specificity(rj, loc) {
  * @param {JurisdictionRule[]} rules @param {any} loc @param {string} key @param {string|undefined} group
  */
 function cityRuleSkipped(rules, loc, key, group) {
-  if (!loc || norm(loc.city) !== '') return false;
+  if (!loc || loc.unincorporated === true || norm(loc.city) !== '') return false;
   return rules.some((r) => r.jurisdiction?.city && appliesToCategory(r, key, group)
     && specificity({ ...r.jurisdiction, city: undefined }, loc) > 0);
 }
@@ -161,7 +167,10 @@ function checkFeasibilityRules(categoryKey, profile, { now, jurisdictions, categ
   const effect = atTop.includes('prohibit') ? 'prohibit' : atTop.includes('restrict') ? 'restrict' : 'allow';
   const status = effect === 'prohibit' ? 'prohibited' : effect === 'restrict' ? 'restricted' : 'feasible';
 
-  const allVerified = matched.every((m) => isVerified(m.rule, now));
+  // Generic owner checklists (level 0, effect 'require') are Everyspace reminders rather than official local law,
+  // so only jurisdiction-scoped or deciding rules determine whether legal rules are verified.
+  const legal = matched.filter((m) => m.level > 0 || m.rule.effect !== 'require');
+  const allVerified = legal.length > 0 && legal.every((m) => isVerified(m.rule, now));
   const confidence = allVerified ? BASE_CONFIDENCE : Math.min(BASE_CONFIDENCE, UNVERIFIED_CAP);
   /** @type {Feasibility} */
   const out = { status, rules, confidence, requirements };

@@ -29,13 +29,13 @@ test('jurisdiction with no rules on file => unknown even though generic checklis
   assert.ok(f.requirements.includes('Host insurance'));
 });
 
-test('Los Angeles entire_home is restricted, unverified, confidence capped at 0.3', () => {
+test('Los Angeles entire_home is restricted and verified against LAMC 12.22 A.32', () => {
   const f = checkFeasibility('entire_home', prof(LA), { now: NOW });
   assert.equal(f.status, 'restricted');
-  assert.ok(f.confidence <= UNVERIFIED_CAP && f.confidence > 0);
-  // CHANGED: wording is now 'Rule text has not been verified against the official source.'
-  assert.equal(f.note, UNVERIFIED_NOTE);
-  assert.ok(f.rules.every((r) => r.verified === false));
+  // CHANGED: us-ca-los-angeles/home-sharing is now verified against official LA City Planning ordinances (confidence lifted above UNVERIFIED_CAP).
+  assert.ok(f.confidence > UNVERIFIED_CAP);
+  assert.equal(f.note, undefined);
+  assert.equal(f.rules.find((r) => r.ruleId === 'us-ca-los-angeles/home-sharing')?.verified, true);
   assert.ok(f.requirements.includes('Home-sharing registration number on every listing'));
   assert.ok(f.requirements.includes('Host insurance'));
 });
@@ -48,20 +48,30 @@ test('LA pool: rule on file does not decide status', () => {
   assert.ok(f.rules.some((r) => r.ruleId === 'us-ca-los-angeles/hourly-spaces'));
 });
 
-test('seeded data: every rule unverified with sourceRef, no sourceUrl', () => {
+test('seeded data: verified rules carry official sourceUrl, verifiedAt, and <=200-char verbatim quote; unverified keep null', () => {
   for (const r of JURISDICTIONS) {
-    assert.equal(r.verified, false, r.id);
-    assert.equal(r.verifiedAt, null);
-    assert.equal(r.sourceUrl, null);
-    assert.match(r.sourceRef, /^(platform\/docs\/PLAN\.md|everyspace-demo index\.html):\d+$/);
+    assert.ok(r.sourceRef && r.sourceRef.length > 0, r.id);
+    if (r.verified) {
+      assert.ok(r.verifiedAt, `${r.id}: verifiedAt`);
+      assert.match(String(r.sourceUrl), /^https?:\/\//, `${r.id}: sourceUrl`);
+      assert.ok(typeof r.quote === 'string' && r.quote.length > 0 && r.quote.length <= 200, `${r.id}: quote <= 200`);
+    } else {
+      assert.equal(r.verifiedAt, null, r.id);
+      assert.equal(r.sourceUrl, null, r.id);
+    }
   }
 });
 
-test('defaults are unavailable, never a number', () => {
+test('defaults carry verified LA City and unincorporated County TOT and annual permit fees', () => {
+  // CHANGED: Verified from finance.lacity.gov (14%), Ord. 188,796 ($441), ttc.lacounty.gov (12%), and LACC § 7.96.040.C ($914).
+  assert.ok(JURISDICTION_DEFAULTS.length >= 2);
   for (const d of JURISDICTION_DEFAULTS) {
-    assert.equal(d.taxRate.status, 'unavailable');
-    assert.equal(d.taxRate.value, null);
-    assert.equal(d.permitCentsPerYear.value, null);
+    assert.equal(d.taxRate.status, 'verified', d.id);
+    assert.equal(typeof d.taxRate.value, 'number', d.id);
+    assert.ok(d.taxRate.sourceUrl && d.taxRate.quote && d.taxRate.quote.length <= 200, d.id);
+    assert.equal(d.permitCentsPerYear.status, 'verified', d.id);
+    assert.equal(typeof d.permitCentsPerYear.value, 'number', d.id);
+    assert.ok(d.permitCentsPerYear.sourceUrl && d.permitCentsPerYear.quote && d.permitCentsPerYear.quote.length <= 200, d.id);
   }
 });
 
@@ -122,8 +132,12 @@ test('rules in output omit sourceUrl when null and carry it when present', () =>
   const j = { state: 'ZZ' };
   const f = checkFeasibility('pool', prof(j), { now: NOW, jurisdictions: [rule({ jurisdiction: j, sourceUrl: 'https://example.test/x' })] });
   assert.equal(f.rules[0].sourceUrl, 'https://example.test/x');
+  // Generic checklist rule has sourceUrl: null, so it omits sourceUrl; verified LA home-sharing rule carries its sourceUrl.
   const g = checkFeasibility('entire_home', prof(LA), { now: NOW });
-  assert.ok(!('sourceUrl' in g.rules[0]));
+  const checklist = g.rules.find((r) => r.ruleId === 'generic/checklist/entire_home');
+  const hs = g.rules.find((r) => r.ruleId === 'us-ca-los-angeles/home-sharing');
+  assert.ok(checklist && !('sourceUrl' in checklist));
+  assert.ok(hs && typeof hs.sourceUrl === 'string' && hs.sourceUrl.startsWith('https://'));
 });
 
 test('every category with a checklist has a generic rule', () => {
@@ -140,7 +154,8 @@ const st = (j, key = 'entire_home', opts = {}) => checkFeasibility(key, prof(j),
 test('city rule matches the Census spelling LOS ANGELES', () => {
   const f = st(CENSUS_LA);
   assert.equal(f.status, 'restricted');
-  assert.ok(f.confidence > 0 && f.confidence <= UNVERIFIED_CAP);
+  // CHANGED: us-ca-los-angeles/home-sharing is verified, so confidence is > UNVERIFIED_CAP.
+  assert.ok(f.confidence > UNVERIFIED_CAP);
   assert.ok(f.requirements.includes('Home-sharing registration number on every listing'));
 });
 
@@ -184,12 +199,13 @@ test('no city but a county rule decides: status from the county, city omission n
   assert.match(f.note, /city could not be determined/);
 });
 
-test('entire_home in Los Angeles is no longer unknown: restricted, confidence <= 0.3, requirements listed', () => {
+test('entire_home in Los Angeles is restricted with verified confidence > 0.3 and requirements listed', () => {
   const f = st(CENSUS_LA);
-  assert.notEqual(f.status, 'unknown');
-  assert.ok(f.confidence <= 0.3);
+  assert.equal(f.status, 'restricted');
+  // CHANGED: Official City of LA STR rules are now verified (confidence > 0.3, no UNVERIFIED_NOTE).
+  assert.ok(f.confidence > 0.3);
   assert.ok(f.requirements.length >= 2);
-  assert.equal(f.note, UNVERIFIED_NOTE);
+  assert.equal(f.note, undefined);
 });
 
 test('feasibility wording: rules on file that do not cover the use', () => {
@@ -200,7 +216,34 @@ test('feasibility wording: rules on file that do not cover the use', () => {
     assert.equal(f.note, NOT_COVERED_NOTE);
     assert.ok(f.requirements.includes('Check the hourly-space rules with the City of Los Angeles'));
   }
-  assert.equal(st(CENSUS_LA, 'backyard').note, NO_RULES_NOTE, 'no LA rule touches a backyard at all');
+  // CHANGED: backyard now carries the verified City Party House (LAMC 41.58.1) require rule instead of NO_RULES_NOTE; warehouse_storage has no LA rule.
+  assert.equal(st(CENSUS_LA, 'backyard').note, NOT_COVERED_NOTE);
+  assert.equal(st(CENSUS_LA, 'warehouse_storage').note, NO_RULES_NOTE, 'no LA rule touches warehouse_storage');
+});
+
+test('verified LA City vs unincorporated LA County rules (STR, ADU, film, yard_campsite)', () => {
+  const UNINC = { country: 'US', state: 'CA', countyFips: '06037', county: 'Los Angeles County', unincorporated: true };
+  // City of LA ADU: restricted (primary residence + C-of-O required), whereas unincorporated County ADU is prohibited.
+  const cityAdu = st(CENSUS_LA, 'adu');
+  assert.equal(cityAdu.status, 'restricted');
+  assert.ok(cityAdu.confidence > UNVERIFIED_CAP);
+  const countyAdu = st(UNINC, 'adu');
+  assert.equal(countyAdu.status, 'prohibited');
+  assert.ok(countyAdu.confidence > UNVERIFIED_CAP);
+
+  // Unincorporated County STR matches ONLY unincorporated, never City of LA, and never emits NO_CITY_NOTE.
+  const countyHome = st(UNINC, 'entire_home');
+  assert.equal(countyHome.status, 'restricted');
+  assert.equal(countyHome.note, undefined);
+  assert.ok(countyHome.rules.some((r) => r.ruleId === 'us-ca-los-county-uninc/str-registration'));
+  assert.ok(!countyHome.rules.some((r) => r.ruleId === 'us-ca-los-angeles/home-sharing'));
+  assert.ok(!st(CENSUS_LA, 'entire_home').rules.some((r) => r.ruleId === 'us-ca-los-county-uninc/str-registration'));
+
+  // Film location and yard campsite in both jurisdictions.
+  assert.equal(st(CENSUS_LA, 'film_location').status, 'restricted');
+  assert.equal(st(UNINC, 'film_location').status, 'restricted');
+  assert.equal(st(CENSUS_LA, 'yard_campsite').status, 'prohibited');
+  assert.equal(st(UNINC, 'yard_campsite').status, 'prohibited');
 });
 
 test('unverified matched rule keeps the 0.3 cap; verified rules lift it', () => {
