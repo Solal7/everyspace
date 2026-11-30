@@ -10,7 +10,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browserName, launchBrowser } from './support/browser.mjs';
+import { blockHostHelpers, browserName, launchBrowser } from './support/browser.mjs';
 
 // ======================================================================= shared mock harness (copied into each test file)
 // Nothing here may reach a real Supabase project: every request to *.supabase.co is answered by `Backend`, and anything it does not know is aborted and recorded.
@@ -228,10 +228,11 @@ async function open(backend, { viewport = { width: 1280, height: 900 }, scheme =
   if (fake) await context.addInitScript(FAKE_SCAN);
   await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', s); } catch {} }, session);
   const page = await context.newPage(); watch(page, own ?? errors);
-  if (noHelpers) await page.route('**/core/**', (r) => r.abort()); // the helper modules cannot be downloaded
+  const downloads = noHelpers ? await blockHostHelpers(page) : null;
   await page.goto(PAGE); await page.waitForSelector('.tabs');
-  if (!noHelpers) await page.waitForFunction(() => typeof MODS !== 'undefined' && MODS.kit && MODS.caps);
-  return { context, page };
+  if (noHelpers) await page.evaluate(() => loadMods());
+  else await page.waitForFunction(() => typeof MODS !== 'undefined' && MODS.kit && MODS.caps);
+  return { context, page, downloads };
 }
 const SHOTS = process.env.HOST_SHOTS; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 // A picture of what is on the screen (the bottom bar and an open dialog are drawn where a person sees them).
@@ -552,13 +553,13 @@ try {
 
   // ---------------------------------------------------------------- 6. without the helper modules: no suggestions, and everything else still works
   {
-    const own = []; const b = new Backend(places()); const { context, page } = await open(b, { noHelpers: true, own });
-    await page.waitForTimeout(300);
+    const own = []; const b = new Backend(places()); const { context, page, downloads } = await open(b, { noHelpers: true, own });
     await page.click('header [data-act=addlisting]'); await page.click('dialog [data-act=addlisting-space][data-id=p1]'); await page.waitForSelector('dialog[open] form[data-form=space]');
     await page.locator('dialog .kind', { hasText: 'Backyard' }).click(); await page.click('dialog button[type=submit]'); await closed(page); await page.waitForSelector('.toast');
     check(posts(b, 'spaces').length === 1 && posts(b, 'spaces')[0].category === 'backyard' && await page.locator('.lcard').count() === 5 && await page.locator('#wherelist').count() === 0, 'if the helper modules did not load, a listing is still added and no “Where to list it” card is shown');
     await openEditor(page, 's1'); check(await page.locator('dialog .epart').count() === 3, 'and the editor still opens');
-    check(own.length > 0 && own.every((e) => /Failed to load resource|ERR_FAILED|core\//.test(e)), 'only the blocked downloads are logged as errors');
+    check(downloads.allFailed() && own.every((e) => !e.startsWith('pageerror:') && /Failed to load resource|ERR_FAILED|core\//.test(e)),
+      'only the intended helper downloads failed: ' + JSON.stringify({ failed: downloads.failed, errors: own }));
     await context.close();
   }
 

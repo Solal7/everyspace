@@ -22,3 +22,16 @@ export const launchBrowser = () => loadPlaywright()[browserName].launch();
 // Safari uses Option–Tab to visit links and controls with its default keyboard settings.
 export const tabKey = (backwards = false) =>
   `${browserName === 'webkit' ? 'Alt+' : ''}${backwards ? 'Shift+' : ''}Tab`;
+
+// Verify the downloads themselves. Some engines do not log an aborted module
+// request to the console, even though loading the module failed.
+export async function blockHostHelpers(page) {
+  const modules = ['/core/advisor.js', '/core/data/channel-capabilities.js', '/core/listing-kit.js'];
+  const failed = [];
+  page.on('requestfailed', (request) => failed.push(new URL(request.url()).pathname));
+  await page.route((url) => modules.some((file) => url.pathname.endsWith(file)), (route) => route.abort());
+  return {
+    failed,
+    allFailed: () => failed.length === modules.length && modules.every((file) => failed.some((url) => url.endsWith(file))),
+  };
+}

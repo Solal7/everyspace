@@ -35,6 +35,12 @@
   border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink);
   font: inherit; font-size: 1rem; line-height: 1.4;
 }
+/* WebKit's native menu can ignore the field's 44px minimum height. */
+.ap select[data-ap=link-space] {
+  -webkit-appearance: none; appearance: none; padding-inline-end: 2rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 15px center, right 10px center; background-size: 5px 5px; background-repeat: no-repeat;
+}
 .ap textarea { min-height: 5.5rem; resize: vertical; }
 .ap input[type=text]::placeholder, .ap textarea::placeholder { color: var(--muted); opacity: 1; }
 .ap input[type=text]:focus, .ap select:focus, .ap textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }

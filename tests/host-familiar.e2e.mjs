@@ -6,7 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './support/browser.mjs';
+import { blockHostHelpers, launchBrowser } from './support/browser.mjs';
 
 // ======================================================================= shared mock harness (copied into each test file)
 // Nothing here may reach a real Supabase project: every request to *.supabase.co is answered by `Backend`, and anything it does not know is aborted and recorded.
@@ -447,8 +447,8 @@ try {
     const bm = new Backend(many); const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId: 'Asia/Tokyo' }); await wire(context, bm, seen);
     await context.addInitScript((s) => { try { localStorage.setItem('mock-sb-session', s); } catch {} }, session);
     const p = await context.newPage(); const own = []; watch(p, own); await p.clock.setFixedTime(new Date(NOW));
-    await p.route('**/core/**', (r) => r.abort()); // the three helper modules cannot be downloaded
-    await p.goto(PAGE); await p.waitForSelector('.tabs'); await p.waitForTimeout(300);
+    const downloads = await blockHostHelpers(p);
+    await p.goto(PAGE); await p.waitForSelector('.tabs'); await p.evaluate(() => loadMods());
     check(same((await chips(p)).map((c) => c[1]), ['Arriving soon 2', 'Currently hosting 2', 'Checking out 2', 'Upcoming 19', 'Requests 1']) && await p.locator('#assistant').count() === 0, 'without the helper modules Today still loads and counts; only the Assistant is missing');
     await pick(p, 'upcoming');
     check(await p.locator('#reservations .rcard').count() === 12 && /^Showing the first 12 of 19\. The rest are on the Calendar\.$/.test(await p.locator('[data-res-more]').innerText()) && await p.locator('[data-res-more] a[data-tab=calendar]').count() === 1, 'a long list shows its first 12 and says how many there are, with a link to the Calendar');
@@ -457,7 +457,8 @@ try {
     check(await p.evaluate(() => window.__xss) === undefined && !/<img src=x/.test(html) && (html.match(/&lt;img src=x/g) ?? []).length >= 6, 'names typed by a host or read from a calendar are shown as text in cards, the picker, the grid and the listings');
     await goTab(p, 'calendar'); await p.selectOption('#calSpace', 's3'); await p.click('[data-act=calnext]'); await p.click('[data-act=calnext]'); await p.waitForSelector('#month[data-month="2026-08"]');
     check((await bars(p, '.mbar.p')).length === 15 && await p.locator('#month .md.x').count() === 0, 'the month grid works without the helper modules too');
-    check(own.length > 0 && own.every((e) => /Failed to load resource|ERR_FAILED|core\//.test(e)), 'only the blocked downloads are logged as errors');
+    check(downloads.allFailed() && own.every((e) => !e.startsWith('pageerror:') && /Failed to load resource|ERR_FAILED|core\//.test(e)),
+      'only the intended helper downloads failed: ' + JSON.stringify({ failed: downloads.failed, errors: own }));
     await context.close();
   }
 
