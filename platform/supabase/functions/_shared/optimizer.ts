@@ -4,7 +4,7 @@
 // attached HERE from that tool's result, not taken from the model's text. Proposals are only proposals: nothing is sent,
 // published or spent by this function; the host approves each one in the page.
 import type { HostData } from './assistant.ts';
-import { ANTHROPIC_URL, ANTHROPIC_VERSION } from './assistant.ts';
+import { ANTHROPIC_URL, ANTHROPIC_VERSION } from './anthropic.ts';
 
 export { ANTHROPIC_URL, ANTHROPIC_VERSION };
 

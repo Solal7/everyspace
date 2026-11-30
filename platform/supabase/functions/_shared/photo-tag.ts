@@ -1,6 +1,6 @@
 // Photo tagging helpers (pure, no network): validate a request, build the Claude request, read the answer.
 // The label list mirrors core/photo-tags.js (PHOTO_LABEL_IDS). platform/tests/photo-tag.test.ts fails if the two drift apart.
-import { ANTHROPIC_URL, ANTHROPIC_VERSION } from './assistant.ts';
+import { ANTHROPIC_URL, ANTHROPIC_VERSION } from './anthropic.ts';
 
 export { ANTHROPIC_URL, ANTHROPIC_VERSION };
 

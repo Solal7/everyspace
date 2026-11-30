@@ -101,6 +101,20 @@ In native Safari 18.6, I saw “Same shot as another photo” on the second copy
 
 The photo-panel suite passed all 20 scenarios in Playwright WebKit and Firefox, run separately. It also passed in Chromium. The new codec scenarios simulate decoder success and failure, check the JPEG passed to the labeller on success, and check that refused photos leave no tiles or labelling requests. The native Safari check used a real HEIC file.
 
+## Switched on (2026-11-30)
+- The owner saved `ANTHROPIC_API_KEY` as a function secret and `photo-tag` was deployed to the live project (version 1, login required). It was deployed as one bundled file made by `node platform/scripts/bundle-function.mjs photo-tag`, like the functions already there.
+- Checked from outside: the preflight answers 204, a call with no login is refused by the gateway, and a call with only the public key gets the function's own "Sign in first." So the function starts and checks logins.
+- **Not checked yet: a real photo.** Nobody signed in has sent one, so the Claude request itself (model name, API version, `output_config.effort`) is still unproven. The function logs the upstream status and the token counts of every call; the first real call replaces the cost estimate above.
+- To switch it off: delete the function, or remove the secret (the page then says labels are not switched on and the host labels by hand).
+
+## Making the reader better ("training")
+Claude itself cannot be trained here. What can be improved is the instructions the function sends, and that is only worth doing against photos a person has already labelled:
+1. A person writes `truth.csv` (file, label, features, issues) for a folder of real photos, before seeing any answer.
+2. `node scripts/eval-photo-reader.mjs --photos <folder> --truth truth.csv --set tune --out tune-1.json --yes` sends the function's exact request from that machine (it needs `ANTHROPIC_API_KEY` in the shell) and reports: how many labels are right, how many it was sure of and got wrong, which labels it mixes up, amenities said against really there, tokens and cost.
+3. Change `SYSTEM_PROMPT` in `_shared/photo-tag.ts` looking only at the "tune" half's mistakes, run again, and keep the change only if the "test" half (`--set test`) improves too. The halves are fixed by file name.
+4. Redeploy the function after a kept change.
+Photos, the truth file and the key never go into the repository; a run's `--out` file holds numbers only.
+
 ## Not done yet (needs the owner's go-ahead)
 - **Photos are not saved.** They live in the page until reload (`PHOTO_CLOUD = false` in `host/index.html`). Saving needs a private Storage bucket plus `label`, `label_source`, `confidence`, `caption` columns on `property_photos` (a new migration, applied to production only with approval).
 - **Listing on Swimply and other sites is still "prepare the listing, host posts it".** Everyspace posts nothing. The photos do not yet feed the listing kit.
