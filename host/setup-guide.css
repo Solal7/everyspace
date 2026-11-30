@@ -1,0 +1,40 @@
+/* Host Console: "Set up <place>" and the photos panel. Uses the page's own colour variables. */
+.guide { border-color: var(--accent, #2b6cb0); }
+.guide-steps { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.guide-step { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.guide-step[aria-current="step"] { border-color: var(--accent, #2b6cb0); }
+.guide-step[data-state="done"] { opacity: .75; }
+.guide-head { display: flex; align-items: center; gap: 10px; }
+.guide-head h3 { margin: 0; font-size: 1rem; flex: 1; }
+.guide-n { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--line); font-size: .85rem; font-weight: 600; }
+.guide-step[data-state="done"] .guide-n { background: var(--ok); color: #fff; }
+.guide-body { margin-top: 10px; }
+.guide-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.guide-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ph-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ph-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.ph-file:focus-visible + * , .ph-pick:focus-within { outline: 2px solid var(--accent, #2b6cb0); outline-offset: 2px; }
+.ph-pick { cursor: pointer; }
+.ph-grid { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.ph-tile { display: grid; gap: 6px; align-content: start; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+.ph-tile[data-state="review"] { border-color: var(--warn, #b7791f); }
+.ph-tile img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--line); }
+.ph-tile select { width: 100%; min-height: 44px; }
+.ph-advice { display: grid; gap: 8px; margin-top: 12px; }
+.ph-seen { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between; border: 1px dashed var(--accent, #2b6cb0); border-radius: 12px; padding: 10px 12px; }
+.ph-missing ul { margin: 4px 0 0; padding-left: 18px; }
+.ph-note { margin: 8px 0 0; }
+@media (max-width: 520px) { .ph-grid { grid-template-columns: repeat(2, 1fr); } }
+.guide .btn, .guide .btn.sm { min-height: 44px; }
+.guide .row { gap: 8px; }
+
+.ph-issue { color: var(--warn, #8a5a00); margin: 0; }
+.kit-photos { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.kit-photos h3 { margin: 0 0 8px; font-size: 1rem; }
+.kit-photo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.kit-photo-list li { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: center; }
+.kit-photo-list img { width: 96px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--line); }
+
+.ph-compare { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.ph-compare ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 8px; }
+.ph-compare p { margin: 6px 0 0; }

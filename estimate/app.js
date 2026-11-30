@@ -20,6 +20,7 @@ import * as PP from '../core/property-profile.js';
 import * as UA from './unit-adapter.js';
 import { parseUnit, unitRequest, queryOptions, viewFor, OWN_CHOICES, TYPE_OF_VIEW, CONDO_FACTS, BUILDING_FACTS, LAND_FACTS, BUILDING_TOTAL_LABELS, ROOF_TYPES, HOA_CHOICES, LINE_LABELS, quantityOf, quantityWords, perUnitYearCents } from './unit-adapter.js';
 import * as CORE_PARCEL from '../core/parcel.js';
+import { listingStatus } from '../core/listing-status.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // helpers
@@ -168,7 +169,7 @@ const S = {
 
 const MAX_ADDRESS = 300; // same cap as the input's maxlength; a street address is never longer
 const MAIN_MAX_MS = 10000; // the property screen (or the "add your details" list) is shown within this long after a submit
-const els = { form: $('#address-form'), input: $('#address'), submit: $('#address-submit'), status: $('#status'), lookup: $('#lookup'), results: $('#results'), progress: $('#progress'),
+const els = { form: $('#address-form'), input: $('#address'), listing: $('#listing-link'), listingStatus: $('#listing-status'), submit: $('#address-submit'), status: $('#status'), lookup: $('#lookup'), results: $('#results'), progress: $('#progress'),
   viewProperty: $('#view-property'), earn: $('#view-earn'), nextBar: $('#next-bar'), next: $('#next-earn') };
 /** The satellite view of the lot (estimate/lot-map.js). It only reads the profile and pushes owner corrections back; it loads its own helpers lazily. */
 const lotMap = initLotMap({ getProfile: () => S.profile, applyOwnerCorrections: (b) => applyOwnerCorrections(b), clearOwnerCorrections: (k) => clearOwnerCorrections(k), mount: document.getElementById('lot-map') });
@@ -346,12 +347,29 @@ function canRestart() {
   return true;
 }
 
+// "Already renting it out?": a pasted link tells us what searching an address cannot. Read in this page only; never opened.
+const LISTING_SITE_NAMES = { airbnb: 'Airbnb', vrbo: 'Vrbo', booking_com: 'Booking.com', expedia: 'Expedia', furnished_finder: 'Furnished Finder', swimply: 'Swimply', peerspace: 'Peerspace', neighbor: 'Neighbor', spothero: 'SpotHero', sniffspot: 'Sniffspot', hipcamp: 'Hipcamp', getmyboat: 'GetMyBoat', outdoorsy: 'Outdoorsy', rvshare: 'RVshare', craigslist: 'Craigslist', facebook: 'Facebook Marketplace' };
+const listingNow = () => listingStatus(els.listing.value, LISTING_SITE_NAMES);
+function showListingStatus() {
+  const s = listingNow();
+  els.listingStatus.hidden = s.state === 'none';
+  els.listingStatus.dataset.state = s.state;
+  els.listingStatus.textContent = s.state === 'none' ? '' : `${s.headline}. ${s.detail}`;
+}
+els.listing.addEventListener('input', showListingStatus);
+/** The first pasted listing page (or, failing that, calendar link), for the Host Console handoff. */
+function listingForHandoff() {
+  const s = listingNow();
+  return s.found.find((f) => f.kind === 'listing')?.url ?? s.found[0]?.url ?? '';
+}
+
 els.form.addEventListener('submit', (ev) => {
   ev.preventDefault();
   const q = els.input.value.trim().slice(0, MAX_ADDRESS);
   if (S.busy) { announce('Still finding your property. One moment.'); return; }
   if (!q) { announce('Please type an address first.', true); els.input.focus(); return; }
   if (!canRestart()) return;
+  if (S.address && q.toLowerCase() !== String(S.address).toLowerCase()) { els.listing.value = ''; showListingStatus(); } // a link belongs to one property
   resetSession(); S.address = q; S.picked = getPickedLocation(q); S.run++; renderAll();
   lookup();
 });
@@ -1035,6 +1053,7 @@ function earnHtml(view) {
     <div class="earn-columns">
       ${nextSteps ? `<section class="card earn-next" id="earn-next" aria-labelledby="h-next"><h2 id="h-next" tabindex="-1">What to do next</h2>${nextSteps}</section>` : ''}
       ${other || permits ? `<div class="earn-ideas">${other}${permits}</div>` : ''}
+      <section class="card earn-group" id="worth-adding" aria-labelledby="h-worth" hidden></section>
       ${controlsHtml()}
     </div>
     ${hostHandoffHtml(view)}
@@ -1056,9 +1075,12 @@ function hostHandoffHtml(view) {
   const invest = new Set(view.opt.investments);
   const ideas = view.opps.filter((o) => !invest.has(o.id) && view.estimates[o.id]?.available)
     .map((o) => `${o.id}:${String(o.label ?? '').replace(/[|:]/g, ' ')}:${view.estimates[o.id].scenarios.conservative.noiCentsPerYear}:${view.estimates[o.id].scenarios.optimistic.noiCentsPerYear}`).join('|');
-  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}`;
+  const listing = listingForHandoff();
+  const status = listingNow();
+  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}`;
   return `<section class="card earn-handoff" id="earn-handoff" aria-labelledby="h-handoff">
     <div><h2 id="h-handoff">Ready to rent some of this out?</h2>
+      <p class="small" id="listing-line" data-state="${esc(status.state)}"><strong>${esc(status.headline)}.</strong> <span class="muted">${esc(status.detail)}</span></p>
       <p class="small muted">Add this property to your Host Console to keep track of what you rent here and the sites it is listed on. It needs an account. Nothing is added until you confirm it there.</p></div>
     <a class="btn primary" id="add-to-host" href="${esc(href)}">Add this property to my Host Console</a>
   </section>`;
@@ -1086,6 +1108,7 @@ function renderEarn() {
   const drafts = [...els.earn.querySelectorAll('.earn-need input, .earn-seasonality input')].map((input) => [input.id, input.value]);
   S.view = view;
   els.earn.innerHTML = earnHtml(view);
+  fillWorthAdding(view);
   for (const [id, value] of drafts) {
     const input = document.getElementById(id);
     if (input) input.value = value;
@@ -1111,6 +1134,45 @@ function renderEarn() {
 // ---- the two views: one document, linked by the History API (#earn) ---------------------------------------------------
 const canEarn = () => S.phase === 'results' && Boolean(S.profile);
 const TITLE_PROPERTY = document.title;
+// "What comparable listings ask": how much more Airbnb listings with an amenity ask a night than matching ones without it, from
+// Inside Airbnb's free Los Angeles data (core/value-cards.js, docs/feature-values.md). Loaded only when this page is shown.
+// Los Angeles County addresses only, houses and condos with a known number of bedrooms; anything else shows nothing rather than a
+// guess. A card is a percentage; dollars appear only with a typical asking rate from a neighbourhood near the address. There is no
+// yearly figure here: that needs the host's own booked nights, which this page does not have. Nothing is sent anywhere.
+const WORTH_KIND = { house: 'house', single_family: 'house', condo: 'unit' }; // the owner's words and the lookup's
+async function fillWorthAdding(view) {
+  const slot = $('#worth-adding', els.earn);
+  if (!slot || S.path !== 'county') return;
+  const at = S.profile?.attributes ?? {};
+  const type = S.ownerType ?? (hasValue(at.property_type) ? at.property_type.value : null);
+  const kind = WORTH_KIND[type];
+  const beds = hasValue(at.bedrooms) ? Number(at.bedrooms.value) : NaN;
+  if (!kind || !Number.isFinite(beds) || beds < 0) return;
+  const here = hasValue(at.location) ? at.location.value : null;
+  let vc, res, data;
+  try {
+    const [m, d] = await Promise.all([import('../core/value-cards.js'), import('../core/data/feature-values-la.js')]);
+    vc = m; data = d.FEATURE_VALUES_LA;
+    res = vc.valueCards({ kind, bedrooms: beds, lat: Number.isFinite(here?.lat) ? here.lat : null, lng: Number.isFinite(here?.lng) ? here.lng : null,
+      has: hasValue(at.pool_present) && at.pool_present.value === true ? ['private_pool'] : [] }, data);
+  } catch { return; } // the table could not be loaded: the page is complete without it
+  if (!res?.ok || (!res.cards.length && !res.notClear.length) || S.view !== view || !slot.isConnected) return;
+  const src = res.source, n = (x) => Number(x).toLocaleString('en-US');
+  const size = (Array.isArray(data.bands) ? data.bands : []).find((b) => b.key === res.band)?.label ?? `${beds} bedrooms`;
+  const what = kind === 'house' ? 'houses' : 'condos and apartments';
+  const unclear = vc.notClearText(res);
+  slot.innerHTML = `<h2 id="h-worth">${esc(vc.HEADING)}</h2>
+    <p class="small muted">How much more Airbnb listings with each amenity ask a night than ones without it, among ${what} with ${esc(size)} in the same ${esc(src.area)} neighbourhood.</p>
+    ${res.cards.length ? `<ul class="worth-list">${res.cards.slice(0, 5).map((c) => { const t = vc.cardText(res, c); return `<li class="worth-item" data-feature="${esc(c.key)}">
+      <div><strong>${esc(c.label)}</strong></div>
+      <div data-worth-headline>${esc(t.headline)}</div>
+      ${t.dollars ? `<div data-worth-dollars>${esc(t.dollars)}</div>` : ''}
+      <div class="tiny muted">${n(c.comparedWith.with)} listings with it, ${n(c.comparedWith.without)} without.</div></li>`; }).join('')}</ul>` : ''}
+    ${unclear ? `<p class="small" data-worth-notclear>${esc(unclear)}</p>` : ''}
+    <p class="tiny muted" id="worth-source">${esc(vc.CAVEAT)} Rates are Airbnb asking prices, not what guests paid. Source: ${esc(src.name)}, ${esc(src.area)}, ${esc(src.snapshot)} (${esc(src.licence)}), <a href="https://insideairbnb.com/get-the-data/" rel="noopener noreferrer" target="_blank">insideairbnb.com</a>.</p>`;
+  slot.hidden = false;
+}
+
 function showEarn(push) {
   if (!canEarn()) return false;
   S.page = 'earn';

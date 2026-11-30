@@ -124,3 +124,17 @@
 }
 
 .lm.lm-phone.is-editing .lm-sub { display: none; }
+
+/* ---- moving the photo while an area is edited: drag it, or use the buttons ---------------------------------------------------------------- */
+/* one finger on the photo moves the photo (so the page does not scroll from there while editing); two fingers still zoom the page */
+.lm.is-editing:not(.is-street-mode) .lm-svg { touch-action: pinch-zoom; cursor: grab; }
+.lm-frame.is-panning .lm-svg, .lm-frame.is-panning .lm-svg * { cursor: grabbing; }
+.lm-photonote { margin: 6px 0 0; color: var(--ink-2); }
+.lm-photonote:empty { display: none; }
+.lm-move { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lm-movecap { flex: 0 1 auto; color: var(--ink-2); }
+.lm .lm-move .lm-movebtn { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 18px; line-height: 1; }
+.lm .lm-move .lm-wholebtn { min-height: 44px; }
+.lm-phone .lm-movecap { flex-basis: 100%; }
+/* the stuck look shows on the corner being dragged, which is also the selected one */
+.lm-h.is-snap.is-sel .lm-ring, .lm-h.is-snap:focus .lm-ring { stroke: #fff; stroke-width: 4; }

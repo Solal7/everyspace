@@ -204,7 +204,7 @@ const FAKE_SCAN = () => {
   const COCHRAN = [idea('backyard', 'Backyard', true, 249700, 700100), idea('private_room', 'Private room', true, 434400, 1218000), idea('parking_spot', 'Driveway parking', true, 60000, 180000),
     idea('garden_plot', 'Garden bed space', false, 11500, 32200), idea('pool', 'Pool', true, null, 5)];
   const EVIL = [idea('pool', '<b>Pool</b><img src=x onerror=window.__x=2>', true, 400000, 1250000), idea('backyard', 'Backyard', true, 249700, 700100), idea('parking_spot', 'Driveway parking', true, 60000, 180000)];
-  window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), scanProperty: async (address, opts = {}) => {
+  window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), connectAfter: false, scanProperty: async (address, opts = {}) => {
     X.calls.push({ address, picked: opts.picked ?? null, unit: opts.unit ?? null });
     opts.onProgress?.({ key: 'address', label: 'Finding the address', done: false });
     if (X.gate) await X.gate;
@@ -323,7 +323,10 @@ try {
     await page.waitForFunction(() => document.querySelector('.ap [data-ap="heading"]')?.textContent === "Here's what we found");
     for (const k of ['entire_home', 'pool', 'parking_spot']) await page.locator(`.ap [data-idea=${k}]`).check();
     await page.locator('.ap [data-ap=paste]').fill('https://www.airbnb.com/rooms/12345');
-    await page.click('.ap [data-ap=add]'); await page.waitForSelector('#wherelist');
+    await page.click('.ap [data-ap=add]');
+    // the "Set up" guide opens first for a new place; "Where to list it" is what the Listings page shows once it is put aside
+    await page.waitForSelector('#guide'); await page.locator('#guide [data-act=guidedismiss]').click();
+    await page.waitForSelector('#wherelist');
     const id = (cat) => b.db.spaces.find((s) => s.category === cat).id;
     const where = () => page.evaluate(() => ({ heading: document.querySelector('#wherelist h2')?.textContent, line: document.querySelector('#wherelist > p')?.textContent, text: document.querySelector('#wherelist')?.innerText ?? '',
       aboveCards: Boolean(document.querySelector('#wherelist') && document.querySelector('#wherelist').compareDocumentPosition(document.querySelector('.place')) & Node.DOCUMENT_POSITION_FOLLOWING),

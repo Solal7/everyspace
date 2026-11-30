@@ -727,6 +727,36 @@ await scenario('earnings page: one button hands the property to the Host Console
   assert.equal(await page.getByRole('link', { name: 'Already renting? Manage your spaces in the Host Console' }).count(), 1, 'the footer link is still there, once');
 });
 
+await scenario('already renting it out: a pasted listing link says "Listed", needs no network, and travels to the Host Console in the link only', async (page, rec) => {
+  await page.goto(URL_PAGE);
+  assert.equal(await page.locator('#listing-status').isHidden(), true, 'nothing is said before anything is pasted');
+  const before = rec.mocked.length;
+  await page.fill('#listing-link', 'https://www.airbnb.com/rooms/123456789');
+  assert.match(await text(page, '#listing-status'), /^Already listed on Airbnb\./);
+  await page.fill('#listing-link', 'https://example.com/my-place');
+  assert.match(await text(page, '#listing-status'), /^We did not recognise that link/);
+  await page.fill('#listing-link', '');
+  assert.equal(await page.locator('#listing-status').isHidden(), true);
+  assert.equal(rec.mocked.length, before, 'reading a pasted link sends nothing');
+  await page.fill('#listing-link', 'https://www.airbnb.com/rooms/123456789');
+  await search(page, VENICE);
+  await page.waitForSelector('#facts');
+  await settled(page);
+  await toEarn(page);
+  assert.match(await text(page, '#listing-line'), /^Already listed on Airbnb\./);
+  const q = new URLSearchParams((await page.locator('#add-to-host').getAttribute('href')).split('#')[1]);
+  assert.equal(q.get('listing'), 'https://www.airbnb.com/rooms/123456789');
+});
+
+await scenario('already renting it out: with no link the earnings page says "Not detected" and sends no listing', async (page, rec) => {
+  await happy(page, rec);
+  await toEarn(page);
+  assert.match(await text(page, '#listing-line'), /^Not detected\./);
+  assert.doesNotMatch(await text(page, '#listing-line'), /not listed|unlisted/i, 'it never claims the place is unlisted');
+  const q = new URLSearchParams((await page.locator('#add-to-host').getAttribute('href')).split('#')[1]);
+  assert.equal(q.get('listing'), null);
+});
+
 // ---- the county path (first choice): Los Angeles County's public services, mocked from synthetic fixtures ----------------
 const PFX = path.join(ROOT, 'core/tests/fixtures/providers');
 const pfx = (n) => JSON.parse(fs.readFileSync(path.join(PFX, n), 'utf8'));
@@ -752,6 +782,40 @@ const withCounty = (over, fn) => async (page, rec, ctx) => { override = countyWo
 const noNominatim = (rec) => assert.equal(rec.mocked.some((u) => u.includes('nominatim')), false, 'Nominatim was not used');
 const countyFetch = async (u, init) => { const a = answer(String(u)); if (!a) throw new Error(`unmocked ${u}`); return json(a.body, a.status); };
 async function countyPage(page) { await page.goto(URL_PAGE); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page); }
+
+await scenario('what comparable listings ask: a Los Angeles County house with bedrooms gets percentages, dollars only from a nearby neighbourhood, and no yearly figure', withCounty({}, async (page, rec) => {
+  await countyPage(page);
+  const before = rec.mocked.length;
+  await toEarn(page);
+  await page.waitForSelector('#worth-adding:not([hidden])');
+  const card = page.locator('#worth-adding');
+  const text = (await card.innerText()).replace(/\s+/g, ' ');
+  assert.equal(await card.locator('h2').innerText(), 'What comparable listings ask');
+  assert.match(text, /among houses with 3 bedrooms in the same Los Angeles neighbourhood/);
+  const items = await card.locator('.worth-item').evaluateAll((els) => els.map((e) => ({ key: e.dataset.feature, headline: e.querySelector('[data-worth-headline]').textContent, dollars: e.querySelector('[data-worth-dollars]')?.textContent ?? null })));
+  assert.ok(items.length >= 1 && items.length <= 5, JSON.stringify(items));
+  assert.equal(items[0].key, 'private_pool', 'the largest clear difference comes first');
+  for (const it of items) assert.match(it.headline, /^Houses like yours with an? [a-z ]+ ask about \d+% more a night \(roughly (under 1|\d+)% to \d+%\)\.$/);
+  assert.ok(!items.some((it) => it.key === 'hot_tub'), 'among 3-bedroom houses a hot tub shows no clear difference, so it has no card');
+  assert.match(await card.locator('[data-worth-notclear]').innerText(), /^No clear difference in asking rates: .*hot tub/);
+  // dollars only where a neighbourhood near the address lends a rate; the two must agree on every card
+  const withDollars = items.filter((it) => it.dollars);
+  assert.ok(withDollars.length === 0 || withDollars.length === items.length);
+  for (const it of withDollars) assert.match(it.dollars, /^At the typical asking rate near you \(\$[\d,]+ for 3 bedrooms in [^)]+\) that is about \$[\d,]+ to \$[\d,]+ a night\.$/);
+  assert.doesNotMatch(text, /a year|nights a year|more nights|will earn|worth \$/i, 'no yearly figure and no promise');
+  assert.match(text, /It is not proof that adding one would earn this/);
+  assert.match(text, /leaves out what the amenity costs to buy, install and run/);
+  assert.match(text, /asking prices, not what guests paid/);
+  assert.match(text, /Inside Airbnb, Los Angeles, \d{4}-\d{2}-\d{2} \(CC BY 4\.0\)/);
+  assert.equal(await card.locator('a[href="https://insideairbnb.com/get-the-data/"]').count(), 1);
+  assert.equal(rec.mocked.length, before, 'showing it asks no service for anything');
+}));
+
+await scenario('what comparable listings ask: a different address area, or no bedrooms, shows nothing at all', async (page, rec) => {
+  await happy(page, rec); // the older, non-county path
+  await toEarn(page);
+  assert.equal(await page.locator('#worth-adding').isHidden(), true);
+});
 
 await scenario('county path: an LA address uses the county services; floors, bathrooms, roof and yards are filled in; earnings equal core', withCounty({}, async (page, rec) => {
   await countyPage(page);

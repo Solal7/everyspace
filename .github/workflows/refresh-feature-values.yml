@@ -1,0 +1,54 @@
+# Once a month, look for a newer Inside Airbnb Los Angeles snapshot. If there is one, rebuild the comparable-listing figures
+# (core/data/feature-values-la.js), run their tests, and open a pull request with a before/after summary for a person to review.
+# It never pushes to main. If the rebuilt figures look wrong the script fails and nothing is proposed (scripts/refresh-feature-values.mjs).
+name: Refresh comparable-listing figures
+
+on:
+  schedule:
+    - cron: '17 9 1 * *'
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: 'Snapshot date to use (YYYY-MM-DD). Leave empty to look for the newest.'
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: refresh-feature-values
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rebuild the table if a newer snapshot exists
+        env:
+          SNAPSHOT_DATE: ${{ inputs.snapshot }}
+        run: node scripts/refresh-feature-values.mjs --summary-file "$RUNNER_TEMP/summary.md"
+      - name: Open a pull request if the table changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- core/data/feature-values-la.js; then
+            echo "The table did not change."
+            exit 0
+          fi
+          snapshot="$(node --input-type=module -e "import('./core/data/feature-values-la.js').then((m) => console.log(m.FEATURE_VALUES_LA.snapshot))")"
+          branch="auto/feature-values-$snapshot"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add core/data/feature-values-la.js
+          git commit -m "Refresh comparable-listing figures from the $snapshot Inside Airbnb snapshot"
+          git push --force origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "Refresh comparable-listing figures ($snapshot snapshot)" \
+            --body-file "$RUNNER_TEMP/summary.md" || echo "A pull request for $branch is already open."

@@ -42,6 +42,12 @@
         </div>
         <p id="address-help" class="tiny muted">Start typing and pick your address</p>
       </div>
+      <div>
+        <label class="f" for="listing-link">Already renting it out? <span class="muted">(optional)</span></label>
+        <input id="listing-link" name="listing" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="600" placeholder="Paste your Airbnb, Vrbo or other listing link" aria-describedby="listing-help listing-status">
+        <p id="listing-help" class="tiny muted">Searching the web cannot tell if an address is listed, because sites hide it. A link can. It is read in your browser only: Everyspace does not open it.</p>
+        <p id="listing-status" class="tiny" role="status" aria-live="polite" data-state="none" hidden></p>
+      </div>
       <div class="row">
         <button class="btn primary" id="address-submit" type="submit">Find my property</button>
         <button class="btn ghost" id="manual-start" type="button">Skip and enter details myself</button>
