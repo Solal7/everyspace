@@ -188,9 +188,11 @@ await scenario('what comparable listings ask: shown once there are photos, leavi
   const box = page.locator('[data-ph=compare]');
   assert.match(await box.locator('b').first().innerText(), /^What comparable listings ask$/);
   assert.match(await page.locator('[data-ph=compare-seen]').innerText(), /^Your photos already show: hot tub, fire pit, backyard\. Those are left out below\.$/);
-  const keys = await box.locator('li').evaluateAll((els) => els.map((e) => e.dataset.feature));
+  const owned = (await box.locator('[data-ph=compare-owned]').innerText()).replace(/\s+/g, ' ');
+  assert.match(owned, /^You already have Hot tub Houses like yours with a hot tub ask about \d+% more a night \(roughly \d+% to \d+%\)\. Put a photo of it among your first few\.$/, 'what the photos show and comparable listings ask more for is named as already yours');
+  const keys = await box.locator(':scope > ul > li').evaluateAll((els) => els.map((e) => e.dataset.feature));
   assert.deepEqual(keys, ['private_pool', 'sauna'], 'a small house: hot tub would lead, but the photos show one, so the pool and the sauna remain');
-  const first = (await box.locator('li').first().innerText()).replace(/\s+/g, ' ');
+  const first = (await box.locator(':scope > ul > li').first().innerText()).replace(/\s+/g, ' ');
   assert.match(first, /^Private pool Houses like yours with a private pool ask about \d+% more a night \(roughly \d+% to \d+%\)\. At the typical asking rate near you \(\$[\d,]+ for 2 bedrooms in [^)]+\) that is about \$[\d,]+ to \$[\d,]+ a night\.$/);
   const text = (await box.innerText()).replace(/\s+/g, ' ');
   assert.match(text, /No clear difference in asking rates: /);
@@ -198,7 +200,10 @@ await scenario('what comparable listings ask: shown once there are photos, leavi
   assert.match(text, /It is not proof that adding one would earn this/);
   assert.doesNotMatch(text, /a year|will earn/i);
   await page.selectOption('[data-ph=label]', 'kitchen'); // the owner says it is a kitchen: their word wins, but the amenities seen in it stay seen
-  assert.equal(await page.locator('[data-ph=compare] li').count(), 2);
+  assert.equal(await page.locator('[data-ph=compare] > ul > li').count(), 2);
+  await open(page, 'compare=1&ai=issues&note=1');
+  await add(page, [png('yard.png')]); await settle(page, 1);
+  assert.match(await page.locator('[data-ph=compare-note]').innerText(), /guest house is compared with small homes/);
 });
 
 await scenario('labels switched off: the host labels by hand and is told so plainly', async (page) => {

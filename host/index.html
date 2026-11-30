@@ -609,15 +609,19 @@ function saveAbout(placeId, about) {
 // What comparable listings ask for amenities this place does not have yet (core/value-cards.js). Only for a place whose kind,
 // bedrooms and position the scan found, and only inside the area the figures cover. What the photos show, and a pool or backyard
 // already added as a space, are left out. Returns null when nothing can honestly be said.
-function compareFor(placeId) {
+function compareFor(placeId, spaceId = null) {
   return (photos) => {
     const a = readAbout()[placeId], V = MODS.vc, D = MODS.fv?.FEATURE_VALUES_LA, T = MODS.tags;
     if (!a || !V || !D || !T || !V.covers(a.lat, a.lng, D)) return null;
-    const seen = T.featuresSeen(photos), kinds = new Set(placeSpaces(placeId).map((x) => x.category));
+    const spaces = placeSpaces(placeId), subject = V.subjectFor(spaces, a, spaceId); // the whole home, or a guest house as a small home; nothing for a pool or a driveway
+    if (!subject) return null;
+    const seen = T.featuresSeen(photos), kinds = new Set(spaces.map((x) => x.category));
     const has = [...seen, ...(kinds.has('pool') ? ['private_pool'] : []), ...(kinds.has('backyard') ? ['private_backyard'] : [])];
-    const r = V.valueCards({ kind: a.type === 'house' ? 'house' : 'unit', bedrooms: a.bedrooms, lat: a.lat, lng: a.lng, has }, D);
-    if (!r.ok) return null;
-    return { heading: V.HEADING, seen: seen.map((id) => T.PHOTO_FEATURES[id]), items: r.cards.slice(0, 3).map((c) => ({ key: c.key, label: c.label, ...V.cardText(r, c) })),
+    const r = V.valueCards({ ...subject, has }, D), all = V.valueCards({ ...subject, has: [] }, D);
+    if (!r.ok || !all.ok) return null;
+    // what the place already has that comparable listings ask more for: worth showing early, not worth building again
+    const owned = all.cards.filter((c) => has.includes(c.key)).map((c) => ({ key: c.key, label: c.label, headline: V.cardText(all, c).headline }));
+    return { heading: V.HEADING, note: subject.note, seen: seen.map((id) => T.PHOTO_FEATURES[id]), owned, items: r.cards.slice(0, 3).map((c) => ({ key: c.key, label: c.label, ...V.cardText(r, c) })),
       notClear: V.notClearText(r), caveat: V.CAVEAT, source: `${r.source.name}, ${r.source.area}, ${r.source.snapshot} (${r.source.licence})` };
   };
 }
@@ -1577,7 +1581,7 @@ function kitPhotos(s) {
     if (out._html !== html) { out.innerHTML = html; out._html = html; }
   };
   const off = st.subscribe(draw); draw();
-  const mount = MODS.photos.mountPhotos(slot, st, { spaces: () => placeSpaces(s.property_id), kindNames: SPACE_TYPES, cloud: PHOTO_CLOUD, onAddSpace: null, compare: compareFor(s.property_id) });
+  const mount = MODS.photos.mountPhotos(slot, st, { spaces: () => placeSpaces(s.property_id), kindNames: SPACE_TYPES, cloud: PHOTO_CLOUD, onAddSpace: null, compare: compareFor(s.property_id, s.id) });
   dlg().addEventListener('close', () => { off(); try { mount.destroy(); } catch { /* already gone */ } }, { once: true });
 }
 const defaultUnit = (category) => (['entire_home', 'private_room', 'adu'].includes(category) ? 'night' : ['storage', 'garage', 'parking_spot'].includes(category) ? 'month' : 'hour');
