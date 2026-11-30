@@ -16,6 +16,12 @@ test('a picture with crisp edges is sharp; a smooth one is blurry; brightness is
   assert.deepEqual(issuesFromMeasure(b), ['blurry']);
 });
 
+test('the calibrated threshold catches soft detail while keeping the clearest edges of a plain room', () => {
+  const wellLit = { brightness: 125, darkShare: 0.05, hash: '0000000000000000' };
+  assert.deepEqual(issuesFromMeasure({ ...wellLit, sharpness: 135 }), ['blurry']);
+  assert.deepEqual(issuesFromMeasure({ ...wellLit, sharpness: 181 }), []);
+});
+
 test('a nearly black picture is dark, and is not also called blurry; a dim but readable one is neither', () => {
   const black = measurePixels(picture(256, 192, (x, y) => ((Math.floor(x / 8) + Math.floor(y / 8)) % 2 ? 22 : 6)));
   assert.ok(black.brightness < DARK_MEAN && black.darkShare > 0.9);

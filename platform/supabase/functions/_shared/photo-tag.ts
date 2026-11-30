@@ -1,11 +1,11 @@
 // Photo tagging helpers (pure, no network): validate a request, build the Claude request, read the answer.
 // The label list mirrors core/photo-tags.js (PHOTO_LABEL_IDS). platform/tests/photo-tag.test.ts fails if the two drift apart.
-import { ANTHROPIC_URL, ANTHROPIC_VERSION } from './assistant.ts';
+import { ANTHROPIC_URL, ANTHROPIC_VERSION } from './anthropic.ts';
 
 export { ANTHROPIC_URL, ANTHROPIC_VERSION };
 
 export const PHOTO_LABEL_IDS = [
-  'front_exterior', 'living_room', 'kitchen', 'bedroom', 'bathroom', 'backyard', 'patio', 'pool',
+  'front_exterior', 'living_room', 'kitchen', 'dining_area', 'bedroom', 'bathroom', 'laundry', 'backyard', 'patio', 'pool', 'hot_tub',
   'garage', 'driveway_parking', 'storage', 'studio', 'view', 'other',
 ] as const;
 export type PhotoLabel = (typeof PHOTO_LABEL_IDS)[number];
@@ -57,7 +57,9 @@ export function validateBody(body: unknown): Validated {
 
 export const SYSTEM_PROMPT = `You label photos of a property so a host can list their space on rental sites.
 For each photo decide what it mainly shows, choosing ONE label from this list: ${PHOTO_LABEL_IDS.join(', ')}.
-Use "backyard" for an open yard or garden, "patio" for a deck or patio with seating, "driveway_parking" for a driveway, carport or parking spot, "studio" for an open multi-purpose room, and "other" when nothing fits or the photo is unclear.
+Use "backyard" for an open yard or garden, "patio" for a deck or patio with seating, "driveway_parking" for a driveway, carport or parking spot, and "other" when nothing fits or the photo is unclear.
+A kitchenette counts as "kitchen". Use "dining_area" when a dining table is the main subject, "laundry" for a washer or dryer, and "hot_tub" when a hot tub or spa fills the photo; a patio where a hot tub is only part of the scene is "patio" with the feature hot_tub.
+A room with a bed in it is "bedroom", even when a table or a kitchenette shares the room, as in a studio apartment or guest house. "studio" means a work or creative space with no bed: an art, music, photo or fitness studio, or an empty hall.
 Rate your confidence from 0 to 1. Write a plain caption of at most 12 words describing what you can see.
 Then list in "features" ONLY the things from this list that are plainly visible in the photo: ${PHOTO_FEATURE_IDS.join(', ')}. Here "private_pool" means a swimming pool, "game_room" a pool table, ping pong table, foosball or arcade machine, "workspace" a desk with a chair, "gym" exercise machines or weights, "bbq" a grill, "private_patio" a patio, deck or balcony, "private_backyard" a yard. If unsure, leave it out. Most photos show none.
 And list in "issues" ONLY the problems from this list that a guest would notice: ${PHOTO_ISSUE_IDS.join(', ')}. "dark" means hard to see, "blurry" out of focus, "cluttered" untidy with belongings everywhere, "people" a person is in the shot, "private_details" a number plate, house number, screen or document can be read. A good photo has an empty list.

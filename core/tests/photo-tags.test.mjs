@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PHOTO_LABELS, PHOTO_LABEL_IDS, SURE_ENOUGH, isPhotoLabel, labelName, normalizeTag, effectiveLabel, needsReview, photoCoverage, spacesSeenInPhotos, bestSpaceFor,
-  PHOTO_FEATURES, PHOTO_FEATURE_IDS, PHOTO_ISSUES, PHOTO_ISSUE_IDS, MODEL_ISSUE_IDS, featuresSeen, retakes, photoSetFor,
+  PHOTO_FEATURES, PHOTO_FEATURE_IDS, PHOTO_ISSUES, PHOTO_ISSUE_IDS, MODEL_ISSUE_IDS, featuresSeen, retakes, photoSetFor, photoTour, tourName,
 } from '../photo-tags.js';
 import { FEATURE_KEYS } from '../airbnb-amenities.js';
 import { SITE_FIT } from '../listing-kit.js';
@@ -12,7 +12,7 @@ test('every label has a name, and every space kind it points at or helps is a re
   for (const [id, l] of Object.entries(PHOTO_LABELS)) {
     assert.ok(l.label.length > 2, id);
     if (l.space) assert.ok(kinds.has(l.space), `${id} -> ${l.space}`);
-    for (const k of l.helps) assert.ok(kinds.has(k), `${id} helps ${k}`);
+    for (const k of [...l.helps, ...(l.fits ?? [])]) assert.ok(kinds.has(k), `${id} helps or fits ${k}`);
   }
   assert.ok(PHOTO_LABEL_IDS.includes('other'));
 });
@@ -143,4 +143,43 @@ test('photoSetFor: the shot of the space itself leads, then the other helpful sh
   assert.deepEqual(home.photos[1].issues, ['dark']);
   assert.deepEqual(home.missing, ['front_exterior', 'living_room', 'bedroom', 'bathroom']);
   assert.deepEqual(photoSetFor('other', 'x', photos), { photos: [], missing: [] });
+});
+
+// A guest house as its host photographed it for Airbnb: living room, kitchenette, the main room with the bed (four shots),
+// bathroom (two), the washer and dryer, then the patio and the hot tub.
+const GUEST_HOUSE = [
+  { id: 'tub2', name: 'tub-close.jpg', ai_label: 'hot_tub', ai_confidence: 0.95, features: ['hot_tub'] },
+  { id: 'lau', name: 'laundry.jpg', ai_label: 'laundry', ai_confidence: 0.9 },
+  { id: 'bed1', name: 'bed-1.jpg', ai_label: 'bedroom', ai_confidence: 0.9 },
+  { id: 'pat', name: 'patio.jpg', ai_label: 'patio', ai_confidence: 0.9, features: ['hot_tub', 'private_patio'] },
+  { id: 'liv', name: 'living.jpg', ai_label: 'living_room', ai_confidence: 0.9 },
+  { id: 'bath1', name: 'bath-1.jpg', ai_label: 'bathroom', ai_confidence: 0.9 },
+  { id: 'kit', name: 'kitchenette.jpg', ai_label: 'kitchen', ai_confidence: 0.9 },
+  { id: 'bed2', name: 'bed-2.jpg', ai_label: 'bedroom', ai_confidence: 0.9 },
+  { id: 'misc', name: 'sky.jpg', owner_label: 'other', space_id: 'adu-1' },
+  { id: 'bath2', name: 'bath-2.jpg', ai_label: 'bathroom', ai_confidence: 0.9 },
+];
+
+test('photoTour groups a listing\'s photos by room in a fixed order, with "Additional photos" last', () => {
+  const t = photoTour('adu', 'adu-1', GUEST_HOUSE);
+  assert.deepEqual(t.rooms.map((r) => [r.name, r.photos.map((p) => p.id)]), [
+    ['Living room', ['liv']], ['Kitchen', ['kit']], ['Bedroom', ['bed1', 'bed2']], ['Bathroom', ['bath1', 'bath2']], ['Laundry area', ['lau']],
+    ['Patio or deck', ['pat']], ['Hot tub', ['tub2']], ['Additional photos', ['misc']],
+  ]);
+  assert.equal(t.count, 10);
+  assert.equal(t.rooms[0].photos[0].cover, true, 'the first photo of the tour is the listing\'s first photo');
+  assert.equal(t.rooms.flatMap((r) => r.photos).filter((p) => p.cover).length, 1);
+  assert.deepEqual(t.missing, ['front_exterior'], 'the front of the home is still worth adding; a patio is shown when there is one but not asked for on a guest house');
+  assert.equal(tourName('other'), 'Additional photos'); assert.equal(tourName('laundry'), 'Laundry area'); assert.equal(tourName('nonsense'), 'Additional photos');
+  assert.deepEqual(photoTour('adu', 'adu-1', []), { rooms: [], count: 0, missing: ['front_exterior', 'living_room', 'kitchen', 'bedroom', 'bathroom'] });
+});
+
+test('a laundry area, a dining area and a hot tub belong on a home\'s listing when there is a photo, but are never asked for', () => {
+  for (const id of ['laundry', 'dining_area', 'hot_tub']) { assert.deepEqual(PHOTO_LABELS[id].helps, [], id); assert.ok(PHOTO_LABELS[id].fits.includes('entire_home'), id); }
+  const none = photoCoverage('entire_home', 'h', []);
+  for (const id of ['laundry', 'dining_area', 'hot_tub']) assert.ok(!none.wanted.includes(id) && !none.missing.includes(id), id);
+  assert.equal(bestSpaceFor('laundry', [{ id: 'p', category: 'pool' }, { id: 'h', category: 'entire_home' }]), 'h');
+  assert.equal(bestSpaceFor('hot_tub', [{ id: 'g', category: 'garage' }]), null);
+  assert.deepEqual(featuresSeen(GUEST_HOUSE), ['hot_tub', 'private_patio'], 'a close-up labelled hot tub counts as having one');
+  assert.deepEqual(featuresSeen([{ id: 'x', owner_label: 'hot_tub' }]), ['hot_tub']);
 });

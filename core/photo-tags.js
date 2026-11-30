@@ -8,17 +8,21 @@
 /**
  * `space` is the kind of space a photo of this label points at (so a photo of a pool can offer "add the pool"); null when it points at none.
  * `helps` lists the kinds of space whose listing is better with such a photo.
- * @type {Readonly<Record<string, {label: string, hint: string, space: string | null, helps: readonly string[]}>>}
+ * `fits` lists further kinds of space the photo belongs on when the host has one, without ever being asked for (a laundry area, a hot tub).
+ * @type {Readonly<Record<string, {label: string, hint: string, space: string | null, helps: readonly string[], fits?: readonly string[]}>>}
  */
 export const PHOTO_LABELS = Object.freeze({
   front_exterior: { label: 'Front of the home', hint: 'The street view guests arrive to', space: null, helps: ['entire_home', 'adu'] },
   living_room: { label: 'Living room', hint: 'Where guests sit', space: null, helps: ['entire_home', 'private_room', 'adu', 'studio'] },
-  kitchen: { label: 'Kitchen', hint: 'Counters, stove and fridge', space: null, helps: ['entire_home', 'adu'] },
+  kitchen: { label: 'Kitchen', hint: 'Counters, stove and fridge (a kitchenette counts)', space: null, helps: ['entire_home', 'adu'] },
+  dining_area: { label: 'Dining area', hint: 'The table and chairs', space: null, helps: [], fits: ['entire_home', 'adu'] },
   bedroom: { label: 'Bedroom', hint: 'The bed and the room around it', space: null, helps: ['entire_home', 'private_room', 'adu'] },
   bathroom: { label: 'Bathroom', hint: 'Shower or tub, sink', space: null, helps: ['entire_home', 'private_room', 'adu'] },
+  laundry: { label: 'Laundry area', hint: 'Washer and dryer', space: null, helps: [], fits: ['entire_home', 'adu'] },
   backyard: { label: 'Backyard', hint: 'The open yard, lawn or garden', space: 'backyard', helps: ['backyard'] },
-  patio: { label: 'Patio or deck', hint: 'Seating, shade, a grill', space: null, helps: ['backyard', 'entire_home'] },
+  patio: { label: 'Patio or deck', hint: 'Seating, shade, a grill', space: null, helps: ['backyard', 'entire_home'], fits: ['adu', 'private_room'] },
   pool: { label: 'Pool', hint: 'The whole pool and the deck around it', space: 'pool', helps: ['pool'] },
+  hot_tub: { label: 'Hot tub', hint: 'The tub and the space around it', space: null, helps: [], fits: ['entire_home', 'adu', 'backyard', 'pool'] },
   garage: { label: 'Garage', hint: 'Walls, door and floor, with the room it gives', space: 'garage', helps: ['garage'] },
   driveway_parking: { label: 'Driveway or parking spot', hint: 'The spot and how a car gets in', space: 'parking_spot', helps: ['parking_spot'] },
   storage: { label: 'Storage space', hint: 'The room itself, empty, with the door', space: 'storage', helps: ['storage'] },
@@ -157,7 +161,7 @@ export function spacesSeenInPhotos(photos, spaces) {
 }
 
 /**
- * Which space a photo with this label belongs on: the space whose kind comes first in the label's own `helps` list, else none.
+ * Which space a photo with this label belongs on: the space whose kind comes first in the label's own `helps` list, then its `fits` list, else none.
  * Nothing is guessed when no space fits: the photo stays unassigned and counts for every space.
  * @param {string | null} label
  * @param {Array<{id: string, category: string}>} spaces
@@ -166,7 +170,7 @@ export function spacesSeenInPhotos(photos, spaces) {
 export function bestSpaceFor(label, spaces) {
   if (!isPhotoLabel(label)) return null;
   const list = Array.isArray(spaces) ? spaces : [];
-  for (const kind of PHOTO_LABELS[label].helps) {
+  for (const kind of [...PHOTO_LABELS[label].helps, ...(PHOTO_LABELS[label].fits ?? [])]) {
     const hit = list.find((s) => s.category === kind);
     if (hit) return hit.id;
   }
@@ -185,6 +189,7 @@ export function featuresSeen(photos) {
     for (const f of pick(p.features, PHOTO_FEATURE_IDS)) seen.add(f);
     const label = effectiveLabel(p);
     if (label === 'pool') seen.add('private_pool');
+    if (label === 'hot_tub') seen.add('hot_tub');
     if (label === 'backyard') seen.add('private_backyard');
     if (label === 'patio') seen.add('private_patio');
   }
@@ -206,10 +211,11 @@ export function retakes(photos) {
  * @returns {{photos: Array<{id: string, label: string, name: string, caption: string, cover: boolean, issues: string[]}>, missing: string[]}}
  */
 export function photoSetFor(category, spaceId, photos) {
-  const wanted = PHOTO_LABEL_IDS.filter((id) => PHOTO_LABELS[id].helps.includes(category));
+  const wanted = PHOTO_LABEL_IDS.filter((id) => PHOTO_LABELS[id].helps.includes(category)); // the shots worth asking for
+  const fits = PHOTO_LABEL_IDS.filter((id) => PHOTO_LABELS[id].helps.includes(category) || PHOTO_LABELS[id].fits?.includes(category)); // every shot that belongs here, in tour order
   // The space's own shot leads: a pool listing opens on the pool, a home on its front.
   const lead = wanted.find((id) => PHOTO_LABELS[id].space === category) ?? wanted[0] ?? null;
-  const order = lead ? [lead, ...wanted.filter((id) => id !== lead)] : wanted;
+  const order = lead ? [lead, ...fits.filter((id) => id !== lead)] : fits;
   // An unsure guess counts only once the host has put the photo on this space themselves.
   const mine = photosFor(Array.isArray(photos) ? photos : [], spaceId).filter((p) => !needsReview(p) || p.space_id === spaceId)
     .map((p) => ({ p, label: effectiveLabel(p) })).filter((x) => x.label);
@@ -219,4 +225,27 @@ export function photoSetFor(category, spaceId, photos) {
   const out = kept.map((x, i) => ({ id: x.p.id, label: /** @type {string} */ (x.label), name: String(x.p.name ?? ''), caption: String(x.p.caption ?? ''), cover: i === 0, issues: pick(x.p.issues, PHOTO_ISSUE_IDS) }));
   const have = new Set(out.map((x) => x.label));
   return { photos: out, missing: wanted.filter((id) => !have.has(id)) };
+}
+
+/** What a room is called in a listing's photo tour. Photos that fit no room sit under "Additional photos", as on Airbnb. @param {string} label */
+export const tourName = (label) => (label === 'other' || !isPhotoLabel(label) ? 'Additional photos' : PHOTO_LABELS[label].label);
+
+/**
+ * A listing's photos as a tour: one group per room, in the order of `photoSetFor`, each group's photos kept in that order too.
+ * The very first photo of the tour is the listing's first photo.
+ * @param {string} category @param {string | null} spaceId @param {PhotoRow[]} photos
+ * @returns {{rooms: Array<{label: string, name: string, photos: ReturnType<typeof photoSetFor>['photos']}>, count: number, missing: string[]}}
+ */
+export function photoTour(category, spaceId, photos) {
+  const set = photoSetFor(category, spaceId, photos);
+  /** @type {ReturnType<typeof photoTour>['rooms']} */ const rooms = [];
+  for (const p of set.photos) {
+    const key = isPhotoLabel(p.label) && p.label !== 'other' ? p.label : 'other';
+    let room = rooms.find((r) => r.label === key);
+    if (!room) { room = { label: key, name: tourName(key), photos: [] }; rooms.push(room); }
+    room.photos.push(p);
+  }
+  const extra = rooms.findIndex((r) => r.label === 'other'); // "Additional photos" always closes the tour
+  if (extra >= 0 && extra < rooms.length - 1) rooms.push(...rooms.splice(extra, 1));
+  return { rooms, count: set.photos.length, missing: set.missing };
 }

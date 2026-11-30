@@ -882,7 +882,9 @@ try {
     await page.selectOption('dialog[open] #kit-photos-panel [data-ph=label]', 'pool');
     await page.waitForSelector('dialog[open] [data-kit-photo]');
     const row = (await page.locator('dialog[open] [data-kit-photo]').innerText()).replace(/\s+/g, ' ');
-    check(/^1\. Pool First photo IMG_0001\.png/.test(row) && /Small photo\./.test(row), `once it is called a pool it leads the pool listing, with its file name and a note that it is small (${row})`);
+    check(/^1\. IMG_0001\.png First photo/.test(row) && /Small photo\./.test(row), `once it is called a pool it leads the pool listing, with its file name and a note that it is small (${row})`);
+    if (process.env.SHOT_DIR) await page.locator('dialog[open]').screenshot({ path: `${process.env.SHOT_DIR}/listing-tour.png` }); // for a person to look at; never asserted on
+    check(await page.locator('dialog[open] [data-tour-room=pool] h4').innerText() === 'Pool' && await page.locator('dialog[open] [data-tour-room]').count() === 1, 'the tour is grouped by room, here one room: Pool');
     check(await page.locator('dialog[open] [data-kit-photo-missing]').count() === 0, 'nothing is listed as missing any more');
     check(await page.locator('dialog[open] [data-kit-photo] img').getAttribute('alt') === 'A pool with a wide deck', 'the photo keeps its text description');
     const cmp = (await page.locator('dialog[open] [data-ph=compare]').innerText()).replace(/\s+/g, ' ');

@@ -229,6 +229,44 @@ await scenario('wrong file types and oversized files are refused with a reason; 
   assert.equal(await page.evaluate(() => window.__store.items.length), 0);
 });
 
+await scenario('HEIC and HEIF are accepted when the decoder works and the model receives JPEG', async (page) => {
+  // Simulate a browser with the HEIF codec. The real bitmap and canvas still do the resizing and JPEG encoding.
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window);
+    window.__heifDecodes = [];
+    window.createImageBitmap = (blob) => {
+      if (['image/heic', 'image/heif'].includes(blob.type)) {
+        window.__heifDecodes.push(blob.type);
+        return decode(blob.slice(0, blob.size, 'image/png'));
+      }
+      return decode(blob);
+    };
+  });
+  await open(page);
+  const accept = (await page.locator('[data-ph=file]').getAttribute('accept')).split(',');
+  for (const type of ['image/heic', 'image/heif', '.heic', '.heif']) assert.ok(accept.includes(type), type);
+  await add(page, [{ ...png('sample.heic'), mimeType: 'image/heic' }, { ...png('sample.heif'), mimeType: 'image/heif' }]);
+  await settle(page, 2);
+  await page.getByText('Added 2 photos.', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__heifDecodes), ['image/heic', 'image/heif']);
+  const sent = (await page.evaluate(() => window.__classify)).flat();
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every((x) => x.media_type === 'image/jpeg' && x.bytes > 10));
+});
+
+await scenario('HEIC and HEIF that the browser cannot decode are refused with the format message', async (page) => {
+  await open(page);
+  const unreadable = (ext) => ({ name: 'broken.' + ext, mimeType: 'image/' + ext, buffer: Buffer.from('unreadable') });
+  await add(page, [unreadable('heic'), unreadable('heif'), png('supported.png')]);
+  await page.getByText(/Added 1 photo\./).waitFor();
+  await settle(page, 1);
+  const status = await page.locator('.ph-status').innerText();
+  assert.match(status, /broken\.heic: use a JPEG, PNG or WebP photo/);
+  assert.match(status, /broken\.heif: use a JPEG, PNG or WebP photo/);
+  assert.equal(await page.locator('.ph-tile').count(), 1, 'neither rejected file has a tile');
+  assert.deepEqual((await page.evaluate(() => window.__classify)).flat().map((x) => x.media_type), ['image/jpeg']);
+});
+
 await scenario('at most 30 photos per place; more than six are read in batches of six', async (page) => {
   await open(page);
   await add(page, Array.from({ length: 14 }, (_, i) => png(`p${i}.png`))); await settle(page, 14);

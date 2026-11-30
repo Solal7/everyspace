@@ -5,6 +5,7 @@
 // built from an explicit list of fields: no guest names, no reservation summaries or raw data, no calendar links, no feed tokens,
 // no listing links and no street address (city and state only). Text the host typed (place and space titles) is stripped of
 // angle brackets so it cannot close the <host_data> tag it sits in.
+import { ANTHROPIC_URL, ANTHROPIC_VERSION } from './anthropic.ts';
 import { siteName } from './guard.ts';
 import { isStale } from './sync.ts';
 
@@ -18,8 +19,7 @@ export const MAX_OUTPUT_TOKENS = 700;
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 export const DEFAULT_HOURLY_LIMIT = 20;
 export const UPSTREAM_TIMEOUT_MS = 25_000;
-export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
-export const ANTHROPIC_VERSION = '2026-10-21';
+export { ANTHROPIC_URL, ANTHROPIC_VERSION };
 // Server-side refusal fallback: a request the model's safety classifiers decline is re-run on Anthropic's recommended model.
 export const ANTHROPIC_BETA = 'server-side-fallback-2026-07-01';
 
