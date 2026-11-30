@@ -112,3 +112,20 @@ export function spacesSeenInPhotos(photos, spaces) {
   }
   return [...out.values()];
 }
+
+/**
+ * Which space a photo with this label belongs on: the space whose kind comes first in the label's own `helps` list, else none.
+ * Nothing is guessed when no space fits: the photo stays unassigned and counts for every space.
+ * @param {string | null} label
+ * @param {Array<{id: string, category: string}>} spaces
+ * @returns {string | null} the space's id
+ */
+export function bestSpaceFor(label, spaces) {
+  if (!isPhotoLabel(label)) return null;
+  const list = Array.isArray(spaces) ? spaces : [];
+  for (const kind of PHOTO_LABELS[label].helps) {
+    const hit = list.find((s) => s.category === kind);
+    if (hit) return hit.id;
+  }
+  return null;
+}

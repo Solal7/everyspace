@@ -50,19 +50,26 @@ See [`platform/README.md`](platform/README.md) and the game plan in [`platform/d
 - **Where the numbers come from:** prices and bookings are Everyspace planning defaults, labelled as such, with no market source yet, so every estimate is low confidence. Enter your own price, bookings or costs and your numbers replace the defaults. Local rules (for example Los Angeles home-sharing) are marked unverified, because the official pages could not be read.
 - **Nothing is saved.** No sign-in, no account, nothing stored by Everyspace. Your address is sent to OpenStreetMap's Nominatim to find it, and the parcel lookup goes to the county's public service, only when you press the button.
 
+**Already listed?** The estimator has an optional "Already renting it out?" box. A pasted listing link says "Already listed on Airbnb"; with no link it says "Not detected", never "not listed", because searching an address cannot tell (sites hide it). The link is read in the page and not opened.
+
+**Set up after adding.** Adding a property asks only for the address. Then a "Set up" card walks through: connect the sites already used (Airbnb first), add photos (labelled by you, or suggested by Claude once the `photo-tag` function is deployed), and choose where else to list. See [`docs/photos.md`](docs/photos.md).
+
 ## Shared logic (`core/`)
 
 Plain JavaScript with no dependencies, used by the estimator and tests (and meant for edge functions). Money is whole cents; no module reads the clock.
 
 - `availability.js`: which bookings conflict (mirrors the database rules).
 - `geometry.js`: area and distance helpers for lots and roofs.
+- `listing-status.js`: is it already listed, from a pasted link.
 - `opportunities.js`: which ways a property could earn, and what is still unknown.
 - `optimizer.js`: the best combination of opportunities (not a plain sum).
 - `parcel.js`: address to parcel to property profile.
+- `photo-tags.js`: what a photo shows (fixed label list; the owner's label beats the model's).
 - `profile.js`: property profile that keeps every value and its history.
 - `provenance.js`: tags each value with its source and confidence; owner corrections win.
 - `regulatory.js`: whether a use is allowed, from rules kept as data.
 - `revenue.js`: conservative, baseline and optimistic earnings estimate.
+- `setup-plan.js`: the order of the set-up steps after a property is added.
 - `types.js`: the shared contracts.
 - `data/`: planning defaults, categories, platform fees, rules, parcel services and scenario spreads.
 

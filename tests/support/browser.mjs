@@ -32,6 +32,7 @@ export async function blockHostHelpers(page) {
   await page.route((url) => modules.some((file) => url.pathname.endsWith(file)), (route) => route.abort());
   return {
     failed,
-    allFailed: () => failed.length === modules.length && modules.every((file) => failed.some((url) => url.endsWith(file))),
+    // Every blocked module failed, and nothing else did. A module may fail more than once: other helper modules import it too.
+    allFailed: () => failed.every((url) => modules.some((file) => url.endsWith(file))) && modules.every((file) => failed.some((url) => url.endsWith(file))),
   };
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PHOTO_LABELS, PHOTO_LABEL_IDS, SURE_ENOUGH, isPhotoLabel, labelName, normalizeTag, effectiveLabel, needsReview, photoCoverage, spacesSeenInPhotos,
+  PHOTO_LABELS, PHOTO_LABEL_IDS, SURE_ENOUGH, isPhotoLabel, labelName, normalizeTag, effectiveLabel, needsReview, photoCoverage, spacesSeenInPhotos, bestSpaceFor,
 } from '../photo-tags.js';
 import { SITE_FIT } from '../listing-kit.js';
 
@@ -80,4 +80,15 @@ test('inputs are never mutated', () => {
   const photos = Object.freeze([Object.freeze({ id: '1', ai_label: 'pool', ai_confidence: 0.9 })]);
   const spaces = Object.freeze([Object.freeze({ category: 'garage' })]);
   assert.doesNotThrow(() => { spacesSeenInPhotos(photos, spaces); photoCoverage('pool', 's', photos); });
+});
+
+test('bestSpaceFor: the first space the label helps; nothing is guessed when none fits', () => {
+  const spaces = [{ id: 'h', category: 'entire_home' }, { id: 'p', category: 'pool' }, { id: 'b', category: 'backyard' }];
+  assert.equal(bestSpaceFor('pool', spaces), 'p');
+  assert.equal(bestSpaceFor('kitchen', spaces), 'h');
+  assert.equal(bestSpaceFor('patio', spaces), 'b', 'a patio helps a backyard first');
+  assert.equal(bestSpaceFor('garage', spaces), null);
+  assert.equal(bestSpaceFor('view', spaces), null);
+  assert.equal(bestSpaceFor('nope', spaces), null);
+  assert.equal(bestSpaceFor('pool', null), null);
 });

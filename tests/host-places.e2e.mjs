@@ -189,7 +189,7 @@ const FAKE_SCAN = (mapResult) => {
   const COCHRAN = [idea('backyard', 'Backyard', true, 249700, 700100), idea('private_room', 'Private room', true, 434400, 1218000), idea('parking_spot', 'Driveway parking', true, 60000, 180000),
     idea('garden_plot', 'Garden bed space', false, 11500, 32200), idea('pool', 'Pool', true, null, 5)];
   const EVIL = [idea('pool', '<b>Pool</b><img src=x onerror=window.__x=2>', true, 400000, 1250000), idea('backyard', 'Backyard', true, 249700, 700100), idea('parking_spot', 'Driveway parking', true, 60000, 180000)];
-  window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), scanProperty: async (address, opts = {}) => {
+  window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), connectAfter: false, scanProperty: async (address, opts = {}) => {
     X.calls.push({ address, picked: opts.picked ?? null, unit: opts.unit ?? null });
     opts.onProgress?.({ key: 'address', label: 'Finding the address', done: false });
     if (X.gate) await X.gate;
@@ -808,6 +808,69 @@ try {
     await o.page.goto(PAGE); await o.page.waitForSelector('#assistant');
     check(await o.page.locator('#ask').count() === 0 && off.log.every((l) => !l.path.includes('/functions/v1/assistant')), 'switched off (as on the live site today): no box and no request');
     await o.context.close();
+  }
+
+  // ---------------------------------------------------------------- 9. "Set up <place>": only the address is asked; sites are connected first (Airbnb before others); then photos, labelled; then more sites
+  {
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const b = new Backend(empty()); b.fn['calendar-sync'] = async () => ({ body: { synced: 1, results: [{ ok: true }] } });
+    const tagCalls = [];
+    b.fn['photo-tag'] = async (body) => { tagCalls.push(body); return { body: { tags: body.images.map((i) => ({ id: i.id, label: 'pool', confidence: 0.95, caption: 'A pool with a wide deck' })), model: 'm', usage: { input_tokens: 1, output_tokens: 1 } } }; };
+    const { context, page } = await open(b);
+    await page.goto(PAGE); await page.waitForSelector('.tabs');
+    await page.evaluate(() => { window.EVERYSPACE_FLAGS.connectAfter = true; }); // the page's default: sites are connected after the property is added
+    await goPlaces(page); await page.waitForSelector('[data-add-slot] .ap input[name=address]');
+    await page.locator('[data-add-slot] input[name=address]').fill(`${CORBIN}, Los Angeles, CA 91356`);
+    await page.click('.ap [data-ap=scan]'); await found(page);
+    check(await page.locator('.ap [data-ap=paste]').count() === 0 && await page.locator('.ap [data-ap=renting]').count() === 0, 'adding a property no longer asks for listing links');
+    check(/connect any site this is already on, starting with Airbnb/.test(await page.locator('.ap [data-ap=after]').innerText()), 'it says what comes next instead');
+    await page.locator('.ap [data-idea=entire_home]').check();
+    await page.click('.ap [data-ap=add]');
+    await page.waitForSelector('#guide');
+    const guide = page.locator('#guide');
+    check(/^Set up 5741 Corbin Avenue/.test(await guide.locator('h2').innerText()) && /0 of 3 done/.test(await guide.innerText()), 'a "Set up" card opens for the new place');
+    check(await guide.locator('[aria-current=step]').count() === 1 && await guide.locator('[aria-current=step]').getAttribute('data-step') === 'connect', 'the first open step is connecting the sites already in use');
+    check(JSON.stringify(await guide.locator('[data-guide-ask] button').allInnerTexts()) === JSON.stringify(['Airbnb', 'Vrbo', 'Booking.com', 'Another site', 'No, it is not listed yet']), 'Airbnb comes first, then the other big sites, then "not listed yet"');
+    check(await guide.locator('[data-photos-mount]').count() === 0, 'photos wait until the sites are dealt with');
+    for (const w of [320, 390]) {
+      await page.setViewportSize({ width: w, height: 844 });
+      const m = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        small: [...document.querySelectorAll('#guide button')].filter((e) => e.getBoundingClientRect().height < 43.5).map((e) => e.textContent.trim()) }));
+      check(m.over <= 0 && m.small.length === 0, `${w} px: the "Set up" card fits and every button is at least 44 px tall (${JSON.stringify(m)})`);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await guide.locator('[data-guide-ask] button', { hasText: 'Airbnb' }).click();
+    await page.waitForSelector('dialog[open] form[data-form=site]');
+    check(await page.locator('dialog[open] select[name=channel]').inputValue() === 'airbnb', 'Airbnb arrives already chosen in "Add a site"');
+    await page.click('dialog[open] button[type=submit]');
+    await page.waitForSelector('#guide [data-guide-connect]');
+    check(posts(b, 'channel_listings').length === 1 && posts(b, 'channel_listings')[0].channel === 'airbnb', 'the Airbnb listing is saved');
+    check(/Connect Airbnb/.test(await page.locator('#guide [data-guide-connect]').innerText()) && await page.locator('#guide [data-photos-mount]').count() === 0, 'with a site listed, connecting it is still the step before photos');
+    const spaceId = b.db.spaces[0].id;
+    await page.locator('#guide [data-act=guideconnect]').click();
+    check(await page.evaluate(() => document.activeElement?.closest('form')?.dataset.channel) === 'airbnb', 'Connect Airbnb opens that listing and puts the cursor in its calendar link box');
+    await page.keyboard.type('https://www.airbnb.com/calendar/ical/12345.ics?s=abc'); await page.keyboard.press('Enter');
+    await page.waitForSelector('#guide [data-photos-mount] .ph');
+    check(b.db.calendar_imports.some((i) => i.space_id === spaceId && i.channel === 'airbnb'), 'the calendar link is saved, and the guide moves on to photos');
+    // photos
+    check(/stay on this page/.test(await page.locator('#guide [data-ph=local]').innerText()) && /sends a smaller copy to Claude/.test(await page.locator('#guide [data-ph=privacy]').innerText()), 'it says photos are not saved yet and that a smaller copy goes to Claude');
+    await page.setInputFiles('#guide [data-ph=file]', [{ name: 'IMG_0001.png', mimeType: 'image/png', buffer: PNG }]);
+    await page.waitForSelector('#guide .ph-tile[data-state=ok]');
+    check(tagCalls.length === 1 && tagCalls[0].images.length === 1 && tagCalls[0].images[0].media_type === 'image/jpeg' && !JSON.stringify(tagCalls[0]).includes('IMG_0001'), 'one shrunk JPEG is sent for reading, without its file name');
+    check(await page.locator('#guide [data-ph=badge]').innerText() === 'Suggested: Pool', 'the photo is labelled as a pool');
+    check(await page.locator('#guide .ph-tile img').getAttribute('alt') === 'A pool with a wide deck', 'the picture has a text description');
+    check(/Add Pool/.test(await page.locator('#guide [data-ph=seen]').innerText()), `a photo of a pool offers to add the pool as a space (${(await page.locator('#guide [data-ph=seen]').innerText()).replace(/\s+/g, ' ')})`);
+    await page.locator('#guide [data-ph=seen] button').click();
+    await page.waitForFunction(() => document.querySelectorAll('#guide [data-ph=seen]').length === 0);
+    check(posts(b, 'spaces').some((x) => x.category === 'pool'), 'the pool space is saved');
+    await page.selectOption('#guide .ph-tile [data-ph=label]', 'backyard');
+    check(await page.locator('#guide [data-ph=badge]').innerText() === 'You chose this', 'the owner can change the label, and their choice is marked');
+    await page.locator('#guide [data-act=guideskip][data-step=photos]').click();
+    await page.waitForSelector('#guide li[data-step=sites][aria-current=step]');
+    check(await page.locator('#guide li[data-step=sites] [data-where] [data-site=swimply]').count() === 1, 'the pool the photo showed is now offered Swimply in the last step');
+    await page.locator('#guide [data-act=guidedismiss]').click();
+    check(await page.locator('#guide').count() === 0, '"Not now" closes the guide');
+    await context.close();
   }
 
   check(errors.length === 0, `zero console errors and unhandled rejections${errors.length ? ': ' + errors.join(' | ') : ''}`);

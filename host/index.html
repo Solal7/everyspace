@@ -422,6 +422,7 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 </style>
 <link rel="stylesheet" href="../estimate/lot-map.css">
 <link rel="stylesheet" href="./add-property.css">
+<link rel="stylesheet" href="./setup-guide.css">
 </head>
 <body>
 <div id="app">
@@ -576,16 +577,16 @@ const must = ({ data, error }) => { if (error) throw fail(error); return data; }
 // ------------------------------------------------------------------ state
 const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] },
   resFilter: null, calSpace: null, calMonth: null, // which reservations Today lists, and the listing and month the calendar shows
-  justAdded: [] }; // the spaces added a moment ago, for the "Where to list it" card on Listings
+  justAdded: [], guide: null }; // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
 const RESERVATION_LIMIT = 1000;
 
 // ------------------------------------------------------------------ helper modules, loaded on first use (the page works without them)
 // The assistant, calendar capabilities and steps, and listing kit are plain modules shared with the tests.
-const MODS = { advisor: null, caps: null, kit: null, siteHelp: null };
+const MODS = { advisor: null, caps: null, kit: null, siteHelp: null, plan: null, guide: null, photos: null, tags: null };
 let modsLoading = null;
 function loadMods() {
-  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js'].map((u) => import(u).catch(() => null)))
-    .then(([advisor, caps, kit, siteHelp]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp }); if (S.user && S.ready && !dlg().open) render(); });
+  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js', '../core/setup-plan.js', './setup-guide.js', './photos.js', '../core/photo-tags.js'].map((u) => import(u).catch(() => null)))
+    .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags }); if (S.user && S.ready && !dlg().open) render(); });
   return modsLoading;
 }
 // Questions in the host's own words need the `assistant` server function and its key (docs/assistant.md). Until the owner
@@ -635,12 +636,14 @@ function pendingFrom(address, spacesText) {
   }
   return { address: a, spaces, keys };
 }
+// The listing link the estimator carried over ("Already renting it out?"): kept only if it is a plain web address.
+function listingFrom(v) { const t = clean(v, 600); return /^https?:\/\/[^\s]+$/i.test(t) ? t : ''; }
 function readPending() {
   try {
     const hp = new URLSearchParams(location.hash.slice(1));
     if (hp.get('add')) {
       const p = pendingFrom(hp.get('address'), hp.get('spaces'));
-      if (p) p.ideas = ideasFrom(hp.get('ideas'));
+      if (p) { p.ideas = ideasFrom(hp.get('ideas')); p.listing = listingFrom(hp.get('listing')); }
       history.replaceState(null, '', location.pathname + location.search); // the address does not stay in the address bar
       if (p) { try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch { /* private window: kept for this page view only */ } return p; }
     }
@@ -649,7 +652,7 @@ function readPending() {
     if (!address) return null;
     const spaces = (Array.isArray(kept.spaces) ? kept.spaces : []).filter((x) => x && SPACE_TYPES[x.type]).slice(0, 12).map((x) => ({ type: x.type, title: clean(x.title, 60) || SPACE_TYPES[x.type] }));
     const keys = [...new Set((Array.isArray(kept.keys) ? kept.keys : []).filter((k) => typeof k === 'string' && /^[a-z_]{2,40}$/.test(k)))].slice(0, 12);
-    return { address, spaces, keys, ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).slice(0, 24) };
+    return { address, spaces, keys, listing: listingFrom(kept.listing), ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).slice(0, 24) };
   } catch { return null; }
 }
 function clearPending() { S.pending = null; try { sessionStorage.removeItem(PENDING_KEY); } catch { /* nothing kept */ } }
@@ -669,7 +672,7 @@ const STATE_ZONE = { CA: 0, WA: 0, OR: 0, NV: 0, MT: 1, WY: 1, UT: 1, CO: 1, NM:
 const zoneForState = (st) => TIME_ZONES[STATE_ZONE[st] ?? (/^[A-Z]{2}$/.test(st ?? '') ? 4 : 0)][0];
 const notify = (text, ok = false) => { S.notice = text ? { text, ok } : null; };
 function showAuth() { $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
-const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [] });
+const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null });
 const tzOf = (spaceId) => validTz(S.properties.find((p) => p.id === S.spaces.find((s) => s.id === spaceId)?.property_id)?.timezone ?? 'America/Los_Angeles');
 const spaceTitle = (id) => S.spaces.find((s) => s.id === id)?.title ?? 'Space';
 function descendants(spaceId) { const out = new Set(); let grew = true; while (grew) { grew = false; for (const s of S.spaces) if ((s.parent_space_id === spaceId || out.has(s.parent_space_id)) && !out.has(s.id)) { out.add(s.id); grew = true; } } return out; }
@@ -762,6 +765,7 @@ function render() {
   }
   enhanceAddress();
   inlinePanel();
+  mountGuidePhotos();
   refocus();
 }
 
@@ -1085,7 +1089,7 @@ function placesView() {
       : 'A place is an address. Start with the address, then tick what you rent there (the whole home, rooms, the pool, parking) and add the sites it is listed on.'}</p></div></div>
       ${ADD.failed ? placeForm(S.pending ?? {}) : '<div class="add-slot" data-add-slot><p class="muted small" role="status" style="margin:0">Loading…</p></div>'}</div>`;
   return `<div class="section-title"><div><h1>Listings</h1><p class="muted small" style="margin:4px 0 0">Connect each site's calendar both ways, and choose the one site that books instantly.</p></div><div class="row">${addButton('listings')}<button class="btn" data-act="addplace">Add a place</button></div></div>
-    ${whereHtml()}
+    ${guideSection() || whereHtml()}
     ${S.properties.map((p) => `<section class="place" id="place-${p.id}">
       <div class="place-head"><div><h2>${esc(p.title)}</h2><div class="small muted" data-place-address>${esc(fullAddress(p) || 'No address yet')}</div></div>
         <div class="place-actions"><button class="btn sm" data-act="addspace" data-id="${p.id}">Add a space</button><button class="btn sm" data-act="editplace" data-id="${p.id}">Edit</button>${p.address ? `<a class="btn sm" data-earn href="../estimate/#address=${encodeURIComponent(fullAddress(p))}">See what it could earn</a>` : ''}<button class="btn sm ghost danger" data-act="delplace" data-id="${p.id}">Remove</button></div></div>
@@ -1241,6 +1245,7 @@ function mountAdd(root, { pending = null, onCancel = null } = {}) {
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
     prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [] } : null,
+    connectAfter: window.EVERYSPACE_FLAGS?.connectAfter !== false, // test seam: false brings back "Already renting it somewhere?" in the panel
     onDone: (result) => saveProperty(result, pending),
     ...(onCancel ? { onCancel } : {}),
   });
@@ -1311,9 +1316,15 @@ async function saveProperty(result, pending = null) {
     if (r.error) { if (isAuthError(r.error)) await sessionOver(); noSpace.push(x.title); continue; } // skipped and named at the end; the rest go on
     idOf.set(x.ref, r.data.id); if (x.category === 'entire_home' && !home) home = r.data.id;
   }
+  // c0. a listing link handed over from the estimate is connected to the whole home (or the first space), as if pasted
+  const handed = pending?.listing ? (await import('../core/site-links.js').catch(() => null))?.recogniseLink(pending.listing) : null;
+  const links = Array.isArray(result.links) ? [...result.links] : [];
+  if (handed?.channel && Object.hasOwn(SITES, handed.channel) && (handed.kind === 'listing' || handed.kind === 'calendar') && spaces.length) {
+    links.push({ channel: handed.channel, kind: handed.kind, url: handed.url, spaceRef: spaces[0].ref }); // spaces is sorted with the whole home first
+  }
   // c. where each space is already listed, and the calendar links to read
   const pairs = new Map(), sites = new Set(), toSync = new Set(); // pairs: "space channel" -> whether its site was added
-  for (const l of Array.isArray(result.links) ? result.links : []) {
+  for (const l of links) {
     const space_id = idOf.get(l?.spaceRef), channel = l?.channel, url = typeof l?.url === 'string' ? l.url : '';
     if (!space_id || typeof channel !== 'string' || !Object.hasOwn(SITES, channel) || !['listing', 'calendar'].includes(l.kind) || !/^https?:\/\//i.test(url)) continue;
     const pair = `${space_id} ${channel}`;
@@ -1344,7 +1355,7 @@ async function saveProperty(result, pending = null) {
   delete dlg().dataset.pending; clearPending();
   if (ADD.inline) ADD.inline.key = ''; // the panel that is saving stays until the new place is on the page
   if (dlg().open) closeDialog();
-  S.tab = 'places'; S.justAdded = [...idOf.values()];
+  S.tab = 'places'; S.justAdded = [...idOf.values()]; S.guide = { placeId: place.id, skipped: new Set() };
   const show = async () => {
     try { await loadAll(); }
     catch (e) {
@@ -1657,6 +1668,54 @@ function addSpaceDialog(propertyId) {
     <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add listing</button></div></form>`);
   dlg().querySelector('input[name="category"]:checked')?.focus();
 }
+// ---- "Set up <place>": the guided steps after a property is added (connect existing sites first, then photos, then more sites).
+// Photos live in a store per place, in this browser only, until photo storage is switched on (PHOTO_CLOUD).
+const PHOTO_CLOUD = false;
+const PHOTO_STORES = new Map();
+let photoMounts = [];
+const placeSpaces = (placeId) => S.spaces.filter((x) => x.property_id === placeId);
+async function classifyPhotos(images) {
+  const r = await callFn('photo-tag', { images });
+  if (r.expired) { await endSession(); return { error: SESSION_ENDED }; }
+  if (r.status === 404 || r.status === 503 || r.error === 'photo_tag_not_configured') return { unavailable: true };
+  if (r.error) return { error: String(r.error).slice(0, 200) };
+  return { tags: r.tags };
+}
+function photoStoreFor(placeId) {
+  let st = PHOTO_STORES.get(placeId);
+  if (!st && MODS.photos) { st = MODS.photos.createPhotoStore({ spaces: () => placeSpaces(placeId), classify: classifyPhotos }); PHOTO_STORES.set(placeId, st); }
+  return st ?? null;
+}
+function guidePlan(placeId) {
+  if (!MODS.plan) return null;
+  const spaces = placeSpaces(placeId), ids = new Set(spaces.map((x) => x.id));
+  return MODS.plan.planSetup({ spaces, listings: S.listings.filter((l) => ids.has(l.space_id)), imports: S.imports.filter((i) => ids.has(i.space_id)),
+    photos: PHOTO_STORES.get(placeId)?.items ?? [], skipped: S.guide?.skipped ?? [] });
+}
+function guideSection() {
+  const g = S.guide; if (!g || !MODS.guide || !MODS.plan) return '';
+  const place = S.properties.find((p) => p.id === g.placeId); if (!place) return '';
+  const spaces = placeSpaces(place.id); if (!spaces.length) return '';
+  const plan = guidePlan(place.id); if (!plan || !plan.current) return '';
+  const first = (spaces.find((x) => x.category === 'entire_home') ?? spaces[0]).id;
+  return MODS.guide.guideHtml(plan, { place: { id: place.id, title: place.title }, spaceTitle, siteName, firstSpaceId: first, photoCount: PHOTO_STORES.get(place.id)?.items.length ?? 0 });
+}
+function mountGuidePhotos() {
+  for (const m of photoMounts) { try { m.destroy(); } catch { /* already gone */ } }
+  photoMounts = [];
+  if (!MODS.photos) return;
+  for (const slot of document.querySelectorAll('[data-photos-mount]')) {
+    const placeId = slot.dataset.photosMount, st = photoStoreFor(placeId); if (!st) continue;
+    photoMounts.push(MODS.photos.mountPhotos(slot, st, { spaces: () => placeSpaces(placeId), kindNames: SPACE_TYPES, cloud: PHOTO_CLOUD, onAddSpace: (category) => addSpaceFromPhoto(placeId, category) }));
+  }
+}
+async function addSpaceFromPhoto(placeId, category) {
+  if (!Object.hasOwn(SPACE_TYPES, category)) return;
+  try {
+    must(await sb.from('spaces').insert({ property_id: placeId, title: SPACE_TYPES[category], category, parent_space_id: null, quantity: 1 }).select('id').single());
+    await loadAll(); render(); toast(`${SPACE_TYPES[category]} added.`);
+  } catch (e) { if (isAuthError(e)) await endSession(); else toast(e.message ? prettyError(e.message) : 'Something went wrong.', true); }
+}
 // ---- "Where to list it": shown on Listings for the spaces added a moment ago that are not on any site yet. Nothing here posts
 // anything: it names sites that suit each kind of space and leads to the two things a host can do next.
 const CAL_TAGS = { 'two-way': 'calendar links both ways', 'reads-site': 'Everyspace reads its calendar', 'site-reads': "it reads Everyspace's calendar", 'by-hand': 'no calendar link', unknown: 'calendar link not confirmed' };
@@ -1745,6 +1804,14 @@ document.addEventListener('click', async (e) => {
   else if (a === 'addlisting-property') { addDialog(); }
   else if (a === 'addlisting-space') { addSpaceDialog(t.dataset.id); }
   else if (a === 'wheredismiss') { S.justAdded = []; render(); $('main [data-act="addlisting"]')?.focus(); }
+  else if (a === 'guidedismiss') { S.guide = null; render(); }
+  else if (a === 'guideskip') { if (S.guide) { S.guide.skipped = new Set([...S.guide.skipped, t.dataset.step]); render(); } }
+  else if (a === 'guideask') { if (S.spaces.some((x) => x.id === t.dataset.id)) addSiteDialog(t.dataset.id, t.dataset.site || null); }
+  else if (a === 'guideconnect') { // open that listing's card, where its calendar link goes
+    const id = t.dataset.id; S.tab = 'places'; S.openSpace = id; render();
+    const card = document.getElementById(`space-${id}`); card?.scrollIntoView({ block: 'start' });
+    [...(card?.querySelectorAll('form[data-form="import"]') ?? [])].find((f) => f.dataset.channel === t.dataset.site)?.querySelector('input')?.focus();
+  }
   else if (a === 'whereprep' || a === 'whereadd') {
     const s = S.spaces.find((x) => x.id === t.dataset.id); if (!s) return;
     const sites = whereSites(s);

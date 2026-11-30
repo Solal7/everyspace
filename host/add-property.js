@@ -155,6 +155,7 @@ function tickIcon() {
  *   prefill?: { address?: string, tickedIdeaKeys?: string[] } | null,
  *   onDone: (result: AddResult) => Promise<void> | void,
  *   onCancel?: () => void,
+ *   connectAfter?: boolean,   // true: leave out "Already renting it somewhere?"; the page connects sites after the property is added
  * }} deps
  * @returns {{ destroy(): void }}
  */
@@ -647,7 +648,9 @@ export function mountAddProperty(root, deps) {
       row.append(pasteBtn);
       finder.append(row);
     }
-    parts.push(h('section', { class: 'ap-part', 'data-ap': 'renting', 'aria-labelledby': `${id}-links-h` },
+    // connectAfter: the page connects sites in its own step once the property exists, so only what is needed is asked here.
+    if (deps.connectAfter) parts.push(h('p', { class: 'ap-after small muted', 'data-ap': 'after' }, 'Next: connect any site this is already on, starting with Airbnb. Then add photos.'));
+    else parts.push(h('section', { class: 'ap-part', 'data-ap': 'renting', 'aria-labelledby': `${id}-links-h` },
       linksHead,
       finder,
       h('div', { class: 'ap-field' }, h('label', { for: `${id}-links` }, 'Paste your listing links or calendar links, one per line.'), paste),
