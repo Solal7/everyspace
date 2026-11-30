@@ -1,27 +1,78 @@
 // @ts-check
-// Turns one row of an Inside Airbnb `listings.csv` into what core/feature-value.js needs, and the whole file into a small table of
-// "what does this amenity go with?" figures. Pure and deterministic: no files, no network, no clock.
+// Turns one row of an Inside Airbnb `listings.csv` into a listing that can be compared, and the whole file into a small table of
+// "what do listings with this amenity ask, next to ones without it?" figures. Pure and deterministic: no files, no network, no clock.
 //
-// Source: Inside Airbnb (insideairbnb.com), CC BY 4.0. Prices are Airbnb ASKING nightly rates, not booked rates. `estimated_occupancy_l365d`
-// is Inside Airbnb's own model (from review counts), not a booking record. Both are stated wherever a figure from this file is shown.
+// Source: Inside Airbnb (insideairbnb.com), CC BY 4.0. Prices are Airbnb ASKING nightly rates, not booked rates. Nothing here uses
+// Inside Airbnb's modelled nights: they are a model from review counts, not bookings, so no figure is built on them.
+//
+// THE RULE FOR EVERY FIGURE (plain words; docs/feature-values.md has the reasons):
+//   1. Listings are compared only with listings of the same kind (house, or unit), in the same neighbourhood, with the same number of
+//      bedrooms, and only inside one size band: 0 to 2 bedrooms, 3 bedrooms, or 4 to 8 bedrooms. There is no pooled figure.
+//   2. The amenities, bathrooms and how many it sleeps are fitted together on the log of the asking rate. The result for an amenity
+//      is a coefficient in log points; the share shown to people is exp(coefficient) - 1, a true percentage.
+//   3. The same fit is run again with ten "placebo" amenities added that cannot move a nightly rate on their own (hair dryer,
+//      hangers, an iron...). Whatever they come out as is what this kind of comparison says when the true answer is nothing: it is
+//      the trace of things the data cannot see (a better kept, better equipped or more carefully listed home). `noise` is the
+//      root-mean-square of the ten placebo coefficients.
+//   4. Every amenity's standard error is widened to sqrt(se^2 + noise^2) and the range is estimate +/- 1.96 x that.
+//   5. An amenity is `clear` only when the low end of that widened range is above zero. Anything else is "no clear difference".
+//   6. An amenity needs 30 listings with it and 30 without in the band, and all ten placebos must be measurable there. Otherwise the
+//      band has no figure for it: absent, never a guess.
+//   7. Units (condos, apartments) get no figure for hot tub, pool, sauna or gym: there the listing data cannot tell the listing's
+//      own from the building's. They stay in the fit so the other amenities are not credited with them.
+// It is a comparison of listings, not an experiment: it says what listings with the amenity ask, not what adding it would earn.
 
-/** Amenities a host could add (or already has) that are worth a figure. Views and beach access are not on the list: they cannot be added. */
+/** Amenities a host could add (or already has) that are worth a figure. Views and beach access are not on the list: they cannot be added. `phrase` is how a sentence names it. */
 export const FEATURES = Object.freeze({
-  hot_tub: { label: 'Hot tub', test: (a) => /(hot tub|jacuzzi)/.test(a) && !/^shared /.test(a) },
-  private_pool: { label: 'Private pool', test: (a) => /^(private )?(outdoor |indoor |heated )*pool\b(?! table| view| toys| float| access)/.test(a) && !/^shared /.test(a) },
-  sauna: { label: 'Sauna', test: (a) => /^(private )?sauna/.test(a) },
-  ev_charger: { label: 'EV charger', test: (a) => /^ev charger/.test(a) },
-  fire_pit: { label: 'Fire pit', test: (a) => /^(private )?fire pit/.test(a) },
-  bbq: { label: 'BBQ grill', test: (a) => /bbq grill/.test(a) && !/^shared /.test(a) },
-  gym: { label: 'Home gym', test: (a) => /^(private )?gym\b/.test(a) && !/(nearby|shared|in building)/.test(a) },
-  game_room: { label: 'Game room', test: (a) => /(pool table|arcade|life size games|ping pong|foosball|air hockey)/.test(a) },
-  workspace: { label: 'Dedicated workspace', test: (a) => /dedicated workspace/.test(a) },
-  air_conditioning: { label: 'Air conditioning', test: (a) => /(air conditioning|^ac - )/.test(a) },
-  fireplace: { label: 'Indoor fireplace', test: (a) => /indoor fireplace/.test(a) },
-  private_patio: { label: 'Private patio or balcony', test: (a) => /(private patio|^patio or balcony)/.test(a) && !/shared/.test(a) },
-  private_backyard: { label: 'Private backyard', test: (a) => /(^private backyard|^backyard)/.test(a) },
+  hot_tub: { label: 'Hot tub', phrase: 'a hot tub', test: (a) => /(hot tub|jacuzzi)/.test(a) && !/^shared /.test(a) },
+  private_pool: { label: 'Private pool', phrase: 'a private pool', test: (a) => /^(private )?(outdoor |indoor |heated )*pool\b(?! table| view| toys| float| access)/.test(a) && !/^shared /.test(a) },
+  sauna: { label: 'Sauna', phrase: 'a sauna', test: (a) => /^(private )?sauna/.test(a) },
+  ev_charger: { label: 'EV charger', phrase: 'an EV charger', test: (a) => /^ev charger/.test(a) },
+  fire_pit: { label: 'Fire pit', phrase: 'a fire pit', test: (a) => /^(private )?fire pit/.test(a) },
+  bbq: { label: 'BBQ grill', phrase: 'a BBQ grill', test: (a) => /bbq grill/.test(a) && !/^shared /.test(a) },
+  gym: { label: 'Home gym', phrase: 'a home gym', test: (a) => /^(private )?gym\b/.test(a) && !/(nearby|shared|in building)/.test(a) },
+  game_room: { label: 'Game room', phrase: 'a game room', test: (a) => /(pool table|arcade|life size games|ping pong|foosball|air hockey)/.test(a) },
+  workspace: { label: 'Dedicated workspace', phrase: 'a dedicated workspace', test: (a) => /dedicated workspace/.test(a) },
+  // "window ac unit" is air conditioning too (612 houses in the 2026-09-14 file say only that)
+  air_conditioning: { label: 'Air conditioning', phrase: 'air conditioning', test: (a) => /(air conditioning|^ac - |^window ac unit)/.test(a) },
+  fireplace: { label: 'Indoor fireplace', phrase: 'an indoor fireplace', test: (a) => /indoor fireplace/.test(a) },
+  private_patio: { label: 'Private patio or balcony', phrase: 'a private patio or balcony', test: (a) => /(private patio|^patio or balcony)/.test(a) && !/shared/.test(a) },
+  private_backyard: { label: 'Private backyard', phrase: 'a private backyard', test: (a) => /(^private backyard|^backyard)/.test(a) },
 });
 export const FEATURE_KEYS = Object.freeze(Object.keys(FEATURES));
+
+/**
+ * Ten amenities that cannot move a nightly rate on their own. They are added to a second fit only to measure how far this kind of
+ * comparison strays when the true answer is zero (rule 3 above). Exact amenity names, so "Hair dryer" matches and "Dyson hair dryer" does not.
+ */
+export const PLACEBOS = Object.freeze({
+  hair_dryer: { label: 'Hair dryer', test: (a) => a.startsWith('hair dryer') },
+  coffee_maker: { label: 'Coffee maker', test: (a) => a.startsWith('coffee maker') || a === 'coffee' },
+  iron: { label: 'Iron', test: (a) => a === 'iron' },
+  hangers: { label: 'Hangers', test: (a) => a === 'hangers' },
+  first_aid_kit: { label: 'First aid kit', test: (a) => a === 'first aid kit' },
+  extra_pillows: { label: 'Extra pillows and blankets', test: (a) => a.startsWith('extra pillows') },
+  wine_glasses: { label: 'Wine glasses', test: (a) => a === 'wine glasses' },
+  books: { label: 'Books and reading material', test: (a) => a.startsWith('books and reading') },
+  board_games: { label: 'Board games', test: (a) => a === 'board games' },
+  baking_sheet: { label: 'Baking sheet', test: (a) => a === 'baking sheet' },
+});
+export const PLACEBO_KEYS = Object.freeze(Object.keys(PLACEBOS));
+
+/** The size bands. A figure is made inside one band and used only for a place in that band. */
+export const BANDS = Object.freeze([
+  Object.freeze({ key: '0-2', min: 0, max: 2, label: '0 to 2 bedrooms' }),
+  Object.freeze({ key: '3', min: 3, max: 3, label: '3 bedrooms' }),
+  Object.freeze({ key: '4-8', min: 4, max: 8, label: '4 to 8 bedrooms' }),
+]);
+/** @param {unknown} bedrooms @returns {string | null} the band's key, or null when no band holds that many bedrooms */
+export function bandOf(bedrooms) {
+  const b = typeof bedrooms === 'number' ? bedrooms : NaN;
+  return BANDS.find((x) => b >= x.min && b <= x.max)?.key ?? null;
+}
+
+/** In a condo or apartment these are almost always the building's (2,363 unit listings say "pool", 28 say "private"), so units get no figure for them. */
+export const NO_FIGURE_FOR_UNITS = Object.freeze(['hot_tub', 'private_pool', 'sauna', 'gym']);
 
 /** @param {unknown} v "$1,234.00" -> 1234, anything else -> null */
 export function parsePrice(v) {
@@ -46,13 +97,24 @@ export function bathsOf(num, text) {
   return m ? Number(m[1]) : null;
 }
 
-/** Which of FEATURE_KEYS a listing's amenity text has. @param {unknown} amenitiesJson */
-export function featuresOf(amenitiesJson) {
+/** The amenity names of a listing, trimmed and lowercased. Junk gives an empty list, never a throw. @param {unknown} amenitiesJson @returns {string[]} */
+function amenityNames(amenitiesJson) {
   let list;
   try { list = JSON.parse(String(amenitiesJson ?? '[]')); } catch { return []; }
   if (!Array.isArray(list)) return [];
-  const names = list.filter((a) => typeof a === 'string').map((a) => a.trim().toLowerCase());
+  return list.filter((a) => typeof a === 'string').map((a) => a.trim().toLowerCase());
+}
+
+/** Which of FEATURE_KEYS a listing's amenity text has. @param {unknown} amenitiesJson */
+export function featuresOf(amenitiesJson) {
+  const names = amenityNames(amenitiesJson);
   return FEATURE_KEYS.filter((k) => names.some((a) => FEATURES[k].test(a)));
+}
+
+/** Which of PLACEBO_KEYS a listing's amenity text has. @param {unknown} amenitiesJson */
+export function placebosOf(amenitiesJson) {
+  const names = amenityNames(amenitiesJson);
+  return PLACEBO_KEYS.filter((k) => names.some((a) => PLACEBOS[k].test(a)));
 }
 
 export const PRICE_MIN = 20;
@@ -70,7 +132,6 @@ export function listingFromRow(row) {
   if (!kind || price == null || price < PRICE_MIN || price > PRICE_MAX) return null; // asking rates outside this range are mostly test or placeholder prices
   if (!row.bedrooms || !Number.isFinite(bedrooms) || bedrooms < 0 || bedrooms > 8) return null;
   if (!row.latitude || !row.longitude || !Number.isFinite(lat) || !Number.isFinite(lng)) return null; // a blank cell is not coordinate 0
-  const occ = Number(row.estimated_occupancy_l365d);
   const baths = bathsOf(row.bathrooms, row.bathrooms_text);
   const sleeps = Number(row.accommodates);
   if (!Number.isFinite(sleeps) || sleeps < 1 || sleeps > 30) return null; // a listing that does not say how many it sleeps cannot be compared on size
@@ -78,7 +139,7 @@ export function listingFromRow(row) {
     id: row.id, kind, bedrooms, price, lat, lng, bathrooms: Number.isFinite(baths) && baths >= 0 && baths <= 12 ? baths : null, sleeps,
     neighbourhood: String(row.neighbourhood_cleansed ?? '').trim(),
     features: featuresOf(row.amenities),
-    nights: Number.isFinite(occ) && occ > 0 ? occ : null, // modelled nights booked in a year; 0 means "none modelled", left out of that comparison
+    placebos: placebosOf(row.amenities),
   };
 }
 
@@ -104,26 +165,31 @@ function invert(A) {
 }
 
 /**
- * What each amenity goes with, holding the others fixed.
+ * What each amenity goes with, holding the others fixed. The result is in LOG POINTS when the outcome is a log price: it is a
+ * regression coefficient, not a percentage. `shareOf` turns it into one.
  * Every listing is compared only with listings of the same kind, in the same neighbourhood, with the same number of bedrooms
  * (the group's average is taken out of every column), and the amenities, bathrooms and how many it sleeps are fitted together,
  * so a hot tub is not credited with the luxury home it usually sits in. Standard errors are clustered by neighbourhood.
- * This is a comparison of listings, not an experiment: it says what the amenity goes with, not what adding it causes.
+ * `low` and `high` here are the plain 95% range (estimate +/- 1.96 x se). They do NOT allow for hidden differences between
+ * listings; `bandEffects` widens them. With `withPlacebos` the ten placebo amenities are fitted too and reported under their own keys.
  * @param {Array<NonNullable<ReturnType<typeof listingFromRow>>>} rows
- * @param {(l: any) => number | null} outcome the number to explain (log price, or nights)
- * @param {{minCount: number}} opts
- * @returns {Record<string, {estimate: number, low: number, high: number, withCount: number, withoutCount: number} | null>}
+ * @param {(l: any) => number | null} outcome the number to explain (log price)
+ * @param {{minCount: number, withPlacebos?: boolean}} opts
+ * @returns {Record<string, {estimate: number, se: number, low: number, high: number, withCount: number, withoutCount: number} | null>}
  */
-export function adjustedEffects(rows, outcome, { minCount }) {
+export function adjustedEffects(rows, outcome, { minCount, withPlacebos = false }) {
   const used = rows.filter((l) => outcome(l) != null && l.bathrooms != null);
+  /** @type {Array<{key: string, has: (l: any) => boolean}>} */
+  const all = [
+    ...FEATURE_KEYS.map((k) => ({ key: k, has: (l) => l.features.includes(k) })),
+    ...(withPlacebos ? PLACEBO_KEYS.map((k) => ({ key: k, has: (l) => Array.isArray(l.placebos) && l.placebos.includes(k) })) : []),
+  ];
   /** @type {Record<string, any>} */ const out = {};
-  const keys = FEATURE_KEYS.filter((k) => {
-    const w = used.filter((l) => l.features.includes(k)).length;
-    return w >= minCount && used.length - w >= minCount;
-  });
-  for (const k of FEATURE_KEYS) out[k] = null;
-  if (!keys.length) return out;
-  const cols = [...keys.map((k) => (l) => (l.features.includes(k) ? 1 : 0)), (l) => l.bathrooms, (l) => Math.log(l.sleeps)];
+  /** @type {Map<string, number>} */ const withN = new Map();
+  for (const d of all) { out[d.key] = null; withN.set(d.key, used.filter(d.has).length); }
+  const dummies = all.filter((d) => { const w = /** @type {number} */ (withN.get(d.key)); return w >= minCount && used.length - w >= minCount; });
+  if (!dummies.length) return out;
+  const cols = [...dummies.map((d) => (l) => (d.has(l) ? 1 : 0)), (l) => l.bathrooms, (l) => Math.log(l.sleeps)];
   const p = cols.length;
   // take each group's average out of every column (the "within" transform)
   /** @type {Map<string, number[]>} */ const groups = new Map();
@@ -159,53 +225,92 @@ export function adjustedEffects(rows, outcome, { minCount }) {
   const meat = Array.from({ length: P }, () => new Array(P).fill(0));
   for (const sc of clusters.values()) for (let a = 0; a < P; a++) for (let b = 0; b < P; b++) meat[a][b] += sc[a] * sc[b];
   const n = X.length, scale = (G / (G - 1)) * ((n - 1) / Math.max(1, n - P));
-  keys.forEach((k, jj) => {
+  dummies.forEach((d, jj) => {
     const j = liveKeyAt.get(jj); if (j === undefined) return; // this amenity does not vary inside the groups
     let v = 0; for (let a = 0; a < P; a++) for (let b = 0; b < P; b++) v += inv[j][a] * meat[a][b] * inv[b][j];
     const se = Math.sqrt(Math.max(0, v * scale));
-    const w = used.filter((l) => l.features.includes(k)).length;
-    out[k] = { estimate: beta[j], low: beta[j] - 1.96 * se, high: beta[j] + 1.96 * se, withCount: w, withoutCount: used.length - w };
+    const w = /** @type {number} */ (withN.get(d.key));
+    out[d.key] = { estimate: beta[j], se, low: beta[j] - 1.96 * se, high: beta[j] + 1.96 * se, withCount: w, withoutCount: used.length - w };
   });
   return out;
 }
 
+/** A coefficient on a log price, in log points, as a true share: exp(b) - 1. 0.188 log points is 20.7% more, not 18.8%. @param {number} logPoints */
+export function shareOf(logPoints) { return Math.exp(logPoints) - 1; }
+
 /**
- * The table the pages read, one block per kind of place (house, unit):
- *   features[k].price  how much more (as a share) listings with the amenity ask per night, other things held fixed, with a 95% range
- *   features[k].nights how many more nights a year Inside Airbnb models them booked, with a 95% range
- *   baselines          the typical asking rate and modelled nights for a kind, a neighbourhood and a number of bedrooms
- * An amenity with too few listings with or without it is `null`, never a guess.
+ * The figures for one kind and one size band (rules 2 to 6 in the file header).
+ * @param {Array<NonNullable<ReturnType<typeof listingFromRow>>>} rows the listings of one kind inside one band
+ * @param {{minCount: number}} opts
+ * @returns {{noise: number | null, placebo: Record<string, number | null>, features: Record<string, {
+ *   logCoefficient: {estimate: number, se: number, widenedSe: number, low: number, high: number},
+ *   share: {estimate: number, low: number, high: number}, clear: boolean, withCount: number, withoutCount: number}>}}
+ */
+export function bandEffects(rows, { minCount }) {
+  const logPrice = (l) => Math.log(l.price);
+  const main = adjustedEffects(rows, logPrice, { minCount });
+  const withPlacebos = adjustedEffects(rows, logPrice, { minCount, withPlacebos: true });
+  /** @type {Record<string, number | null>} */ const placebo = {};
+  for (const k of PLACEBO_KEYS) placebo[k] = withPlacebos[k] ? withPlacebos[k].estimate : null;
+  const coefs = Object.values(placebo);
+  // every one of the ten must be measurable here; with fewer the noise would be a different, weaker yardstick, so there is no figure at all
+  if (coefs.some((c) => c == null)) return { noise: null, placebo, features: {} };
+  const noise = Math.sqrt(mean(coefs.map((c) => /** @type {number} */ (c) ** 2)));
+  /** @type {Record<string, any>} */ const features = {};
+  for (const k of FEATURE_KEYS) {
+    const e = main[k]; if (!e) continue;
+    const widenedSe = Math.sqrt(e.se ** 2 + noise ** 2);
+    const low = e.estimate - 1.96 * widenedSe, high = e.estimate + 1.96 * widenedSe;
+    const share = { estimate: round(shareOf(e.estimate), 4), low: round(shareOf(low), 4), high: round(shareOf(high), 4) };
+    features[k] = {
+      logCoefficient: { estimate: round(e.estimate, 4), se: round(e.se, 4), widenedSe: round(widenedSe, 4), low: round(low, 4), high: round(high, 4) },
+      share, clear: share.low > 0, withCount: e.withCount, withoutCount: e.withoutCount,
+    };
+  }
+  return { noise: round(noise, 4), placebo: Object.fromEntries(Object.entries(placebo).map(([k, v]) => [k, v == null ? null : round(v, 4)])), features };
+}
+
+/**
+ * The table the pages read.
+ *   kinds[kind].bands[band]            { listings, noise, placebo, features } from `bandEffects`; units carry no hot tub, pool, sauna or gym
+ *   kinds[kind].baselines[area][beds]  { n, price }: the median asking rate of the listings of that kind with that many bedrooms in
+ *                                      that neighbourhood, only where there are at least `minBaseline` of them
+ *   neighbourhoods[area]               { lat, lng }: the mean position of the neighbourhood's used listings, to 3 decimals, kept only
+ *                                      for neighbourhoods that have a baseline (so a position is never one listing's)
+ * There is no figure for all sizes together and no rate for the whole area: a card uses the subject's band and a rate from nearby.
  * @param {Array<NonNullable<ReturnType<typeof listingFromRow>>>} listings
  * @param {{minCount?: number, minBaseline?: number}} [opts]
  */
 export function buildFeatureTable(listings, opts = {}) {
   const minCount = opts.minCount ?? 30, minBaseline = opts.minBaseline ?? 10;
-  /** @type {Record<string, any>} */ const byKind = {};
+  /** @type {Record<string, any>} */ const kinds = {};
+  /** @type {Set<string>} */ const withBaseline = new Set();
   for (const kind of ['house', 'unit']) {
     const set = listings.filter((l) => l.kind === kind);
-    const price = adjustedEffects(set, (l) => Math.log(l.price), { minCount });
-    const nights = adjustedEffects(set.filter((l) => l.nights != null), (l) => l.nights, { minCount });
-    /** @type {Record<string, any>} */ const features = {};
-    for (const k of FEATURE_KEYS) {
-      const p = price[k]; if (!p) continue;
-      const r = (e) => ({ estimate: round(e.estimate, 4), low: round(e.low, 4), high: round(e.high, 4) });
-      features[k] = { price: { ...r(p), withCount: p.withCount, withoutCount: p.withoutCount },
-        nights: nights[k] ? { ...r(nights[k]), withCount: nights[k].withCount, withoutCount: nights[k].withoutCount } : null };
+    /** @type {Record<string, any>} */ const bands = {};
+    for (const band of BANDS) {
+      const rows = set.filter((l) => l.bedrooms >= band.min && l.bedrooms <= band.max);
+      const e = bandEffects(rows, { minCount });
+      if (kind === 'unit') for (const k of NO_FIGURE_FOR_UNITS) delete e.features[k];
+      bands[band.key] = { listings: rows.length, ...e };
     }
-    /** @type {Record<string, any>} */ const base = { all: {}, byArea: {} };
-    /** @param {typeof set} rows */
-    const cell = (rows) => ({ n: rows.length, price: round(median(rows.map((l) => l.price)), 0), nights: round(median(rows.filter((l) => l.nights != null).map((l) => l.nights)), 0) || null });
-    for (let b = 0; b <= 8; b++) { const rows = set.filter((l) => l.bedrooms === b); if (rows.length >= minBaseline) base.all[b] = cell(rows); }
     /** @type {Record<string, typeof set>} */ const cells = {};
     for (const l of set) if (l.neighbourhood) (cells[`${l.neighbourhood}|${l.bedrooms}`] ??= []).push(l);
-    for (const [key, rows] of Object.entries(cells)) {
+    /** @type {Record<string, any>} */ const baselines = {};
+    for (const [key, rows] of Object.entries(cells).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (rows.length < minBaseline) continue;
       const [area, beds] = [key.slice(0, key.lastIndexOf('|')), key.slice(key.lastIndexOf('|') + 1)];
-      (base.byArea[area] ??= {})[beds] = cell(rows);
+      (baselines[area] ??= {})[beds] = { n: rows.length, price: round(median(rows.map((l) => l.price)), 0) };
+      withBaseline.add(area);
     }
-    byKind[kind] = { listings: set.length, features, baselines: base };
+    kinds[kind] = { listings: set.length, bands, baselines };
   }
-  return byKind;
+  /** @type {Record<string, {lat: number, lng: number}>} */ const neighbourhoods = {};
+  for (const area of [...withBaseline].sort()) {
+    const rows = listings.filter((l) => l.neighbourhood === area);
+    neighbourhoods[area] = { lat: round(mean(rows.map((l) => l.lat)), 3), lng: round(mean(rows.map((l) => l.lng)), 3) };
+  }
+  return { kinds, neighbourhoods };
 }
 
 // ---------------------------------------------------------------- CSV (the file has quoted fields with commas and line breaks)
@@ -240,4 +345,4 @@ export function parseCsv(text, keep) {
   return rows;
 }
 
-export const KEEP_COLUMNS = Object.freeze(['id', 'property_type', 'room_type', 'bedrooms', 'bathrooms', 'bathrooms_text', 'accommodates', 'price', 'amenities', 'latitude', 'longitude', 'neighbourhood_cleansed', 'estimated_occupancy_l365d']);
+export const KEEP_COLUMNS = Object.freeze(['id', 'property_type', 'room_type', 'bedrooms', 'bathrooms', 'bathrooms_text', 'accommodates', 'price', 'amenities', 'latitude', 'longitude', 'neighbourhood_cleansed']);
