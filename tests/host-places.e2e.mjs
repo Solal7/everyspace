@@ -6,6 +6,7 @@
 // The lookup is a stand-in inside the test page (FAKE_SCAN below); one section runs the page's own lookup against services that all answer 503.
 // Run: node tests/host-places.e2e.mjs
 import http from 'node:http';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -166,6 +167,7 @@ function watch(page, errors) {
 const hscroll = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const failures = []; const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) failures.push(msg); };
 // ======================================================================= end shared harness
+import { MAP_ADDRESS, PHOTO_REQUEST, mapScan, mockPhoto, tileValues, dragCorner, measuredOnPhoto, summarizeScanProfile } from './support/add-property-map.mjs';
 
 const now = Date.now(); const iso = (ms) => new Date(ms).toISOString();
 const empty = () => ({ profiles: [{ id: U, full_name: 'Test Host' }], properties: [], spaces: [], channel_listings: [], calendar_imports: [], calendar_feeds: [], reservations: [], booking_holds: [], booking_alerts: [], conflicts: [], earnings_ledger: [] });
@@ -175,7 +177,7 @@ const onePlace = () => ({ ...empty(),
 
 // The lookup is replaced by this fake in every test page (window.EVERYSPACE_FLAGS.scanProperty, the page's own test seam), so no
 // test here looks up a real address. window.__scan records the calls; __scan.hold() makes the next answers wait for __scan.release().
-const FAKE_SCAN = () => {
+const FAKE_SCAN = (mapResult) => {
   const split = (t) => { const m = /^(.*?),\s*([^,]+?),\s*([A-Za-z]{2})\b,?\s*(\d{5})?\s*$/.exec(t); return m ? { street: m[1].trim(), city: m[2].trim(), state: m[3].toUpperCase(), zip: m[4] ?? null } : { street: t, city: null, state: null, zip: null }; };
   const X = window.__scan = { calls: [], gate: null, release: () => {} };
   X.hold = () => { X.gate = new Promise((r) => { X.release = () => { X.gate = null; r(); }; }); };
@@ -192,6 +194,7 @@ const FAKE_SCAN = () => {
     if (X.gate) await X.gate;
     opts.onProgress?.({ key: 'address', label: 'Finding the address', done: true });
     if (/nowhere/i.test(address)) return { ok: false, needsUnit: null, address, parts: split(address), type: null, facts: [], ideas: [] };
+    if (mapResult) return { ...mapResult, address, parts: split(address) };
     const evil = address.includes('<');
     return { ok: true, needsUnit: null, address, parts: split(address), type: 'house',
       facts: [fact('lot_area_sqft', 'Lot size', evil ? '<i>6,200</i> sq ft<img src=x onerror=window.__x=3>' : '6,200 sq ft'), fact('bedrooms', 'Bedrooms', '3')],
@@ -208,9 +211,10 @@ const seen = { supabase: 0, other: [], blockCdn: false, county: [], lookup: null
   candidates: (street) => (street === CORBIN ? [{ address: `${CORBIN}, Los Angeles, CA, 91356`, score: 100, location: { x: -118.56, y: 34.17 } }, { address: `${CORBIN}, Tarzana, CA, 91356`, score: 100, location: { x: -118.56, y: 34.17 } }] : []) };
 const browser = await launchBrowser();
 const session = JSON.stringify({ access_token: 'mock-token', refresh_token: 'r', user: { id: U, email: EMAIL } });
-async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn = true, fake = true } = {}) {
+async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn = true, fake = true, photo = false } = {}) {
   const context = await browser.newContext({ viewport }); await wire(context, backend, seen);
-  if (fake) await context.addInitScript(FAKE_SCAN);
+  if (photo) await context.route(PHOTO_REQUEST, (route) => mockPhoto(route));
+  if (fake) await context.addInitScript(FAKE_SCAN, photo ? mapScan() : null);
   if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', s); } catch {} }, session);
   const page = await context.newPage(); watch(page, errors); return { context, page };
 }
@@ -302,14 +306,25 @@ try {
     const b = new Backend(empty()); const { context, page } = await open(b); await page.clock.install();
     await page.goto(PAGE); await page.waitForSelector('.tabs'); await page.waitForSelector('#assistant'); await goPlaces(page);
     await page.waitForSelector('[data-add-slot] .ap input[name=address]');
-    const mark = () => page.evaluate(() => { document.querySelector('[data-add-slot] .ap').__kept = 'same'; document.querySelector('main h1').__old = true; });
-    const same = () => page.evaluate(() => document.querySelector('#app [data-add-slot] .ap')?.__kept === 'same');
-    const redrawn = () => page.evaluate(() => document.querySelector('main h1').__old === undefined);
+    const mark = () => page.evaluate(() => {
+      const slot = document.querySelector('#app [data-add-slot]');
+      window.__panelBefore = { slot, panel: slot.querySelector('.ap'), findings: [...slot.querySelectorAll('[data-ap=fact], [data-ap=idea]')] };
+      document.querySelector('header .logo').__old = true;
+    });
+    const same = () => page.evaluate(() => document.querySelector('#app [data-add-slot] .ap') === window.__panelBefore.panel);
+    const redrawn = () => page.evaluate(() => document.querySelector('header .logo').__old === undefined);
+    const sameFindings = () => page.evaluate(() => {
+      const current = document.querySelector('#app [data-add-slot]');
+      const old = window.__panelBefore;
+      const findings = [...current.querySelectorAll('[data-ap=fact], [data-ap=idea]')];
+      return current === old.slot && findings.length === old.findings.length && findings.every((node, i) => node === old.findings[i] && node.getAnimations().length === 0);
+    });
     await page.evaluate(() => window.__scan.hold()); await mark();
     await page.fill('[data-add-slot] input[name=address]', '12 Elm St, Pasadena, CA 91101'); await page.click('.ap [data-ap=scan]'); await heading(page, 'Scanning your property');
-    check(await minute(page, b) && await redrawn() && await same() && (await page.locator('.ap [data-ap=heading]').innerText()) === 'Scanning your property' && await page.locator('.ap [data-ap=stages] li').count() === 1, 'a redraw during a scan puts the same panel back, still scanning');
+    check(await minute(page, b) && await redrawn() && await same() && (await page.locator('.ap [data-ap=heading]').innerText()) === 'Scanning your property' && await page.locator('.ap [data-ap=stages] li').count() === 1, 'a redraw during a scan keeps the panel in place and the scan running');
     await page.evaluate(() => window.__scan.release()); await found(page);
     check((await scans(page)).length === 1 && await same(), 'the scan that was running finishes in that panel; it is not started again');
+    check(await page.locator('[data-ap=photo]').count() === 0, 'findings render with no map when the scan supplies no profile');
     await page.locator('.ap [data-idea=parking_spot]').check(); await page.locator('.ap [data-ap=more] summary').click(); await page.locator('.ap [data-idea=adu]').check();
     await page.locator('.ap [data-ap=paste]').fill('https://www.airbnb.com/rooms/1\nmy own notes'); await page.locator('.ap [data-ap=link-space]').selectOption('new:studio');
     const state = () => page.evaluate(() => ({ ticks: [...document.querySelectorAll('.ap [data-idea]')].filter((i) => i.checked).map((i) => i.dataset.idea), text: document.querySelector('.ap [data-ap=paste]').value,
@@ -318,15 +333,72 @@ try {
     await page.locator('.ap [data-ap=paste]').focus();
     check(!(await minute(page, b)), 'the background refresh waits while the caret is in the links box');
     await page.locator('.ap [data-idea=pool]').focus(); await mark();
-    check(await minute(page, b) && await redrawn() && await same(), 'the minute refresh redraws the page and puts the same panel back');
+    check(await minute(page, b) && await redrawn() && await same() && await sameFindings(), 'the minute refresh leaves the slot, every tile and every idea card in place');
     check(JSON.stringify(await state()) === before && before === JSON.stringify({ ticks: ['parking_spot', 'adu'], text: 'https://www.airbnb.com/rooms/1\nmy own notes', rows: [['listing', 'new:studio'], ['ignored', null]], more: true, summary: '3 spaces and 1 site will be added' }), `the ticks, the pasted text, the link rows and the chosen space are all as they were (${JSON.stringify(await state())})`);
     check(await page.evaluate(() => document.activeElement?.dataset.idea) === 'pool', 'the keyboard focus is back where it was');
     await mark(); await page.evaluate(() => render()); // any other redraw (a helper module arriving, a note's follow-up) goes the same way
-    check(await redrawn() && await same() && JSON.stringify(await state()) === before, 'a redraw from anywhere else in the page keeps it too');
+    check(await redrawn() && await same() && await sameFindings() && JSON.stringify(await state()) === before, 'other redraws preserve the same unanimated findings, selections and links');
     await page.click('button[data-tab="today"]'); await page.waitForSelector('button[data-tab="today"][aria-current="page"]'); await goPlaces(page);
     check(await same() && JSON.stringify(await state()) === before, 'going to another tab and back keeps it as well');
     await page.click('.ap [data-ap=add]'); await page.waitForSelector('.place');
     check(JSON.stringify(posts(b, 'spaces').map((s) => [s.category, s.title])) === JSON.stringify([['parking_spot', 'Driveway parking'], ['adu', 'Guest house'], ['studio', 'Studio / workspace']]) && posts(b, 'channel_listings')[0].space_id === b.db.spaces.find((s) => s.category === 'studio').id, 'and what is saved afterwards is exactly what was ticked and chosen');
+    await context.close();
+  }
+
+  // The actual Listings panel uses the estimator photo and preserves the drag during a page redraw.
+  for (const width of [1280, 390]) {
+    const b = new Backend(empty());
+    const { context, page } = await open(b, { viewport: { width, height: width === 390 ? 844 : 900 }, photo: true });
+    await page.goto(PAGE); await page.waitForSelector('.tabs'); await goPlaces(page);
+    await page.fill('[data-add-slot] input[name=address]', MAP_ADDRESS);
+    await page.click('[data-add-slot] [data-ap=scan]');
+    await found(page);
+    const map = page.locator('[data-add-slot] [data-ap=photo]');
+    await map.locator('.lm-img:not([hidden])').waitFor();
+    check(await map.getByRole('heading', { name: 'Check it on the photo' }).isVisible() && await hscroll(page) <= 0, 'the photo is visible and fits at ' + width + ' px');
+    if (SHOTS && width === 390) {
+      // Capture the phone viewport after scrolling to the findings. In a full
+      // page screenshot the fixed nav would land across the photo heading.
+      await page.locator('[data-ap=heading]').evaluate((el) => {
+        const header = document.querySelector('header.top').getBoundingClientRect().height;
+        window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top - header - 12);
+      });
+      await page.screenshot({ path: path.join(SHOTS, 'places-property-photo-390.png') });
+    } else {
+      await shot(page, 'property-photo-' + width);
+    }
+
+    if (width === 1280) {
+      const before = await tileValues(page);
+      await page.locator('[data-idea=backyard]').check();
+      await page.evaluate(() => {
+        window.__oldPhoto = document.querySelector('[data-ap=photo] .lm-img');
+        window.__oldBedroom = document.querySelector('[data-ap=fact][data-fact=bedrooms]');
+        window.__oldIdea = document.querySelector('[data-ap=idea][data-key=private_room]');
+      });
+      await dragCorner(page, 'back', 15, 43, { duringDrag: () => page.evaluate(() => render()) });
+      const measured = await measuredOnPhoto(page);
+      const fmt = measured.back_yard_sqft.toLocaleString('en-US') + ' sq ft';
+      await page.waitForFunction((text) => document.querySelector('[data-ap=fact][data-fact=back_yard_sqft] .ap-fact-text').textContent === text, fmt);
+      const after = await tileValues(page);
+      const changed = Object.keys(before).filter((key) => before[key] !== after[key]);
+      const expected = mapScan().facts.filter(({ key, value }) =>
+        (key === 'back_yard_sqft' || key === 'usable_front_yard_sqft' || key === 'usable_yard_sqft' || key === 'front_yard_sqft') && measured[key] !== value).map((f) => f.key);
+      assert.deepEqual(changed, expected, 'the back-yard drag changes exactly its dependent tiles');
+      for (const key of changed) assert.equal(after[key], measured[key].toLocaleString('en-US') + ' sq ft', key);
+      check(changed.includes('back_yard_sqft') && await page.locator('[data-idea=backyard]').isChecked(), 'the drag changes the back yard and keeps the host’s selection');
+      check(await page.evaluate(() => window.__oldPhoto === document.querySelector('[data-ap=photo] .lm-img')
+        && window.__oldBedroom === document.querySelector('[data-ap=fact][data-fact=bedrooms]')
+        && window.__oldIdea === document.querySelector('[data-ap=idea][data-key=private_room]')), 'the redraw during the drag leaves the photo, unrelated tile and idea card in place');
+      const updated = summarizeScanProfile(mapScan().profile, { type: 'house', owner: { back_yard_sqft: { value: measured.back_yard_sqft, unit: 'sqft' } } });
+      const backyard = updated.ideas.find((i) => i.key === 'backyard');
+      const yearly = (cents) => '$' + Math.round(cents / 100).toLocaleString('en-US');
+      const card = page.locator('[data-ap=idea][data-key=backyard]');
+      assert.equal(await card.locator('.ap-idea-why').innerText(), backyard.why);
+      assert.equal(await card.locator('.ap-idea-range').innerText(), 'about ' + yearly(backyard.lowCents) + ' to ' + yearly(backyard.highCents) + ' a year');
+      if (SHOTS) await page.evaluate(() => window.scrollTo(0, 0));
+      await shot(page, 'property-photo-edit-1280');
+    }
     await context.close();
   }
 

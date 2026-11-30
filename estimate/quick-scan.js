@@ -1,5 +1,5 @@
 // One call for the Host Console's "add a property": the estimator's own lookup (county-path.js, exactly as the estimator page runs it)
-// and its own earnings glue (the same steps as compute() in estimate/app.js, with the default goal and no owner changes), returned as a
+// and its own earnings glue (the same steps as compute() in estimate/app.js, with the default goal), returned as a
 // small, stable result. Nothing is measured, estimated or priced here: every number comes from the lookup or from /core.
 // No DOM, no storage. The only global used is `fetch`, and only when `deps.fetch` is not given.
 import { runCountyPath, runOlderPath, sessionFetch, mergeProfile, settleProfile } from './county-path.js';
@@ -32,7 +32,8 @@ const STEPS = [
 /** The facts listed, in this order, with the estimator's own labels. Side yard is never listed. */
 const FACTS = [
   ['lot_area_sqft', 'Lot size'], ['living_area_sqft', 'Home size'], ['bedrooms', 'Bedrooms'], ['bathrooms', 'Bathrooms'], ['year_built', 'Year built'],
-  ['driveway_area_sqft', 'Driveway'], ['front_yard_sqft', 'Front yard'], ['back_yard_sqft', 'Back yard'], ['usable_yard_sqft', 'Usable yard'],
+  ['driveway_area_sqft', 'Driveway'], ['front_yard_sqft', 'Front yard (with driveway)'], ['usable_front_yard_sqft', 'Usable front yard'],
+  ['back_yard_sqft', 'Back yard'], ['usable_yard_sqft', 'Usable yard'],
   ['roof_area_sqft', 'Roof area'], ['pool_present', 'Pool'],
 ];
 /** The estimator's "Ready now" basis: the thing is already there. */
@@ -68,13 +69,14 @@ export async function scanProperty(address, deps = {}) {
   });
 }
 
-/** @typedef {{ ok: boolean, needsUnit: null | { units: Array<{unit: string, label: string}>, unitCount: number }, address: string, parts: { street: string|null, city: string|null, state: string|null, zip: string|null }, type: 'house'|'condo'|'building'|'land'|null, facts: Array<any>, ideas: Array<any> }} ScanResult */
+/** @typedef {ReturnType<typeof createProfile> & {geometry: object|null}} ScanProfile */
+/** @typedef {{ ok: boolean, needsUnit: null | { units: Array<{unit: string, label: string}>, unitCount: number }, address: string, parts: { street: string|null, city: string|null, state: string|null, zip: string|null }, type: 'house'|'condo'|'building'|'land'|null, facts: Array<any>, ideas: Array<any>, profile: ScanProfile|null }} ScanResult */
 
 async function run(address, deps, signal) {
   const typedText = String(address ?? '').trim().slice(0, MAX_ADDRESS);
   const now = deps.now ?? new Date().toISOString();
   const progress = stepper(deps.onProgress, signal);
-  const empty = (addr = typedText) => ({ ok: false, needsUnit: null, address: addr, parts: partsOf(addr), type: null, facts: [], ideas: [] });
+  const empty = (addr = typedText) => ({ ok: false, needsUnit: null, address: addr, parts: partsOf(addr), type: null, facts: [], ideas: [], profile: null });
   const ownerType = deps.ownerType && TYPE_OF_VIEW[deps.ownerType] ? deps.ownerType : null;
   const unit = ownerType === 'house' || ownerType === 'land' || ownerType === 'building' ? null : (deps.unit ? String(deps.unit) : null);
   try {
@@ -120,7 +122,7 @@ async function run(address, deps, signal) {
 
     progress.to(2);
     const pending = out.pending ?? [];
-    await Promise.all(pending.filter((p) => p && p.promise && p.part !== 'extras').map((p) => p.promise));
+    const outlines = await Promise.all(pending.filter((p) => p && p.promise && p.part !== 'extras').map((p) => p.promise));
     if (signal?.aborted) throw reasonOf(signal);
     progress.to(3);
     await Promise.all(pending.filter((p) => p && p.promise && p.part === 'extras').map((p) => p.promise));
@@ -128,20 +130,32 @@ async function run(address, deps, signal) {
     // every part applied in the lookup's own order (settleProfile), then what the owner said they own on top (as the page's chooseOwn does)
     const settled = await settleProfile(out);
     const owner = ownerType ? { property_type: { value: TYPE_OF_VIEW[ownerType], at: now } } : {};
-    const profile = mergeProfile(settled, {}, owner, now);
+    const geometry = outlines.reduce((last, part) => part?.geometry ?? last, null);
 
     progress.to(4);
-    const view = viewNow(profile, ownerType, unit);
-    const facts = factsOf(profile);
-    const ideas = ideasOf(profile, view, facts, now);
+    const type = viewNow(settled, ownerType, unit);
+    const findings = summarizeScanProfile({ ...settled, geometry }, { type, owner, now });
     progress.end();
-    const addr = hasValue(profile.attributes.address) ? String(profile.attributes.address.value) : typedText;
-    return { ok: true, needsUnit: null, address: addr, parts: partsOf(addr), type: view, facts, ideas };
+    const a = findings.profile.attributes.address;
+    const addr = hasValue(a) ? String(a.value) : typedText;
+    return { ok: true, needsUnit: null, address: addr, parts: partsOf(addr), type, ...findings };
   } catch (e) {
     if (signal?.aborted) throw reasonOf(signal);
     progress.end();
     return empty();
   }
+}
+
+/**
+ * Rebuild findings from a profile in memory. As in the estimator, map corrections
+ * overlay the looked-up attributes while the original outlines stay available for Reset.
+ * @param {ScanProfile} base
+ * @param {{type?: ScanResult['type'], owner?: Record<string, {value:any, unit?:string, at?:string}>, now?: string}} [opts]
+ */
+export function summarizeScanProfile(base, { type = viewNow(base, null, null), owner = {}, now = new Date().toISOString() } = {}) {
+  const profile = { ...mergeProfile(base, {}, owner, now), geometry: base.geometry ?? null };
+  const facts = factsOf(profile);
+  return { profile, facts, ideas: ideasOf(profile, type, facts, now) };
 }
 
 /** Steps in order: each one started (done:false) and ended (done:true) once; moving on ends the open one first. */
@@ -206,14 +220,14 @@ function factText(key, a) {
   return `${about}${String(v)}`;
 }
 
-/** Only values the lookup returned, in the stated order; a zero or an empty value is not a fact. */
+/** Only values the lookup returned, in the stated order. Zero can describe a measured usable front yard. */
 function factsOf(profile) {
   const out = [];
   for (const [key, label] of FACTS) {
     const a = profile.attributes[key];
     if (!hasValue(a) || a.hidden) continue;
     const v = a.value;
-    if (typeof v === 'number' && !(Number.isFinite(v) && v > 0)) continue;
+    if (typeof v === 'number' && !(Number.isFinite(v) && (v > 0 || (key === 'usable_front_yard_sqft' && v === 0)))) continue;
     if (typeof v !== 'number' && typeof v !== 'boolean' && !(typeof v === 'string' && v.trim())) continue;
     out.push({ key, label, value: v, unit: /_sqft$/.test(key) ? 'sqft' : null, text: factText(key, a), tag: a.tag, source: String(a.source ?? '') });
   }

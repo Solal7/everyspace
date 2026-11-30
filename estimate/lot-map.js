@@ -251,8 +251,8 @@ export function frameForDisplay(ring, containerAspect) {
 // the view
 // ---------------------------------------------------------------------------------------------------------------
 /**
- * @param {{getProfile:()=>any, applyOwnerCorrections:(b:Record<string,any>)=>any, clearOwnerCorrections:(keys:string[])=>any, mount:HTMLElement, now?:()=>string}} opts
- * @returns {{update:()=>void, hide:()=>void}}
+ * @param {{getProfile:()=>any, applyOwnerCorrections:(b:Record<string,any>)=>any, clearOwnerCorrections:(keys:string[])=>any, mount:HTMLElement, now?:()=>string, title?:string, idPrefix?:string, requirePhoto?:boolean}} opts
+ * @returns {{update:()=>void, hide:()=>void, destroy:()=>void}}
  */
 export function initLotMap(opts) {
   const { getProfile, applyOwnerCorrections, clearOwnerCorrections, mount } = opts;
@@ -264,7 +264,9 @@ export function initLotMap(opts) {
   const mq = typeof matchMedia === 'function' ? matchMedia('(max-width: 899px)') : { matches: false, addEventListener() {} };
   const phone = () => mq.matches;
   const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
-  const uid = 'lm';
+  const uid = opts.idPrefix ?? 'lm';
+  const listeners = new AbortController();
+  const listen = { signal: listeners.signal };
 
   const loadCore = () => {
     if (coreState !== 'idle') return;
@@ -452,7 +454,7 @@ export function initLotMap(opts) {
     mount.setAttribute('aria-labelledby', `${uid}-title`);
     const head = html('div', { class: 'lm-head' }, null, mount); D.head = head;
     const tw = html('div', { class: 'lm-titlewrap' }, null, head);
-    html('h3', { id: `${uid}-title`, class: 'lm-title' }, 'Your lot from above', tw);
+    html('h3', { id: `${uid}-title`, class: 'lm-title' }, opts.title ?? 'Your lot from above', tw);
     D.sub = html('p', { class: 'lm-sub small muted', id: `${uid}-sub` }, '', tw);
     const hb = html('div', { class: 'lm-headbtns' }, null, head);
     D.bSize = html('button', { type: 'button', class: 'btn sm lm-sizebtn', id: `${uid}-size`, 'aria-pressed': 'false' }, 'Bigger', hb);
@@ -536,8 +538,16 @@ export function initLotMap(opts) {
     D.legend.addEventListener('click', onAction);
     D.bSize.addEventListener('click', () => { setBig(!M.big, true); });
     D.body.addEventListener('change', onWhat);
-    D.img.addEventListener('load', () => { if (!M) return; M.imgState = 'ok'; D.img.hidden = false; showCredit(); });
-    D.img.addEventListener('error', () => { if (!M) return; M.imgState = 'none'; D.img.hidden = true; D.img.removeAttribute('src'); D.credit.hidden = true; });
+    D.img.addEventListener('load', () => {
+      if (!M) return;
+      M.imgState = 'ok'; D.img.hidden = false; showCredit();
+      if (opts.requirePhoto) { mount.hidden = false; layout(); paint(true); afterRender(); }
+    });
+    D.img.addEventListener('error', () => {
+      if (!M) return;
+      M.imgState = 'none'; D.img.hidden = true; D.img.removeAttribute('src'); D.credit.hidden = true;
+      if (opts.requirePhoto) hide();
+    });
     if (typeof ResizeObserver === 'function') { layoutObs?.disconnect(); layoutObs = new ResizeObserver(() => { if (M && !D.body.hidden && D.stage.clientWidth && Math.abs(D.stage.clientWidth - (M.stageW ?? 0)) > 1) { layout(); paint(true); } }); layoutObs.observe(D.stage); }
   }
 
@@ -1633,9 +1643,11 @@ export function initLotMap(opts) {
         if (suspended) return;
         const s2 = readSource();
         if (!s2 || !setup(s2)) { mount.hidden = true; return; }
-        build(); mount.hidden = false;
-        // the photo's box follows the shape of the space it will fill, so the picture is as large as the column allows
-        M.frame = frameForDisplay(M.lot.verts.map((v) => [v.lng, v.lat]), (D.stage.clientWidth || 600) / frameHeight()); M.wm = (M.frame.bbox[2] - M.frame.bbox[0]) * M.frame.kx;
+        build(); mount.hidden = Boolean(opts.requirePhoto);
+        // A host panel reveals its picture once it loads. Use the parent's width
+        // while the picture is still hidden to choose its photo box.
+        const width = D.stage.clientWidth || mount.parentElement?.clientWidth || 600;
+        M.frame = frameForDisplay(M.lot.verts.map((v) => [v.lng, v.lat]), width / frameHeight()); M.wm = (M.frame.bbox[2] - M.frame.bbox[0]) * M.frame.kx;
         layout(); structure(); D.sub.textContent = subline(); paint(true); afterRender();
         setTimeout(() => { if (M) loadPhoto(); }, 0);
       }, 0); });
@@ -1685,12 +1697,12 @@ export function initLotMap(opts) {
   }
   const rowOf = (t) => t?.closest?.('#facts .fact[data-key]') ?? null;
   const areasOfRow = (row) => (row ? (LINE_AREAS[row.dataset.key] ?? null) : null);
-  document.addEventListener('focusin', (e) => { H.focus = areasOfRow(rowOf(e.target)); refreshListHl(); });
-  document.addEventListener('focusout', (e) => { H.focus = areasOfRow(rowOf(e.relatedTarget)); refreshListHl(); });
-  document.addEventListener('mouseover', (e) => { H.hover = areasOfRow(rowOf(e.target)); refreshListHl(); });
-  document.addEventListener('mouseout', (e) => { H.hover = areasOfRow(rowOf(e.relatedTarget)); refreshListHl(); });
-  document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-lm-edit]'); if (!b || !M) return; e.preventDefault(); enterEdit(b.dataset.lmEdit); });
-  document.addEventListener('keydown', onDocKey);
+  document.addEventListener('focusin', (e) => { H.focus = areasOfRow(rowOf(e.target)); refreshListHl(); }, listen);
+  document.addEventListener('focusout', (e) => { H.focus = areasOfRow(rowOf(e.relatedTarget)); refreshListHl(); }, listen);
+  document.addEventListener('mouseover', (e) => { H.hover = areasOfRow(rowOf(e.target)); refreshListHl(); }, listen);
+  document.addEventListener('mouseout', (e) => { H.hover = areasOfRow(rowOf(e.relatedTarget)); refreshListHl(); }, listen);
+  document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-lm-edit]'); if (!b || !M) return; e.preventDefault(); enterEdit(b.dataset.lmEdit); }, listen);
+  document.addEventListener('keydown', onDocKey, listen);
   let io = null; const midRows = new Set();
   function observeRows() {
     if (typeof IntersectionObserver !== 'function') return;
@@ -1727,11 +1739,33 @@ export function initLotMap(opts) {
     if (shown) { try { injectListButtons(); observeRows(); } catch { /* the buttons are a convenience */ } }
   }
   const hdr = document.querySelector('header.top');
-  if (hdr && typeof ResizeObserver === 'function') new ResizeObserver(() => syncPicLayout(document.getElementById('property')?.classList.contains('has-pic'))).observe(hdr);
-  if (mq.addEventListener) mq.addEventListener('change', () => { if (M && D.els) { layout(); if (M.edit && M.edit.area !== 'street') { const sh = areaShape(M.edit.area); if (sh) M.view = viewFor(sh); applyView(); } paint(true); } });
+  const headerObs = hdr && typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => syncPicLayout(document.getElementById('property')?.classList.contains('has-pic'))) : null;
+  headerObs?.observe(hdr);
+  if (mq.addEventListener) mq.addEventListener('change', () => { if (M && D.els) { layout(); if (M.edit && M.edit.area !== 'street') { const sh = areaShape(M.edit.area); if (sh) M.view = viewFor(sh); applyView(); } paint(true); } }, listen);
 
   /** Let go of the mount (a condo owner sees the read-only picture there instead); the next update() builds again. */
-  function hide() { suspended = true; layoutObs?.disconnect(); if (M) { M = null; mount.hidden = true; } }
+  function hide() {
+    suspended = true;
+    layoutObs?.disconnect();
+    clearTimeout(commitTimer);
+    pendingCommit = false;
+    clearTimeout(M?.drag?.timer);
+    cancelAnimationFrame(M?.viewRaf);
+    M = null;
+    mount.hidden = true;
+  }
 
-  return { update: () => { suspended = false; update(); afterRender(); }, hide: () => { hide(); syncPicLayout(false); } };
+  return {
+    update: () => { suspended = false; update(); afterRender(); },
+    hide: () => { hide(); syncPicLayout(false); },
+    destroy() {
+      hide();
+      D.img?.removeAttribute('src');
+      listeners.abort();
+      io?.disconnect();
+      headerObs?.disconnect();
+      mount.replaceChildren();
+    },
+  };
 }
