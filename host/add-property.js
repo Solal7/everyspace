@@ -4,8 +4,8 @@
 //   3. "Already renting it somewhere?"  paste listing or calendar links; each recognised link becomes a row.
 // Then one button, "Add property". The page does the saving (deps.onDone).
 //
-// No dependencies. Everything that comes from the scan or from the owner is inserted as text, never as HTML.
-// A pasted link is only read as text to see which site it belongs to: nothing in this file fetches anything.
+// The scan and owner values are inserted as text. Pasted links are inspected locally.
+// The optional photo uses the estimator's map.
 
 let mounts = 0;
 
@@ -93,6 +93,34 @@ function h(tag, attrs = {}, ...kids) {
   return n;
 }
 
+/** Refresh a list in place, leaving any children already in order where they are. */
+function syncChildren(parent, children) {
+  const keep = new Set(children);
+  for (const child of [...parent.children]) if (!keep.has(child)) child.remove();
+  let next = parent.firstElementChild;
+  for (const child of children) {
+    if (child === next) next = child.nextElementSibling;
+    else parent.insertBefore(child, next);
+  }
+}
+
+function writeText(node, text) {
+  if (node.textContent === text) return false;
+  node.textContent = text;
+  return true;
+}
+
+function readFindings(result) {
+  const facts = Array.isArray(result?.facts) ? result.facts.filter((f) => f && (clean(f.text) || clean(f.label))) : [];
+  const ideas = [];
+  for (const i of Array.isArray(result?.ideas) ? result.ideas : []) {
+    if (!i || typeof i.key !== 'string' || !i.key || !clean(i.label) || ideas.some((x) => x.key === i.key)) continue;
+    ideas.push({ key: i.key, label: clean(i.label, 80), easy: i.easy === true, why: clean(i.why, 240),
+      lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null });
+  }
+  return { facts, ideas };
+}
+
 function tickIcon() {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
@@ -107,7 +135,7 @@ function tickIcon() {
  * @typedef {{ok: boolean, needsUnit: null|{units: Array<{unit:string,label:string}>, unitCount:number}, address: string,
  *   parts: {street?:string, city?:string, state?:string, zip?:string}, type: 'house'|'condo'|'building'|'land'|null,
  *   facts: Array<{key:string, label:string, value:any, unit:any, text:string, tag:any, source:any}>,
- *   ideas: Array<{key:string, label:string, basis:any, easy:boolean, lowCents:number|null, highCents:number|null, why:string}>}} ScanResult
+ *   ideas: Array<{key:string, label:string, basis:any, easy:boolean, lowCents:number|null, highCents:number|null, why:string}>, profile?: any }} ScanResult
  * @typedef {{place: {address:string|null, city:string|null, state:string|null, zip:string|null, title:string},
  *   spaces: Array<{ref:string, type:string, title:string, fromIdea:string|null}>,
  *   links: Array<{channel:string, kind:'listing'|'calendar', url:string, spaceRef:string}>,
@@ -118,6 +146,7 @@ function tickIcon() {
  * @param {HTMLElement} root
  * @param {{
  *   scan: (address: string, opts: {picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: string|null, onProgress?: Function, signal?: AbortSignal}) => Promise<ScanResult>,
+ *   summarizeScanProfile?: typeof import('../estimate/quick-scan.js').summarizeScanProfile,
  *   attachSuggest?: (input: HTMLInputElement, opts: {onChoose?: (text: string) => void}) => unknown,
  *   recogniseLink?: (text: string) => {kind: 'listing'|'calendar'|'profile'|'unknown', channel: string|null, url: string|null},
  *   siteNames: Record<string,string>,
@@ -153,7 +182,7 @@ export function mountAddProperty(root, deps) {
     linkChoice: new Map(),        // link id -> the space the owner pointed it at
     busy: false, done: false,
   };
-  let destroyed = false, seq = 0, ctl = null, suggestHandle = null;
+  let destroyed = false, seq = 0, ctl = null, suggestHandle = null, photo = null;
   const timers = new Set();
   const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (!destroyed) fn(); }, ms); timers.add(t); };
   const wait = (ms) => new Promise((resolve) => { if (ms <= 0) resolve(); else later(resolve, ms); });
@@ -164,7 +193,12 @@ export function mountAddProperty(root, deps) {
   root.replaceChildren(live, body);
 
   const say = (text) => { live.textContent = ''; later(() => { live.textContent = text; }, 60); };
-  const show = (...nodes) => { dropSuggest(); body.replaceChildren(...nodes.flat().filter(Boolean)); };
+  const stopPhoto = () => { photo?.destroy(); photo = null; };
+  const show = (...nodes) => {
+    dropSuggest();
+    stopPhoto();
+    body.replaceChildren(...nodes.flat().filter(Boolean));
+  };
   const heading = (text, attrs = {}) => h('h2', { tabindex: '-1', 'data-ap': 'heading', ...attrs }, text);
   const focusOn = (node) => { try { node?.focus(); } catch { /* not focusable yet */ } };
   function dropSuggest() {
@@ -237,7 +271,7 @@ export function mountAddProperty(root, deps) {
 
     const list = h('ol', { class: 'ap-stages', 'data-ap': 'stages' });
     const stages = []; // {key, label, done, row, textEl, stateEl, placeholder}
-    let explicit = false; // the scan says itself when each stage is done
+    let explicit = false, settled = false; // the scan says itself when each stage is done
     const addRow = (key, label, placeholder = false) => {
       const textEl = h('span', { class: 'ap-stage-text' }, label);
       const stateEl = h('span', { class: 'ap-sr' }, ', in progress');
@@ -249,7 +283,7 @@ export function mountAddProperty(root, deps) {
     const finish = (st) => { if (st.done) return; st.done = true; st.row.dataset.state = 'done'; st.stateEl.textContent = ', done'; };
     // onProgress('Label') starts a stage and ticks the one before it; onProgress({key, label, done}) ticks a stage when it says so.
     const onProgress = (p, second) => {
-      if (destroyed || seq !== mine) return;
+      if (settled || destroyed || seq !== mine) return;
       let label, key, done = false;
       if (typeof p === 'string') { label = p; done = second === true || second === 'done'; if (second !== undefined) explicit = true; }
       else if (p && typeof p === 'object') {
@@ -284,6 +318,7 @@ export function mountAddProperty(root, deps) {
     try {
       res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? null, ownerType: extra.ownerType ?? null, onProgress, signal });
     } catch { res = null; } // nothing found is not an error here: the owner adds what they rent by hand
+    settled = true;
     if (destroyed || seq !== mine) return;
     stages.forEach(finish);
     await wait(calm() ? 0 : 450); // long enough to see the last tick land
@@ -292,15 +327,7 @@ export function mountAddProperty(root, deps) {
 
     const ask = res && res.needsUnit && typeof res.needsUnit === 'object' ? res.needsUnit : null;
     if (ask) { renderUnits(ask); return; }
-    const facts = res && res.ok === true && Array.isArray(res.facts) ? res.facts.filter((f) => f && (clean(f.text) || clean(f.label))) : [];
-    const ideas = [];
-    if (res && res.ok === true && Array.isArray(res.ideas)) {
-      for (const i of res.ideas) {
-        if (!i || typeof i.key !== 'string' || !i.key || !clean(i.label) || ideas.some((x) => x.key === i.key)) continue;
-        ideas.push({ key: i.key, label: clean(i.label, 80), easy: i.easy === true, why: clean(i.why, 240),
-          lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null });
-      }
-    }
+    const { facts, ideas } = readFindings(res?.ok === true ? res : null);
     const found = facts.length > 0 || ideas.length > 0;
     S.result = found ? res : null;
     S.facts = facts; S.ideas = ideas;
@@ -431,8 +458,6 @@ export function mountAddProperty(root, deps) {
 
   function renderFound() {
     const found = !!S.result;
-    const easy = S.ideas.filter((i) => i.easy), more = S.ideas.filter((i) => !i.easy);
-    const pickKinds = !S.ideas.length; // nothing to suggest: the owner ticks the standard kinds of space instead
     const rows = new Map(); // link id -> its row, so rows already on screen stay put while the owner types
     const summary = h('p', { class: 'ap-summary', role: 'status', 'data-ap': 'summary' });
     const error = h('p', { class: 'ap-error', role: 'alert', 'data-ap': 'error' });
@@ -464,59 +489,121 @@ export function mountAddProperty(root, deps) {
           h('span', { class: 'ap-link-url' }, link.url.length > 90 ? `${link.url.slice(0, 90)}…` : link.url)),
         h('div', { class: 'ap-field' }, h('label', { for: sid }, 'For which space?'), select)) };
     }
-    let rowN = 0, lastSummary = null;
+    let rowN = 0;
     /** Bring the link rows, their selects and the running line in step with what is ticked and pasted. */
     function sync({ rows: redraw = true } = {}) {
       const links = readLinks(), T = targetsNow();
       if (redraw) {
-        for (const key of [...rows.keys()]) if (!links.some((l) => l.id === key)) rows.delete(key);
+        const targets = JSON.stringify(T);
+        const keys = new Set(links.map((l) => l.id));
+        for (const key of rows.keys()) if (!keys.has(key)) rows.delete(key);
         for (const link of links) {
-          if (!rows.has(link.id)) rows.set(link.id, { link, ...linkRow(link, ++rowN) });
+          if (!rows.has(link.id)) rows.set(link.id, linkRow(link, ++rowN));
           const row = rows.get(link.id);
-          if (row.select) fillSelect(row.select, link, T);
+          if (row.select && row.targets !== targets) {
+            fillSelect(row.select, link, T);
+            row.targets = targets;
+          }
         }
-        const want = links.map((l) => rows.get(l.id).node);
-        if (want.length !== linkList.children.length || want.some((n, i) => linkList.children[i] !== n)) linkList.replaceChildren(...want);
-        linkList.hidden = !want.length;
+        syncChildren(linkList, links.map((l) => rows.get(l.id).node));
+        linkList.hidden = !links.length;
       }
       const r = collect();
       const sites = new Set(r.links.map((l) => l.channel)).size;
       const text = r.spaces.length
         ? `${plural(r.spaces.length, 'space')}${sites ? ` and ${plural(sites, 'site')}` : ''} will be added`
         : 'The property will be added on its own. Tick anything you rent to add it too.';
-      if (text !== lastSummary) {
-        summary.textContent = text;
-        if (lastSummary !== null) { summary.classList.remove('ap-pulse'); void summary.offsetWidth; summary.classList.add('ap-pulse'); }
-        lastSummary = text;
-      }
+      writeText(summary, text);
     }
 
-    function ideaCard(idea, n) {
-      const nameId = `${id}-idea-${n}-n`, whyId = `${id}-idea-${n}-w`, range = rangeText(idea);
-      const box = h('input', { type: 'checkbox', class: 'ap-check', 'aria-labelledby': nameId, 'aria-describedby': whyId, 'data-idea': idea.key });
-      box.checked = S.ticked.has(idea.key);
-      box.addEventListener('change', () => { if (box.checked) S.ticked.add(idea.key); else S.ticked.delete(idea.key); sync(); });
-      return h('label', { class: 'ap-idea', 'data-ap': 'idea', 'data-key': idea.key }, box,
-        h('span', { class: 'ap-idea-body' },
-          h('span', { class: 'ap-idea-name', id: nameId }, idea.label),
-          h('span', { id: whyId, class: 'ap-idea-more' },
-            idea.why ? h('span', { class: 'ap-idea-why' }, idea.why) : null,
-            range ? h('span', { class: 'ap-idea-range' }, range) : null)));
+    const tiles = new Map(), ideas = new Map();
+    const factsList = h('ul', { class: 'ap-facts', 'data-ap': 'facts', 'aria-label': 'About your property', hidden: true });
+    const groups = h('div', { class: 'ap-idea-groups' });
+    const easyList = h('div', { class: 'ap-ideas' });
+    const easySection = h('section', { class: 'ap-part', 'data-ap': 'easy', 'aria-labelledby': `${id}-easy-h` },
+      h('h3', { id: `${id}-easy-h` }, 'Easy to add'),
+      h('p', { class: 'ap-muted' }, 'Tick anything you want to rent. You can change it later.'),
+      easyList);
+    const moreList = h('div', { class: 'ap-ideas' }), moreSummary = h('summary');
+    const moreSection = h('details', { class: 'ap-more', 'data-ap': 'more' }, moreSummary, moreList);
+    moreSection.open = !S.ideas.some((i) => i.easy) || S.ideas.some((i) => !i.easy && S.ticked.has(i.key));
+    const kindsSection = h('fieldset', { class: 'ap-kinds-set', 'data-ap': 'kinds' },
+      h('legend', {}, 'What do you rent here?'),
+      h('div', { class: 'ap-kinds' }, kindKeys.map((k) => {
+        const box = h('input', { type: 'checkbox', class: 'ap-check', 'data-kind': k });
+        box.checked = S.kinds.has(k);
+        box.addEventListener('change', () => { if (box.checked) S.kinds.add(k); else S.kinds.delete(k); sync(); });
+        return h('label', { class: 'ap-kind' }, box, h('span', {}, spaceTypes[k]));
+      })));
+
+    function factTile(f) {
+      const label = clean(f.label, 60);
+      const text = clean(f.text, 120) || clean([f.value, f.unit].filter((x) => x != null && x !== '').join(' '), 120);
+      let tile = tiles.get(f.key);
+      if (!tile) {
+        const name = h('span', { class: 'ap-fact-label' }, label);
+        const value = h('span', { class: 'ap-fact-text' }, text);
+        const node = h('li', { class: 'ap-fact', 'data-ap': 'fact', 'data-fact': f.key }, name, value);
+        tile = { name, value, node, animation: null };
+        tiles.set(f.key, tile);
+      } else {
+        const labelChanged = writeText(tile.name, label);
+        const valueChanged = writeText(tile.value, text);
+        if ((labelChanged || valueChanged) && tile.node.isConnected && !calm()) {
+          tile.animation?.cancel();
+          tile.animation = tile.node.animate?.([{ backgroundColor: 'var(--accent-soft)' }, { backgroundColor: 'var(--surface-2)' }], 360);
+        }
+      }
+      return tile.node;
     }
+
     let ideaN = 0;
-    const cards = (list) => h('div', { class: 'ap-ideas' }, list.map((i) => ideaCard(i, ++ideaN)));
+    function ideaCard(idea) {
+      let row = ideas.get(idea.key);
+      if (!row) {
+        const n = ++ideaN;
+        const nameId = `${id}-idea-${n}-n`, whyId = `${id}-idea-${n}-w`;
+        const box = h('input', { type: 'checkbox', class: 'ap-check', 'aria-labelledby': nameId, 'aria-describedby': whyId, 'data-idea': idea.key });
+        box.checked = S.ticked.has(idea.key);
+        box.addEventListener('change', () => { if (box.checked) S.ticked.add(idea.key); else S.ticked.delete(idea.key); sync(); });
+        const name = h('span', { class: 'ap-idea-name', id: nameId });
+        const detail = h('span', { id: whyId, class: 'ap-idea-more' });
+        row = { name, detail, node: h('label', { class: 'ap-idea', 'data-ap': 'idea', 'data-key': idea.key }, box,
+          h('span', { class: 'ap-idea-body' }, name, detail)) };
+        ideas.set(idea.key, row);
+      }
+      writeText(row.name, idea.label);
+      const line = (cls, text, atStart) => {
+        const el = row.detail.querySelector('.' + cls);
+        if (!text) el?.remove();
+        else if (el) writeText(el, text);
+        else row.detail.insertBefore(h('span', { class: cls }, text), atStart ? row.detail.firstChild : null);
+      };
+      line('ap-idea-why', idea.why, true);
+      line('ap-idea-range', rangeText(idea), false);
+      return row.node;
+    }
+
+    function syncFindings() {
+      syncChildren(factsList, S.facts.map(factTile));
+      factsList.hidden = !S.facts.length;
+      const easy = [], more = [];
+      for (const idea of S.ideas) (idea.easy ? easy : more).push(ideaCard(idea));
+      syncChildren(easyList, easy);
+      syncChildren(moreList, more);
+      writeText(moreSummary, 'More ideas (' + more.length + ')');
+      syncChildren(groups, [
+        easy.length ? easySection : null,
+        more.length ? moreSection : null,
+        kindKeys.length && (!S.ideas.length || S.kinds.size) ? kindsSection : null,
+      ].filter(Boolean));
+    }
 
     const head = heading(found ? "Here's what we found" : 'Add what you rent here.');
-    const parts = [whereLine(), head];
+    const canShowPhoto = S.result?.profile && S.result.type !== 'condo' && !S.result.profile.geometry?.shared && typeof deps.summarizeScanProfile === 'function';
+    const photoSlot = canShowPhoto ? h('div', { 'data-ap': 'photo', hidden: true }) : null;
+    const parts = [whereLine(), head, found ? factsList : null, photoSlot];
 
-    if (found && S.facts.length) {
-      parts.push(h('ul', { class: 'ap-facts', 'data-ap': 'facts', 'aria-label': 'About your property' }, S.facts.map((f, i) => {
-        const label = clean(f.label, 60), text = clean(f.text, 120) || clean([f.value, f.unit].filter((x) => x != null && x !== '').join(' '), 120);
-        const tile = h('li', { class: 'ap-fact', 'data-ap': 'fact' }, label ? h('span', { class: 'ap-fact-label' }, label) : null, text ? h('span', { class: 'ap-fact-text' }, text) : null);
-        tile.style.setProperty('--i', String(Math.min(i, 12)));
-        return tile;
-      })));
-    }
     if (!found) {
       const field = (name, label, attrs) => {
         const input = h('input', { type: 'text', id: `${id}-${name}`, name, ...attrs });
@@ -529,27 +616,7 @@ export function mountAddProperty(root, deps) {
         field('state', 'State', { maxlength: '2', autocomplete: 'address-level1', autocapitalize: 'characters', class: 'ap-upper' }),
         field('zip', 'ZIP', { maxlength: '10', inputmode: 'numeric', autocomplete: 'postal-code' })));
     }
-    if (easy.length) {
-      parts.push(h('section', { class: 'ap-part', 'data-ap': 'easy', 'aria-labelledby': `${id}-easy-h` },
-        h('h3', { id: `${id}-easy-h` }, 'Easy to add'),
-        h('p', { class: 'ap-muted' }, 'Tick anything you want to rent. You can change it later.'),
-        cards(easy)));
-    }
-    if (more.length) {
-      const details = h('details', { class: 'ap-more', 'data-ap': 'more' }, h('summary', {}, `More ideas (${more.length})`), cards(more));
-      details.open = !easy.length || more.some((i) => S.ticked.has(i.key)); // open only when it holds the owner's earlier choice, or is all there is
-      parts.push(details);
-    }
-    if (pickKinds && kindKeys.length) {
-      parts.push(h('fieldset', { class: 'ap-kinds-set', 'data-ap': 'kinds' },
-        h('legend', {}, 'What do you rent here?'),
-        h('div', { class: 'ap-kinds' }, kindKeys.map((k) => {
-          const box = h('input', { type: 'checkbox', class: 'ap-check', 'data-kind': k });
-          box.checked = S.kinds.has(k);
-          box.addEventListener('change', () => { if (box.checked) S.kinds.add(k); else S.kinds.delete(k); sync(); });
-          return h('label', { class: 'ap-kind' }, box, h('span', {}, spaceTypes[k]));
-        }))));
-    }
+    parts.push(groups);
 
     const paste = h('textarea', { id: `${id}-links`, rows: '3', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'data-ap': 'paste',
       placeholder: 'https://…' });
@@ -603,12 +670,59 @@ export function mountAddProperty(root, deps) {
     parts.push(h('div', { class: 'ap-foot' }, summary, error,
       h('div', { class: 'ap-actions' }, deps.onCancel ? cancelButton() : null, addBtn)));
 
+    syncFindings();
     show(parts);
     sync();
+    if (photoSlot) mountPhoto(photoSlot, () => { syncFindings(); sync(); });
     focusOn(head);
     if (!found) say('Add what you rent here.');
     else if (S.facts.length) say(`Found ${plural(S.facts.length, 'thing')} about your property.`);
     else say(`Found ${plural(S.ideas.length, 'idea')} for your property.`);
+  }
+
+  function mountPhoto(slot, refreshFindings) {
+    const scan = S.result;
+    let profile = scan.profile, pending = false;
+    const owner = Object.create(null);
+    const current = () => !destroyed && S.result === scan;
+    const queueRefresh = () => {
+      if (pending) return;
+      pending = true;
+      queueMicrotask(() => {
+        pending = false;
+        if (!current()) return;
+        const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, owner });
+        profile = next.profile;
+        const { facts, ideas } = readFindings(next);
+        // Keep the order of the ideas already on screen as their ranges change.
+        const byKey = new Map(ideas.map((i) => [i.key, i]));
+        const kept = S.ideas.flatMap(({ key }) => {
+          const idea = byKey.get(key);
+          byKey.delete(key);
+          return idea ? [idea] : [];
+        });
+        S.facts = facts;
+        S.ideas = [...kept, ...byKey.values()];
+        refreshFindings();
+      });
+    };
+
+    import('../estimate/lot-map.js').then(({ initLotMap, sourceFromProfile }) => {
+      if (!current() || !sourceFromProfile(profile)) return;
+      photo = initLotMap({
+        mount: slot, title: 'Check it on the photo', idPrefix: id + '-lm', requirePhoto: true,
+        getProfile: () => profile,
+        applyOwnerCorrections(batch) {
+          for (const [key, value] of Object.entries(batch)) owner[key] = { value, unit: key.endsWith('_sqft') ? 'sqft' : undefined };
+          queueRefresh();
+        },
+        clearOwnerCorrections(keys) {
+          for (const key of keys) delete owner[key];
+          queueRefresh();
+        },
+      });
+      photo.update();
+    }).catch(() => { if (current()) { stopPhoto(); slot.hidden = true; } });
   }
 
   renderAsk();
@@ -619,6 +733,7 @@ export function mountAddProperty(root, deps) {
       destroyed = true;
       stopScan();
       dropSuggest();
+      stopPhoto();
       for (const t of timers) clearTimeout(t);
       timers.clear();
       root.replaceChildren();

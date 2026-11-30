@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { scanProperty } from '../../estimate/quick-scan.js';
+import { scanProperty, summarizeScanProfile } from '../../estimate/quick-scan.js';
+import { measureFromGeometry } from '../measure.js';
 import { runCountyPath, settleProfile } from '../../estimate/county-path.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../opportunities.js';
 import { defaultInputs, estimateOpportunity } from '../revenue.js';
@@ -21,7 +22,7 @@ const FILES = {
   condo: ['synthetic-cams-condo.json', 'synthetic-assessor-condo-complex.json', 'synthetic-lariac-condo.json'],
   building: ['synthetic-cams-apartments.json', 'synthetic-assessor-apartments.json', 'synthetic-lariac-apartments.json'],
 };
-const FACT_ORDER = ['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'year_built', 'driveway_area_sqft', 'front_yard_sqft', 'back_yard_sqft', 'usable_yard_sqft', 'roof_area_sqft', 'pool_present'];
+const FACT_ORDER = ['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'year_built', 'driveway_area_sqft', 'front_yard_sqft', 'usable_front_yard_sqft', 'back_yard_sqft', 'usable_yard_sqft', 'roof_area_sqft', 'pool_present'];
 const STEP_KEYS = ['address', 'lot', 'buildings', 'photo', 'ideas'];
 
 /** The LA County services answered from the fixtures; Overpass with no features; everything else (photo, Overture, Nominatim) "not here". */
@@ -47,10 +48,11 @@ async function direct(address, kind, queryOpts) {
   const c = await runCountyPath(address, { fetch: world(kind), now: NOW, ...(queryOpts ? { queryOpts } : {}) });
   assert.equal(c.kind, 'ok');
   const profile = await settleProfile(c);
+  const outlines = await c.pending.find((part) => part.part === 'buildings').promise;
   const opps = identifyOpportunities(profile, { now: NOW, includeInvestmentIdeas: false });
   const estimates = Object.fromEntries(opps.map((o) => [o.id, estimateOpportunity(o, defaultInputs(o, profile))]));
   const opt = optimize(opps, estimates, { goal: 'max_net_income', scenario: 'baseline', constraints: { allowUnknownRegulatory: true, resourceCapacity: defaultResourceCapacity(profile) } });
-  return { profile, opps, estimates, opt };
+  return { profile, geometry: outlines.geometry, opps, estimates, opt };
 }
 
 /** Every number written in a text ("2,800", "1.5"), as numbers. */
@@ -85,6 +87,47 @@ test('a house: facts in the stated order, no side yard, estimated texts start wi
   assert.deepEqual(r.facts.find((f) => f.key === 'living_area_sqft'), { key: 'living_area_sqft', label: 'Home size', value: 2800, unit: 'sqft', text: '2,800 sq ft', tag: 'measured', source: profile.attributes.living_area_sqft.source });
   assert.equal(r.facts.find((f) => f.key === 'bedrooms').text, '3');
   assert.ok(r.facts.some((f) => f.tag === 'estimated'), 'the fixture has estimated values to check');
+  assert.equal(r.facts.find((f) => f.key === 'front_yard_sqft').label, 'Front yard (with driveway)');
+  assert.equal(r.facts.find((f) => f.key === 'usable_front_yard_sqft').label, 'Usable front yard');
+});
+
+test('a scan returns the settled profile and the measured geometry for the photo', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const { profile, geometry } = await direct(SFR, 'sfr');
+  assert.ok(geometry.parcel && geometry.buildings.length, 'the lookup supplied outlines');
+  assert.deepEqual(r.profile, { ...profile, geometry });
+  assert.deepEqual(summarizeScanProfile(r.profile, { type: r.type, now: NOW }), { profile: r.profile, facts: r.facts, ideas: r.ideas });
+});
+
+test('edited geometry values can rebuild facts and ranges, with the looked-up profile available for Reset', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const edited = structuredClone(r.profile.geometry);
+  const ring = edited.parcel.coordinates[0];
+  ring[1][0] -= 0.00003;
+  const measurements = measureFromGeometry(edited, { now: NOW });
+  const owner = { lot_area_sqft: { value: measurements.lot_area_sqft, unit: 'sqft' } };
+  const changed = summarizeScanProfile(r.profile, { type: r.type, owner, now: NOW });
+  const fact = (scan, key) => scan.facts.find((f) => f.key === key);
+  assert.notEqual(fact(changed, 'lot_area_sqft').value, fact(r, 'lot_area_sqft').value);
+  assert.equal(fact(changed, 'lot_area_sqft').value, measurements.lot_area_sqft);
+  assert.equal(fact(changed, 'lot_area_sqft').tag, 'owner-confirmed');
+  assert.equal(changed.profile.geometry, r.profile.geometry);
+  assert.deepEqual(fact(changed, 'bedrooms'), fact(r, 'bedrooms'));
+  for (const idea of changed.ideas) {
+    const opp = identifyOpportunities(changed.profile, { now: NOW }).find((o) => o.id === idea.key);
+    const expected = estimateOpportunity(opp, defaultInputs(opp, changed.profile));
+    assert.equal(idea.lowCents, expected.available ? expected.scenarios.conservative.noiCentsPerYear : null, idea.key);
+    assert.equal(idea.highCents, expected.available ? expected.scenarios.optimistic.noiCentsPerYear : null, idea.key);
+  }
+  assert.deepEqual(summarizeScanProfile(r.profile, { type: r.type, now: NOW }).facts, r.facts);
+});
+
+test('a measured zero usable front yard is shown, while missing usable front yard is left out', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const { facts } = summarizeScanProfile(r.profile, { type: r.type, now: NOW, owner: { usable_front_yard_sqft: { value: 0 } } });
+  assert.equal(facts.find((f) => f.key === 'usable_front_yard_sqft').text, '0 sq ft');
+  const { usable_front_yard_sqft: _missing, ...attributes } = r.profile.attributes;
+  assert.ok(!summarizeScanProfile({ ...r.profile, attributes }, { type: r.type, now: NOW }).facts.some((f) => f.key === 'usable_front_yard_sqft'));
 });
 
 test('a house: ideas are the estimator\'s figures to the cent, sorted easy first, then highest range, then label; no permit or building work', async () => {
@@ -125,7 +168,7 @@ test('no number appears in any why or text that is not in the profile', async ()
 test('an address the fixtures do not know: ok false, nothing invented', async () => {
   const steps = [];
   const r = await scanProperty(UNKNOWN, { fetch: world(null), now: NOW, onProgress: (s) => steps.push(s) });
-  assert.deepEqual(r, { ok: false, needsUnit: null, address: UNKNOWN, parts: { street: '1 Nowhere Rd', city: 'Faketown', state: 'CA', zip: '90000' }, type: null, facts: [], ideas: [] });
+  assert.deepEqual(r, { ok: false, needsUnit: null, address: UNKNOWN, parts: { street: '1 Nowhere Rd', city: 'Faketown', state: 'CA', zip: '90000' }, type: null, facts: [], ideas: [], profile: null });
   assert.deepEqual(steps.map((s) => `${s.key}:${s.done}`), ['address:false', 'address:true']);
   // a lookup whose every request fails is the same plain answer, never a throw
   const broken = await scanProperty(SFR, { fetch: async () => { throw new TypeError('network down'); }, now: NOW });
@@ -137,6 +180,7 @@ test('an address with several homes: needsUnit; a second call with the unit retu
   const f = world('condo');
   const r = await scanProperty(CONDO, { fetch: f, now: NOW });
   assert.equal(r.ok, true); assert.equal(r.type, null); assert.deepEqual(r.facts, []); assert.deepEqual(r.ideas, []);
+  assert.equal(r.profile, null, 'there is no selected unit yet');
   assert.equal(r.needsUnit.unitCount, 12);
   assert.deepEqual(r.needsUnit.units.map((u) => u.unit), ['1', '2', '2B', '3', '4', '5', '6', '7', '9', '10', '11', '18']);
   assert.equal(r.needsUnit.units[0].label, 'Unit 1');
@@ -199,6 +243,8 @@ test('deterministic: the same inputs give deep-equal results', async () => {
     const a = await scanProperty(addr, { fetch: world(kind), now: NOW, ...extra });
     const b = await scanProperty(addr, { fetch: world(kind), now: NOW, ...extra });
     assert.deepEqual(a, b, `${addr} ${JSON.stringify(extra)}`);
-    assert.deepEqual(JSON.parse(JSON.stringify(a)), a, 'plain data only');
+    const { profile, ...result } = a;
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'existing fields are plain data');
+    assert.deepEqual(structuredClone(profile), profile, 'the photo profile, including its mask, is cloneable');
   }
 });

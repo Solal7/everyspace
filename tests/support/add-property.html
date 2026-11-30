@@ -6,7 +6,7 @@
 <title>Add a property: test page</title>
 <link rel="icon" href="data:,">
 <!-- For tests/host-add-property.e2e.mjs only. Mounts host/add-property.js with fake deps; nothing here talks to a real service.
-     ?case=happy|none|throws|units|few|nounits|factsonly|markup|objects   which fake scan answer to give
+     ?case=happy|none|throws|units|few|nounits|factsonly|markup|objects|map   which fake scan answer to give
      &gate=1      the scan waits for window.__next() between stages
      &reject=1    the first "Add property" is refused with a message
      &prefill=1   an address and two ticked ideas are handed over
@@ -42,6 +42,13 @@ import { mountAddProperty } from '../../host/add-property.js';
 
 const q = new URLSearchParams(location.search);
 const CASE = q.get('case') ?? 'happy';
+const map = CASE === 'map' ? await import('./add-property-map.mjs') : null;
+if (map) {
+  const css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = '../../estimate/lot-map.css';
+  document.head.append(css);
+}
 const PWN = '<img src=x onerror="window.__pwn=1">';
 
 const FACTS = [
@@ -84,6 +91,10 @@ async function scan(address, opts) {
     return RESULT();
   }
   for (const s of STAGES) { opts.onProgress(s); await pause(25); }
+  if (map) {
+    window.__lateProgress = opts.onProgress;
+    return map.mapScan(address);
+  }
   if (CASE === 'throws') throw new Error('upstream 503 from the county service');
   if (CASE === 'none') return NOTHING();
   if (CASE === 'factsonly') return { ...RESULT(), ideas: [] };
@@ -101,6 +112,7 @@ async function scan(address, opts) {
 
 const deps = {
   scan,
+  summarizeScanProfile: map?.summarizeScanProfile,
   attachSuggest: (input, opts) => { window.__suggest.push(input.id); window.__choose = (text, item) => { input.value = text; opts.onChoose?.(text, item); }; return { destroy() { window.__suggestDropped = (window.__suggestDropped ?? 0) + 1; } }; },
   siteNames: { airbnb: 'Airbnb', vrbo: 'Vrbo', booking_com: 'Booking.com', expedia: 'Expedia', furnished_finder: 'Furnished Finder', swimply: 'Swimply', peerspace: 'Peerspace',
     neighbor: 'Neighbor', spothero: 'SpotHero', sniffspot: 'Sniffspot', hipcamp: 'Hipcamp', getmyboat: 'GetMyBoat', outdoorsy: 'Outdoorsy', rvshare: 'RVshare',

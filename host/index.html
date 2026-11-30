@@ -417,6 +417,7 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 .where-sites li span.note { color: var(--muted); font-size: 12px; }
 .place, .lcard, .where { scroll-margin-top: 4.5rem; }
 </style>
+<link rel="stylesheet" href="../estimate/lot-map.css">
 <link rel="stylesheet" href="./add-property.css">
 </head>
 <body>
@@ -737,20 +738,26 @@ const ART = {
 };
 function render() {
   const app = $('#app');
-  noteInlineFocus(); // the add panel on the page is kept across this redraw (see inlinePanel)
   if (S.recovering && S.user) { showAuth(); return; } // a reset link must never be replaced by the dashboard
   if (!S.user) { dropInline(); if (dlg().open) dlg().close(); showAuth(); return; }
   if (!S.ready) { app.innerHTML = statusView(); return; }
   const alertCount = S.alerts.length + S.conflicts.length;
   const waiting = S.holds.filter((h) => h.status === 'holding' && Date.parse(h.expires_at) > Date.now()).length;
-  app.innerHTML = `
-    <header class="top"><div class="wrap">
+  const header = `<div class="wrap">
       ${brand}
       <nav class="tabs" aria-label="Sections">${TABS.map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${icon(TAB_ICONS[k])}<span>${label}</span>${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
       <button class="btn primary addbtn" data-act="addlisting" data-from="top" aria-label="Add listing"><i aria-hidden="true">${PLUS}</i><span class="long">Add listing</span><span class="short">Add</span></button>
       <div class="who">${ESTIMATE_LINK}<span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-act="signout">Sign out</button></div>
-    </div></header>
-    <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
+    </div>`;
+  const keepPanel = S.tab === 'places' && wantsInline() && ADD.inline?.root.isConnected && ADD.inline.key === (S.pending?.address ?? '');
+  if (keepPanel) {
+    // The first-place view is static around its panel. A redraw can update the
+    // header without disconnecting focused fields, map pointers or findings.
+    app.querySelector('header.top').innerHTML = header;
+  } else {
+    app.innerHTML = `<header class="top">${header}</header>
+      <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
+  }
   enhanceAddress();
   inlinePanel();
   refocus();
@@ -1220,6 +1227,7 @@ function mountAdd(root, { pending = null, onCancel = null } = {}) {
   const m = ADD.mods;
   const handle = m.panel.mountAddProperty(root, {
     scan: (address, opts) => (scanSeam() ?? m.scan?.scanProperty)(address, opts),
+    summarizeScanProfile: m.scan?.summarizeScanProfile,
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
     prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [] } : null,
@@ -1247,27 +1255,18 @@ function addDialog(pending = null) {
     if (!pending) root.querySelector('input')?.focus();
   });
 }
-// The panel on the page (an account with no places yet). render() rebuilds the page, so the mounted element is kept and put back
-// into the new page: a scan in progress, what is ticked and what is pasted all stay. It is dropped once it is no longer wanted:
-// the account has a place, the host signed out, or the handed-over address it was opened for is gone.
+// This panel stays connected on the Listings tab and keeps its state on other tabs.
+function wantsInline() { return Boolean(S.user && S.ready && !S.recovering && !S.properties.length && !ADD.failed); }
 function dropInline() { if (!ADD.inline) return; try { ADD.inline.handle.destroy(); } catch { /* already gone */ } ADD.inline = null; }
-function noteInlineFocus() {
-  const p = ADD.inline; if (!p) return;
-  const a = document.activeElement;
-  p.focus = a && a !== p.root && p.root.contains(a) ? a : null; p.caret = null;
-  if (p.focus) { try { if (typeof a.selectionStart === 'number') p.caret = [a.selectionStart, a.selectionEnd]; } catch { /* not a text field */ } }
-}
 function inlinePanel() {
-  const want = Boolean(S.user && S.ready && !S.recovering && !S.properties.length && !ADD.failed);
+  const want = wantsInline();
   const key = S.pending?.address ?? '';
   if (ADD.inline && (!want || ADD.inline.key !== key)) dropInline();
   const slot = $('#app [data-add-slot]');
   if (!slot || !want) return; // on another tab a mounted panel waits for the host to come back
   const p = ADD.inline;
   if (p) {
-    slot.replaceChildren(p.root);
-    if (p.focus?.isConnected) { try { p.focus.focus({ preventScroll: true }); if (p.caret) p.focus.setSelectionRange(p.caret[0], p.caret[1]); } catch { /* focus is a convenience */ } }
-    p.focus = null;
+    if (p.root.parentElement !== slot) slot.replaceChildren(p.root);
     return;
   }
   if (!ADD.mods) { // first use: load, then come back here (or, if it cannot be loaded, redraw with the plain form)
@@ -1277,7 +1276,7 @@ function inlinePanel() {
   const pending = S.pending;
   const root = document.createElement('div');
   slot.replaceChildren(root);
-  ADD.inline = { root, key, handle: null, focus: null, caret: null };
+  ADD.inline = { root, key, handle: null };
   ADD.inline.handle = mountAdd(root, { pending, onCancel: pending ? () => { clearPending(); render(); } : null }); // with nothing handed over there is nothing to go back to, so no Cancel
 }
 // "Add property" was pressed. Saves the place, each space, and where each is already listed. Once the place itself is saved this
