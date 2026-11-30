@@ -107,6 +107,12 @@ The photo-panel suite passed all 20 scenarios in Playwright WebKit and Firefox, 
 - **Not checked yet: a real photo.** Nobody signed in has sent one, so the Claude request itself (model name, API version, `output_config.effort`) is still unproven. The function logs the upstream status and the token counts of every call; the first real call replaces the cost estimate above.
 - To switch it off: delete the function, or remove the secret (the page then says labels are not switched on and the host labels by hand).
 
+## Photo tour by room (2026-11-30)
+- "Prepare the listing" shows a listing's photos as a tour grouped by room, in a fixed order, with "Additional photos" last, the way Airbnb's photo tour does (`photoTour` in `core/photo-tags.js`).
+- Three labels were added after looking at a real guest-house listing's tour: **Dining area**, **Laundry area** and **Hot tub**. They, and a patio on a guest house, are shown when the host has a photo but are never asked for (`fits`, as opposed to `helps`).
+- The reader's instructions now say: a kitchenette is a kitchen; a room with a bed is a bedroom even when a table or kitchenette shares it; "studio" is a work space with no bed; a hot tub that fills the photo is "hot_tub", otherwise "patio" with the hot tub noted. **These wording changes have not been measured**: they wait for the labelled-photo run below.
+- The deployed function (version 1) still has the older label list. Redeploy it only after the page with the new labels is on main, or its new answers would show as "check this one".
+
 ## Making the reader better ("training")
 Claude itself cannot be trained here. What can be improved is the instructions the function sends, and that is only worth doing against photos a person has already labelled:
 1. A person writes `truth.csv` (file, label, features, issues) for a folder of real photos, before seeing any answer.

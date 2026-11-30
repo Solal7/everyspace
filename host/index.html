@@ -1564,13 +1564,16 @@ function kitPhotos(s) {
   const st = photoStoreFor(s.property_id); if (!st) return;
   const T = MODS.tags, low = (ids) => ids.map((id) => T.PHOTO_LABELS[id].label.toLowerCase()).join(', ');
   const draw = () => {
-    const set = T.photoSetFor(s.category, s.id, st.items), src = new Map(st.items.map((x) => [x.id, x.src]));
-    const html = `${set.photos.length ? `<p class="small muted" style="margin:0 0 8px">Add these on each site, in this order. The order is Everyspace's suggestion, not a site's rule.</p>
-      <ol class="kit-photo-list">${set.photos.map((p, i) => `<li data-kit-photo="${esc(p.id)}"><img src="${esc(src.get(p.id) ?? '')}" alt="${esc(p.caption || T.labelName(p.label))}">
-        <span><b>${i + 1}. ${esc(T.labelName(p.label))}</b>${p.cover ? ' <span class="chip">First photo</span>' : ''}<br><span class="tiny muted">${esc(p.name)}</span>
-        ${p.issues.length ? `<br><span class="tiny ph-issue">${esc(p.issues.map((id) => `${T.PHOTO_ISSUES[id].label}. ${T.PHOTO_ISSUES[id].fix}`).join(' '))}</span>` : ''}</span></li>`).join('')}</ol>`
+    const tour = T.photoTour(s.category, s.id, st.items), src = new Map(st.items.map((x) => [x.id, x.src]));
+    let n = 0;
+    const html = `${tour.count ? `<p class="small muted" style="margin:0 0 8px">Your photo tour, room by room. Add the photos on each site in this order. The order is Everyspace's suggestion, not a site's rule.</p>
+      ${tour.rooms.length > 1 ? `<p class="tour-rooms small" aria-label="Rooms in this tour">${tour.rooms.map((r) => `<span class="chip">${esc(r.name)} ${r.photos.length}</span>`).join(' ')}</p>` : ''}
+      ${tour.rooms.map((r) => `<section class="tour-room" data-tour-room="${esc(r.label)}"><h4>${esc(r.name)}</h4>
+        <ol class="kit-photo-list" start="${n + 1}">${r.photos.map((p) => { n++; return `<li data-kit-photo="${esc(p.id)}"><img src="${esc(src.get(p.id) ?? '')}" alt="${esc(p.caption || T.labelName(p.label))}">
+          <span><b>${n}.</b> <span class="tiny muted">${esc(p.name)}</span>${p.cover ? ' <span class="chip">First photo</span>' : ''}
+          ${p.issues.length ? `<br><span class="tiny ph-issue">${esc(p.issues.map((id) => `${T.PHOTO_ISSUES[id].label}. ${T.PHOTO_ISSUES[id].fix}`).join(' '))}</span>` : ''}</span></li>`; }).join('')}</ol></section>`).join('')}`
       : '<p class="small muted" style="margin:0" data-kit-photo-none>No photos for this space yet.</p>'}
-      ${set.missing.length ? `<p class="small" style="margin:8px 0 0" data-kit-photo-missing>Photos that would help: ${esc(low(set.missing))}.</p>` : ''}`;
+      ${tour.missing.length ? `<p class="small" style="margin:8px 0 0" data-kit-photo-missing>Photos that would help: ${esc(low(tour.missing))}.</p>` : ''}`;
     if (out._html !== html) { out.innerHTML = html; out._html = html; }
   };
   const off = st.subscribe(draw); draw();
