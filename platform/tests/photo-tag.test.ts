@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fn from '../supabase/functions/photo-tag/index.ts';
 import * as P from '../supabase/functions/_shared/photo-tag.ts';
-import { PHOTO_LABEL_IDS as CORE_LABELS } from '../../core/photo-tags.js';
+import { PHOTO_LABEL_IDS as CORE_LABELS, PHOTO_FEATURE_IDS as CORE_FEATURES, MODEL_ISSUE_IDS as CORE_ISSUES } from '../../core/photo-tags.js';
 
 const NOW = new Date('2026-11-30T18:00:00.000Z');
 const AUTH = 'Bearer host-jwt-abc';
@@ -29,6 +29,23 @@ const post = (body: unknown, headers: Record<string, string> = { Authorization: 
 
 test('the label list in the function is the same list the page uses', () => {
   assert.deepEqual([...P.PHOTO_LABEL_IDS], [...CORE_LABELS]);
+  assert.deepEqual([...P.PHOTO_FEATURE_IDS], [...CORE_FEATURES]);
+  assert.deepEqual([...P.PHOTO_ISSUE_IDS], [...CORE_ISSUES]);
+});
+
+test('features and issues: only ids on the fixed lists get through, once each; a photo with no usable label carries none', async () => {
+  const { d, seen } = deps({}, () => jsonRes(reply(JSON.stringify([
+    { id: 'a', label: 'backyard', confidence: 0.9, caption: 'Yard with a tub', features: ['fire_pit', 'hot_tub', 'hot_tub', 'helipad', 7, 'earns $500 a night'], issues: ['dark', 'ugly', 'dark'] },
+    { id: 'b', label: 'castle', confidence: 0.9, caption: 'x', features: ['hot_tub'], issues: ['blurry'] },
+    { id: 'c', label: 'kitchen', confidence: 0.9, caption: 'x', features: 'hot_tub', issues: null },
+  ]))));
+  const out = await (await fn.handle(post({ images: [img('a'), img('b'), img('c')] }), d)).json();
+  assert.deepEqual(out.tags[0].features, ['hot_tub', 'fire_pit']);
+  assert.deepEqual(out.tags[0].issues, ['dark']);
+  assert.deepEqual([out.tags[1].label, out.tags[1].features, out.tags[1].issues], ['other', [], []]);
+  assert.deepEqual([out.tags[2].features, out.tags[2].issues], [[], []]);
+  const sent = JSON.parse(String(seen[0].init.body));
+  for (const id of [...P.PHOTO_FEATURE_IDS, ...P.PHOTO_ISSUE_IDS]) assert.ok(sent.system.includes(id), `the model is told about ${id}`);
 });
 
 test('a normal call: one tag per photo, in order, from the model, with the key only sent to Anthropic', async () => {
@@ -37,7 +54,7 @@ test('a normal call: one tag per photo, in order, from the model, with the key o
   assert.equal(res.status, 200);
   const out = await res.json();
   assert.deepEqual(out.tags.map((t: P.Tag) => t.id), ['a', 'b'], 'in the order asked, not the order answered');
-  assert.deepEqual(out.tags[1], { id: 'b', label: 'pool', confidence: 0.97, caption: 'Blue pool with a wide deck' });
+  assert.deepEqual(out.tags[1], { id: 'b', label: 'pool', confidence: 0.97, caption: 'Blue pool with a wide deck', features: [], issues: [] });
   assert.equal(seen.length, 1);
   assert.equal(seen[0].url, P.ANTHROPIC_URL);
   const headers = seen[0].init.headers as Record<string, string>;

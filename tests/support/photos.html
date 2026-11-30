@@ -6,7 +6,7 @@
 <title>Photos panel: test page</title>
 <link rel="icon" href="data:,">
 <!-- For tests/host-photos.e2e.mjs only. Mounts host/photos.js with fake deps; nothing here talks to a real service.
-     ?ai=ok|off|error|unsure|throws   what the fake photo-labelling answers
+     ?ai=ok|off|error|unsure|throws|issues   what the fake photo-labelling answers
      &spaces=home|poolhome            which spaces the place has -->
 <style>
 :root { --bg: #f6f8f9; --surface: #fff; --ink: #0f1720; --muted: #5b6773; --line: #e2e8ec; --accent: #0f766e; --ok: #15803d; --warn: #b45309; --bad: #c62828; color-scheme: light; }
@@ -33,6 +33,7 @@ const classify = async (images) => {
   if (ai === 'off') return { unavailable: true };
   if (ai === 'error') return { error: 'Photo labels are not available right now.' };
   if (ai === 'throws') throw new Error('boom');
+  if (ai === 'issues') return { tags: images.map((i) => ({ id: i.id, label: 'backyard', confidence: 0.9, caption: 'A yard at dusk', features: ['hot_tub', 'fire_pit', '<b>x</b>'], issues: ['dark', 'people', 'made_up'] })) };
   return { tags: images.map((i, n) => (ai === 'unsure' ? { id: i.id, label: 'pool', confidence: 0.3, caption: 'Maybe a pool' } : { id: i.id, label: n % 2 ? 'kitchen' : 'pool', confidence: 0.9, caption: n % 2 ? 'A kitchen' : 'A pool' })) };
 };
 const store = createPhotoStore({ spaces: () => spaces, classify });

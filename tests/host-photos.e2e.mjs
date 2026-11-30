@@ -116,6 +116,21 @@ await scenario('helpful shots that are missing are listed per space', async (pag
   assert.doesNotMatch(text, /Pool: pool/, 'the pool already has its photo');
 });
 
+await scenario('a photo worth retaking says why and what to do; a small photo is marked even with labels off', async (page) => {
+  await open(page, 'ai=issues');
+  await add(page, [png('dusk.png')]); await settle(page, 1);
+  const text = await page.locator('[data-ph=issue]').innerText();
+  assert.match(text, /Looks dark\. Retake it in daylight/);
+  assert.match(text, /People are in it\. Retake it with nobody in the shot/);
+  assert.match(text, /Small photo\./, 'the 1 px test photo is small, measured in the page');
+  assert.doesNotMatch(text, /made_up/);
+  const st = await page.evaluate(() => window.__store.items.map((x) => ({ features: x.features, issues: x.issues })));
+  assert.deepEqual(st, [{ features: ['hot_tub', 'fire_pit'], issues: ['dark', 'people', 'small'] }], 'only ids on the fixed lists are kept');
+  await open(page, 'ai=off');
+  await add(page, [png('tiny.png')]); await settle(page, 1);
+  assert.match(await page.locator('[data-ph=issue]').innerText(), /^Small photo\./);
+});
+
 await scenario('labels switched off: the host labels by hand and is told so plainly', async (page) => {
   await open(page, 'ai=off');
   await add(page, [png('a.png')]); await settle(page, 1);

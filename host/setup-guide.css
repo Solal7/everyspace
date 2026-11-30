@@ -27,3 +27,10 @@
 @media (max-width: 520px) { .ph-grid { grid-template-columns: repeat(2, 1fr); } }
 .guide .btn, .guide .btn.sm { min-height: 44px; }
 .guide .row { gap: 8px; }
+
+.ph-issue { color: var(--warn, #8a5a00); margin: 0; }
+.kit-photos { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.kit-photos h3 { margin: 0 0 8px; font-size: 1rem; }
+.kit-photo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.kit-photo-list li { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: center; }
+.kit-photo-list img { width: 96px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--line); }

@@ -2,7 +2,8 @@
 // ("this is the backyard"), so a photo can be put on the right space and the right site.
 //
 // POST /functions/v1/photo-tag   JSON { images: [{ id, media_type, data(base64) }] }   (Authorization: Bearer <host's login token>)
-// Answers 200 { tags: [{ id, label, confidence, caption }], model, usage }
+// Answers 200 { tags: [{ id, label, confidence, caption, features: [...], issues: [...] }], model, usage }
+//   features: amenities plainly visible (hot tub, fire pit, ...); issues: reasons to retake (dark, blurry, ...). Both only from fixed lists.
 //   400 bad body · 401 not signed in · 405 not POST · 429 hourly limit · 502 upstream failed · 503 { error: 'photo_tag_not_configured' }
 //
 // The function reads no rows and writes none: the photos and the labels go back to the page, which saves them under the host's own

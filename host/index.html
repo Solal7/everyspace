@@ -1522,9 +1522,35 @@ function listingDialog(spaceId, tick = null) { // tick: sites to arrive ticked (
           <p class="tiny muted" style="margin:8px 0 0">The suggested sites are Everyspace's own grouping by kind of space.</p></fieldset>
       </div>
       <div id="kit-out" aria-live="polite"></div>
-    </form></div>
+    </form>
+    <section class="kit-photos" id="kit-photos-wrap" aria-labelledby="kit-photos-h" ${MODS.photos && MODS.tags ? '' : 'hidden'}>
+      <h3 id="kit-photos-h">Photos for this listing</h3>
+      <div id="kit-photos"></div>
+      <details class="more" style="margin-top:10px"><summary>Add or change photos</summary><div id="kit-photos-panel" style="margin-top:10px"></div></details>
+    </section></div>
     <div class="df"><button class="btn" type="button" data-act="close">Done</button></div>`);
   kitChanged();
+  kitPhotos(s);
+}
+// The photos to use for one listing, in the order Everyspace suggests, with what is still worth adding. The host uploads them on
+// each site themselves. The same photo panel as the set-up guide sits underneath, so photos can be added at any time.
+function kitPhotos(s) {
+  const out = $('#kit-photos'), slot = $('#kit-photos-panel'); if (!out || !slot || !MODS.photos || !MODS.tags) return;
+  const st = photoStoreFor(s.property_id); if (!st) return;
+  const T = MODS.tags, low = (ids) => ids.map((id) => T.PHOTO_LABELS[id].label.toLowerCase()).join(', ');
+  const draw = () => {
+    const set = T.photoSetFor(s.category, s.id, st.items), src = new Map(st.items.map((x) => [x.id, x.src]));
+    const html = `${set.photos.length ? `<p class="small muted" style="margin:0 0 8px">Add these on each site, in this order. The order is Everyspace's suggestion, not a site's rule.</p>
+      <ol class="kit-photo-list">${set.photos.map((p, i) => `<li data-kit-photo="${esc(p.id)}"><img src="${esc(src.get(p.id) ?? '')}" alt="${esc(p.caption || T.labelName(p.label))}">
+        <span><b>${i + 1}. ${esc(T.labelName(p.label))}</b>${p.cover ? ' <span class="chip">First photo</span>' : ''}<br><span class="tiny muted">${esc(p.name)}</span>
+        ${p.issues.length ? `<br><span class="tiny ph-issue">${esc(p.issues.map((id) => `${T.PHOTO_ISSUES[id].label}. ${T.PHOTO_ISSUES[id].fix}`).join(' '))}</span>` : ''}</span></li>`).join('')}</ol>`
+      : '<p class="small muted" style="margin:0" data-kit-photo-none>No photos for this space yet.</p>'}
+      ${set.missing.length ? `<p class="small" style="margin:8px 0 0" data-kit-photo-missing>Photos that would help: ${esc(low(set.missing))}.</p>` : ''}`;
+    if (out._html !== html) { out.innerHTML = html; out._html = html; }
+  };
+  const off = st.subscribe(draw); draw();
+  const mount = MODS.photos.mountPhotos(slot, st, { spaces: () => placeSpaces(s.property_id), kindNames: SPACE_TYPES, cloud: PHOTO_CLOUD, onAddSpace: null });
+  dlg().addEventListener('close', () => { off(); try { mount.destroy(); } catch { /* already gone */ } }, { once: true });
 }
 const defaultUnit = (category) => (['entire_home', 'private_room', 'adu'].includes(category) ? 'night' : ['storage', 'garage', 'parking_spot'].includes(category) ? 'month' : 'hour');
 // Redraw the per-site versions from what is in the form (and keep the draft in this browser).

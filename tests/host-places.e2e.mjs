@@ -868,6 +868,20 @@ try {
     await page.locator('#guide [data-act=guideskip][data-step=photos]').click();
     await page.waitForSelector('#guide li[data-step=sites][aria-current=step]');
     check(await page.locator('#guide li[data-step=sites] [data-where] [data-site=swimply]').count() === 1, 'the pool the photo showed is now offered Swimply in the last step');
+    // the photos reach the listing: "Prepare the listing" for the pool says which photos to use, in order, and what is missing
+    await page.locator('#guide li[data-step=sites] [data-where] [data-act=whereprep]').last().click();
+    await page.waitForSelector('dialog[open] #kit-photos');
+    check(/Write a listing for .Pool/.test(await page.locator('dialog[open] h2').innerText()), 'the listing being prepared is the pool');
+    check(await page.locator('dialog[open] [data-kit-photo]').count() === 0 && /Photos that would help: pool\./.test(await page.locator('dialog[open] [data-kit-photo-missing]').innerText()), 'a photo the owner called a backyard is not offered for the pool listing, and the missing shot is named');
+    await page.locator('dialog[open] .kit-photos summary').click();
+    await page.selectOption('dialog[open] #kit-photos-panel [data-ph=label]', 'pool');
+    await page.waitForSelector('dialog[open] [data-kit-photo]');
+    const row = (await page.locator('dialog[open] [data-kit-photo]').innerText()).replace(/\s+/g, ' ');
+    check(/^1\. Pool First photo IMG_0001\.png/.test(row) && /Small photo\./.test(row), `once it is called a pool it leads the pool listing, with its file name and a note that it is small (${row})`);
+    check(await page.locator('dialog[open] [data-kit-photo-missing]').count() === 0, 'nothing is listed as missing any more');
+    check(await page.locator('dialog[open] [data-kit-photo] img').getAttribute('alt') === 'A pool with a wide deck', 'the photo keeps its text description');
+    await page.locator('dialog[open] [data-act=close]').click();
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     await page.locator('#guide [data-act=guidedismiss]').click();
     check(await page.locator('#guide').count() === 0, '"Not now" closes the guide');
     await context.close();

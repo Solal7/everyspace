@@ -5,7 +5,7 @@
 //
 // State lives in a store, not in the DOM, so the page can redraw around the panel without losing a photo.
 // Everything shown is inserted as text. Nothing here talks to the network itself: `classify` and `shrink` are passed in.
-import { PHOTO_LABELS, PHOTO_LABEL_IDS, normalizeTag, effectiveLabel, needsReview, photoCoverage, spacesSeenInPhotos, bestSpaceFor, labelName, isPhotoLabel, SURE_ENOUGH } from '../core/photo-tags.js';
+import { PHOTO_LABELS, PHOTO_LABEL_IDS, PHOTO_ISSUES, SMALL_SIDE_PX, normalizeTag, effectiveLabel, needsReview, photoCoverage, spacesSeenInPhotos, bestSpaceFor, labelName, isPhotoLabel, SURE_ENOUGH } from '../core/photo-tags.js';
 
 export const MAX_PHOTOS = 30;
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -15,11 +15,12 @@ const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 /**
  * A shrunk copy of a photo for the model: longest side 1024 px, JPEG. Runs in the browser.
  * @param {Blob} file
- * @returns {Promise<{media_type: 'image/jpeg', data: string}>}
+ * @returns {Promise<{media_type: 'image/jpeg', data: string, width: number, height: number}>} width and height are the original's
  */
 export async function shrinkInBrowser(file) {
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+  const width = bmp.width, height = bmp.height;
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(bmp.width * scale)); canvas.height = Math.max(1, Math.round(bmp.height * scale));
   canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
@@ -27,17 +28,17 @@ export async function shrinkInBrowser(file) {
   const url = canvas.toDataURL('image/jpeg', 0.8);
   const data = url.slice(url.indexOf(',') + 1);
   if (!data) throw new Error('empty');
-  return { media_type: 'image/jpeg', data };
+  return { media_type: 'image/jpeg', data, width, height };
 }
 
 /**
  * @typedef {{id: string, name: string, src: string, space_id: string | null, ai_label: string | null, ai_confidence: number | null,
- *   owner_label: string | null, caption: string, status: 'reading' | 'ready' | 'manual'}} Photo
- * @typedef {{unavailable?: boolean, error?: string, tags?: Array<{id: string, label: string, confidence: number, caption: string}>}} ClassifyResult
+ *   owner_label: string | null, caption: string, status: 'reading' | 'ready' | 'manual', features: string[], issues: string[]}} Photo
+ * @typedef {{unavailable?: boolean, error?: string, tags?: Array<{id: string, label: string, confidence: number, caption: string, features?: string[], issues?: string[]}>}} ClassifyResult
  * @param {{
  *   spaces: () => Array<{id: string, category: string, title: string}>,
  *   classify?: (images: Array<{id: string, media_type: string, data: string}>) => Promise<ClassifyResult>,
- *   shrink?: (file: Blob) => Promise<{media_type: string, data: string}>,
+ *   shrink?: (file: Blob) => Promise<{media_type: string, data: string, width?: number, height?: number}>,
  *   makeUrl?: (file: Blob) => string, freeUrl?: (url: string) => void,
  * }} deps
  */
@@ -55,7 +56,12 @@ export function createPhotoStore(deps) {
   async function read(batch) {
     const sent = [];
     for (const { id, file } of batch) {
-      try { sent.push({ id, ...(await shrink(file)) }); } catch { patch(id, { status: 'manual' }); } // a photo the browser cannot decode is labelled by hand
+      try {
+        const { media_type, data, width, height } = await shrink(file);
+        // The page measures size itself: a photo whose longer side is short is marked small whether or not labels are switched on.
+        if (Number.isFinite(width) && Number.isFinite(height) && Math.max(width, height) < SMALL_SIDE_PX) patch(id, { issues: ['small'] });
+        sent.push({ id, media_type, data });
+      } catch { patch(id, { status: 'manual' }); } // a photo the browser cannot decode is labelled by hand
     }
     notify();
     if (!sent.length) return;
@@ -71,7 +77,8 @@ export function createPhotoStore(deps) {
       if (!cur) continue; // removed while it was being read
       const t = normalizeTag(byId.get(s.id), 'ai');
       const sure = t.confidence >= SURE_ENOUGH;
-      patch(s.id, { ai_label: t.label, ai_confidence: t.confidence, caption: t.caption, status: 'ready',
+      patch(s.id, { ai_label: t.label, ai_confidence: t.confidence, caption: t.caption, status: 'ready', features: t.features,
+        issues: [...t.issues, ...cur.issues.filter((x) => x === 'small')],
         space_id: cur.space_id ?? (sure ? bestSpaceFor(t.label, deps.spaces()) : null) });
     }
     notify();
@@ -90,7 +97,7 @@ export function createPhotoStore(deps) {
         if (!TYPES.includes(file.type)) { refused.push(`${file.name}: use a JPEG, PNG or WebP photo`); continue; }
         if (file.size > MAX_FILE_BYTES) { refused.push(`${file.name}: larger than 20 MB`); continue; }
         const id = `ph${++seq}`;
-        items = [...items, { id, name: String(file.name ?? 'photo').slice(0, 80), src: makeUrl(file), space_id: null, ai_label: null, ai_confidence: null, owner_label: null, caption: '', status: 'reading' }];
+        items = [...items, { id, name: String(file.name ?? 'photo').slice(0, 80), src: makeUrl(file), space_id: null, ai_label: null, ai_confidence: null, owner_label: null, caption: '', status: 'reading', features: [], issues: [] }];
         batch.push({ id, file });
       }
       notify();
@@ -171,6 +178,9 @@ export function mountPhotos(root, store, deps) {
         : h('span', { class: 'chip warn', 'data-ph': 'badge' }, label ? 'Check this one' : 'Choose a label'),
       select,
     ];
+    if (p.issues.length) {
+      kids.push(h('p', { class: 'ph-issue tiny', 'data-ph': 'issue' }, p.issues.map((id) => `${PHOTO_ISSUES[id].label}. ${PHOTO_ISSUES[id].fix}`).join(' ')));
+    }
     if (spaces.length > 1) {
       const sp = h('select', { class: 'ph-space', 'aria-label': `Which space is ${p.name} for?`, 'data-ph': 'space' },
         h('option', { value: '' }, 'All spaces'), spaces.map((s) => h('option', { value: s.id }, s.title)));
