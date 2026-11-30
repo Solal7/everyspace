@@ -24,3 +24,8 @@ verify_jwt = false
 # (row-level security) and calls the Claude API with the ANTHROPIC_API_KEY function secret. See docs/assistant.md.
 [functions.assistant]
 verify_jwt = true
+
+# Host Console photo labels: a signed-in host sends up to six shrunk photos; the function asks Claude what each shows and returns
+# labels. It reads and writes no rows and stores no photos. Uses the ANTHROPIC_API_KEY function secret. Not deployed.
+[functions.photo-tag]
+verify_jwt = true
