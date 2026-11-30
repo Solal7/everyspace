@@ -230,6 +230,7 @@ await scenario('happy path: type, scan, ticks, tiles, ideas, links, and the exac
   assert.deepEqual(c.scans, [{ address: '12 Oak St, Venice', picked: null, unit: null, ownerType: null, hasSignal: true, hasProgress: true }]);
   assert.deepEqual(c.done, [{
     place: { address: '12 Oak St', city: 'Venice', state: 'CA', zip: '90291', title: '12 Oak St' },
+    about: { type: 'house', bedrooms: null, lat: null, lng: null }, // the fake scan knows the kind but no bedrooms or position
     spaces: [
       { ref: 's1', type: 'parking_spot', title: 'Driveway parking', fromIdea: 'parking_spot' },
       { ref: 's2', type: 'pool', title: 'Pool by the hour', fromIdea: 'pool' },
@@ -505,6 +506,7 @@ await scenario('the scan finds nothing: the same panel asks what you rent, with 
   await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
   assert.deepEqual((await calls(page)).done, [{
     place: { address: '77 Elm Ave', city: 'South Pasadena', state: 'CA', zip: '91101', title: '77 Elm Ave' },
+    about: null, // nothing was found, so nothing is known about the home
     spaces: [{ ref: 's1', type: 'entire_home', title: 'Whole home', fromIdea: null }, { ref: 's2', type: 'pool', title: 'Pool', fromIdea: null }],
     links: [{ channel: 'airbnb', kind: 'listing', url: AIRBNB, spaceRef: 's1' }],
     ideas: [],
@@ -520,7 +522,7 @@ await scenario('the scan throws: still the same calm panel, and a bare address a
   assert.deepEqual([await page.getByLabel('City').inputValue(), await page.getByLabel('State').inputValue(), await page.getByLabel('ZIP').inputValue()], ['', '', '']);
   await page.locator('[data-ap="add"]').click();
   await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
-  assert.deepEqual((await calls(page)).done, [{ place: { address: '9 Hill Rd', city: null, state: null, zip: null, title: '9 Hill Rd' }, spaces: [], links: [], ideas: [] }]);
+  assert.deepEqual((await calls(page)).done, [{ place: { address: '9 Hill Rd', city: null, state: null, zip: null, title: '9 Hill Rd' }, about: null, spaces: [], links: [], ideas: [] }]);
 });
 
 await scenario('several homes at the address: "Which one is yours?", a filter over 8, arrow keys, then a second scan', async (page) => {
@@ -596,6 +598,7 @@ await scenario('facts but no ideas: the tiles show and the owner ticks the stand
   await page.locator('[data-ap="add"]').click();
   await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
   assert.deepEqual((await calls(page)).done, [{ place: { address: '12 Oak St', city: 'Venice', state: 'CA', zip: '90291', title: '12 Oak St' },
+    about: { type: 'house', bedrooms: null, lat: null, lng: null },
     spaces: [{ ref: 's1', type: 'backyard', title: 'Backyard', fromIdea: null }], links: [], ideas: [] }]);
 });
 

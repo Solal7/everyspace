@@ -323,7 +323,10 @@ try {
     await page.waitForFunction(() => document.querySelector('.ap [data-ap="heading"]')?.textContent === "Here's what we found");
     for (const k of ['entire_home', 'pool', 'parking_spot']) await page.locator(`.ap [data-idea=${k}]`).check();
     await page.locator('.ap [data-ap=paste]').fill('https://www.airbnb.com/rooms/12345');
-    await page.click('.ap [data-ap=add]'); await page.waitForSelector('#wherelist');
+    await page.click('.ap [data-ap=add]');
+    // the "Set up" guide opens first for a new place; "Where to list it" is what the Listings page shows once it is put aside
+    await page.waitForSelector('#guide'); await page.locator('#guide [data-act=guidedismiss]').click();
+    await page.waitForSelector('#wherelist');
     const id = (cat) => b.db.spaces.find((s) => s.category === cat).id;
     const where = () => page.evaluate(() => ({ heading: document.querySelector('#wherelist h2')?.textContent, line: document.querySelector('#wherelist > p')?.textContent, text: document.querySelector('#wherelist')?.innerText ?? '',
       aboveCards: Boolean(document.querySelector('#wherelist') && document.querySelector('#wherelist').compareDocumentPosition(document.querySelector('.place')) & Node.DOCUMENT_POSITION_FOLLOWING),
