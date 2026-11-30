@@ -9,7 +9,7 @@
      ?case=happy|none|throws|units|few|nounits|factsonly|markup|objects|map   which fake scan answer to give
      &gate=1      the scan waits for window.__next() between stages
      &reject=1    the first "Add property" is refused with a message
-     &prefill=1   an address and two ticked ideas are handed over
+     &prefill=1   an address is handed over, with two ticked ideas outside the map case
      &recog=1     a recogniseLink dep is supplied (otherwise the built-in one is used)
      &cancel=0    no onCancel dep -->
 <style>
@@ -120,7 +120,10 @@ const deps = {
   spaceTypes: { entire_home: 'Whole home', private_room: 'Room', adu: 'ADU / guest house', pool: 'Pool', backyard: 'Backyard', parking_spot: 'Parking spot', garage: 'Garage',
     storage: 'Storage', studio: 'Studio / workspace', other: 'Other' },
   ideaTypes: { entire_home: 'entire_home', adu: 'adu', private_room: 'private_room', backyard: 'backyard', pool: 'pool', workspace: 'studio', parking_spot: 'parking_spot', garage_storage: 'garage' },
-  prefill: q.get('prefill') ? { address: '12 Oak St, Venice, CA 90291', tickedIdeaKeys: ['pool', 'adu', 'not_an_idea'] } : null,
+  prefill: q.get('prefill') ? {
+    address: map?.MAP_ADDRESS ?? '12 Oak St, Venice, CA 90291',
+    tickedIdeaKeys: map ? [] : ['pool', 'adu', 'not_an_idea'],
+  } : null,
   onDone: async (result) => {
     window.__done.push(JSON.parse(JSON.stringify(result)));
     await new Promise((r) => setTimeout(r, 150));
