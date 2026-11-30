@@ -546,6 +546,11 @@ export async function buildPropertyProfile(query, ctx) {
       fields.driveway_area_sqft = entry(sourced(driveArea, { tag: 'estimated', source: drive.source === 'map+photo' ? `OpenStreetMap driveway line (via Overture) and ${S.aerial?.source ?? 'USDA NAIP'}` : `${S.aerial?.source ?? 'USDA NAIP'}${S.aerial?.image?.date ? `, photo of ${S.aerial.image.date}` : ''}`,
         confidence: drive.confidence, retrievedAt: at, unit: 'sqft', method: drive.method,
         note: joinNotes(`About ${drive.widthFt} ft wide and ${drive.lengthFt} ft long; the part on the lot, not under a building. Drawn on the map so you can correct it.`, drive.warnings.length ? `Warnings: ${drive.warnings.join('; ')}.` : undefined) }));
+      for (const k of ['front_yard_sqft', 'back_yard_sqft']) {
+        if (fields[k] && fields[k].tag !== 'unavailable') {
+          fields[k] = { ...fields[k], note: joinNotes(fields[k].note, 'Includes any driveway on that band.') };
+        }
+      }
     } else fields.driveway_area_sqft = gone(drive ? 'the driveway outline lies off the lot' : driveWhy, 'Everyspace driveway reading');
 
     // ---- other buildings: what a data source says they are (never inferred) ----
@@ -568,9 +573,11 @@ export async function buildPropertyProfile(query, ctx) {
     if (usable && usable.ok) {
       const uc = conf(Math.min(CONFIDENCE.yard, yard ? (typeof yard.confidence === 'number' ? yard.confidence : 0.3) : 0.3));
       const um = { tag: /** @type {const} */ ('estimated'), source: 'Everyspace usable-yard geometry', retrievedAt: at, unit: 'sqft', method: usable.method };
-      fields.usable_yard_sqft = entry(sourced(usable.usableSqft, { ...um, confidence: uc, note: `Open ground ${usable.openSqft} sq ft, of which ${usable.usableSqft} sq ft is at least ${minW} ft wide.${estLot ? ' The lot outline is an estimate.' : ''}` }));
+      const totalOpenSqft = yard && isNum(yard.openSqft) ? Math.round(yard.openSqft) : usable.openSqft;
+      const driveExcl = drive && driveArea !== null ? ` Excludes the ${driveArea} sq ft driveway.` : '';
+      fields.usable_yard_sqft = entry(sourced(usable.usableSqft, { ...um, confidence: uc, note: `Open ground ${totalOpenSqft} sq ft, of which ${usable.usableSqft} sq ft is at least ${minW} ft wide.${driveExcl}${estLot ? ' The lot outline is an estimate.' : ''}` }));
       for (const [k, v, what] of /** @type {const} */ ([['usable_front_yard_sqft', usable.usableFrontSqft, 'front'], ['usable_back_yard_sqft', usable.usableBackSqft, 'back']])) {
-        fields[k] = isNum(v) ? entry(sourced(/** @type {number} */ (v), { ...um, confidence: uc, note: `The usable part of the ${what} yard (same front line as the yard split).` })) : gone(yardWhy ?? 'front and back could not be told apart', 'Everyspace usable-yard geometry');
+        fields[k] = isNum(v) ? entry(sourced(/** @type {number} */ (v), { ...um, confidence: uc, note: `The usable part of the ${what} yard (same front line as the yard split).${driveExcl}` })) : gone(yardWhy ?? 'front and back could not be told apart', 'Everyspace usable-yard geometry');
       }
       details.usable_yard = { minWidthFt: minW, usableSqft: usable.usableSqft, openSqft: usable.openSqft, front: usable.usableFrontSqft, back: usable.usableBackSqft, side: usable.usableSideSqft };
       if (aerOk && aer.classes) {
