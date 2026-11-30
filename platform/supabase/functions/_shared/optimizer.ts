@@ -20,19 +20,23 @@ export const AMENITIES = ['hot_tub', 'private_pool', 'sauna', 'ev_charger', 'fir
 export const PROPOSAL_KINDS = ['add_amenity', 'connect_site', 'add_photos', 'list_on_site', 'ask_owner'] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
-export type Facts = { kind: 'house' | 'unit'; bedrooms: number; neighbourhood?: string | null; has: string[] };
+/** `lat`/`lng` let a nearby neighbourhood lend an asking rate; `nightlyRate` and `nightsBooked` are the host's own, never modelled. */
+export type Facts = { kind: 'house' | 'unit'; bedrooms: number; has: string[]; lat?: number | null; lng?: number | null; nightlyRate?: number | null; nightsBooked?: number | null };
 export type Range = { low: number; estimate: number; high: number };
+export type Rate = { amount: number; from: 'yours' } | { amount: number; from: 'neighbourhood'; neighbourhood: string; comparables: number; distanceKm: number };
+/** The shape core/value-cards.js returns (docs/feature-values.md). A card exists only for an amenity with a clear difference. */
+export type ValueCard = { key: string; label: string; phrase: string; clear: true; share: Range; percent: Range; perNight: Range | null; perYear: Range | null; comparedWith: { with: number; without: number } };
 export type ValueResult = {
-  ok: true;
-  baseline: { rate: number; nights: number | null; rateFrom: string; nightsFrom: string | null; comparables: number | null };
-  cards: Array<{ key: string; label: string; clear: boolean; perNight: Range; extraNights: Range | null; perYear: Range; comparedWith: { with: number; without: number }; notes: string[] }>;
+  ok: true; kind: 'house' | 'unit'; bedrooms: number; band: string; rate: Rate | null; nights: number | null;
+  cards: ValueCard[]; notClear: Array<{ key: string; label: string; name: string }>;
   source: Record<string, string>;
 } | { ok: false; reason: string };
 
 export type Proposal = {
   id: string; kind: ProposalKind; title: string; why: string; needsApproval: true;
   target: { propertyId?: string; spaceId?: string; site?: string };
-  numbers?: { label: string; perNight: Range; perYear: Range; comparedWith: { with: number; without: number }; clear: boolean; notes: string[]; source: Record<string, string>; baseline: { rate: number; nights: number | null; rateFrom: string; nightsFrom: string | null } };
+  /** Only on add_amenity, and only ever copied from a tool result. `perNight` is null without a rate; `perYear` is null without the host's own booked nights. */
+  numbers?: { label: string; phrase: string; percent: Range; perNight: Range | null; perYear: Range | null; comparedWith: { with: number; without: number }; rate: Rate | null; nights: number | null; kind: 'house' | 'unit'; bedrooms: number; band: string; source: Record<string, string> };
 };
 
 export type Validated = { ok: true; focus: string } | { ok: false; message: string };
@@ -80,7 +84,7 @@ export function buildContext(data: HostData): { text: string; refs: Refs } {
 export const SYSTEM_PROMPT = `You are the optimizer for Everyspace, a tool that helps a host earn more from the spaces they rent out. Your job is to look at the host's places and propose the few most useful next actions, with as little work for the host as possible.
 
 Rules:
-- Use your tools. You never state a dollar figure yourself. Figures come only from the value_of_amenity tool. To propose adding an amenity you MUST first call value_of_amenity and then pass its value_ref to propose_action.
+- Use your tools. You never state a dollar figure, a percentage or a rate yourself, in a title or in a why: text with one is rejected. Figures come only from the value_of_amenity tool, and the page shows them from the tool's result. To propose adding an amenity you MUST first call value_of_amenity and then pass its value_ref to propose_action.
 - If a place's facts (bedrooms, type) are unknown, value_of_amenity says so. Then propose ask_owner with a short question, not a guess.
 - Put the most useful things first. Connecting a site that is listed but whose calendar is NOT connected comes before anything else, because it prevents double bookings.
 - Never claim you have contacted, sent, published, booked or paid for anything. You only propose. The host approves each proposal.
@@ -90,7 +94,7 @@ Rules:
 export const TOOLS = [
   {
     name: 'value_of_amenity',
-    description: 'What adding one amenity goes with in comparable listings, as ranges per night and per year, for one of the host\'s places. Returns a value_ref to cite in propose_action. Returns an error if the place\'s facts are unknown.',
+    description: 'How much more comparable listings with one amenity ask a night than ones without it, as a percentage range (and dollars where a rate is known), for one of the host\'s places. It is a comparison, not proof of earnings. An amenity with no clear difference returns an error: do not propose it. Returns a value_ref to cite in propose_action. Returns an error if the place\'s facts are unknown.',
     input_schema: { type: 'object', properties: { place: { type: 'string', description: 'A place reference such as P1' }, amenity: { type: 'string', enum: [...AMENITIES] } }, required: ['place', 'amenity'], additionalProperties: false },
   },
   {
@@ -116,6 +120,19 @@ export function buildRequest(model: string, contextText: string, focus: string, 
   return { model, max_tokens: MAX_OUTPUT_TOKENS, system: SYSTEM_PROMPT, tools: TOOLS, messages: [first, ...rest] };
 }
 
+/**
+ * True when free text carries a figure the model could have made up: a currency sign or word, a percentage, or a number given as a
+ * rate ("120 a night", "5k per year", "40/month"). A plain count from the host's own data ("the next 30 nights", "3 bedrooms") is not one.
+ */
+export function hasFigure(text: string): boolean {
+  const t = String(text ?? '');
+  return /[$\u00a3\u20ac\u00a5]/.test(t)
+    || /\d\s*(%|percent\b|per\s?cent\b)/i.test(t)
+    || /\d[\d,.]*\s*k?\s*(dollars?|usd|bucks)\b/i.test(t)
+    || /\d[\d,.]*\s*k?\s*(a|per|each|every|\/)\s*(night|year|month|week|day|hour|booking|stay)s?\b/i.test(t)
+    || /\b(double|triple|twice|half)\b[^.]{0,30}\b(income|earnings|revenue|rate|price|bookings)\b/i.test(t);
+}
+
 // ---------------------------------------------------------------- running the tools
 
 export type RunCtx = {
@@ -139,11 +156,13 @@ export async function runTool(name: string, input: unknown, ctx: RunCtx): Promis
     const r = await ctx.valueCards(facts);
     if (!r.ok) return err(r.reason);
     const card = r.cards.find((c) => c.key === i.amenity);
+    if (!card && r.notClear.some((c) => c.key === i.amenity)) return err('comparable listings show no clear difference in asking rates for this amenity at this size of place; do not propose adding it');
     if (!card) return err('the host already has this, or there is no comparison for it');
     const valueRef = `v${ctx.values.size + 1}`;
-    const numbers = { label: card.label, perNight: card.perNight, perYear: card.perYear, comparedWith: card.comparedWith, clear: card.clear, notes: card.notes, source: r.source, baseline: { rate: r.baseline.rate, nights: r.baseline.nights, rateFrom: r.baseline.rateFrom, nightsFrom: r.baseline.nightsFrom } };
+    const numbers = { label: card.label, phrase: card.phrase, percent: card.percent, perNight: card.perNight, perYear: card.perYear, comparedWith: card.comparedWith, rate: r.rate, nights: r.nights, kind: r.kind, bedrooms: r.bedrooms, band: r.band, source: r.source };
     ctx.values.set(valueRef, { propertyId: ref.id, amenity: card.key, numbers });
-    return { content: JSON.stringify({ value_ref: valueRef, amenity: card.label, clear: card.clear, per_night: card.perNight, per_year: card.perYear, compared_with: card.comparedWith, notes: card.notes, baseline: numbers.baseline, source: r.source }), isError: false };
+    return { content: JSON.stringify({ value_ref: valueRef, amenity: card.label, percent_more_asked_a_night: card.percent, dollars_a_night: card.perNight, dollars_a_year: card.perYear, rate_used: r.rate, compared_with: card.comparedWith, source: r.source,
+      note: 'A comparison of listings, not proof that adding it would earn this. It leaves out what the amenity costs. Do not repeat these figures in title or why.' }), isError: false };
   }
   if (name === 'propose_action') {
     if (ctx.proposals.length >= MAX_PROPOSALS) return err(`at most ${MAX_PROPOSALS} proposals`);
@@ -151,6 +170,7 @@ export async function runTool(name: string, input: unknown, ctx: RunCtx): Promis
     if (!(PROPOSAL_KINDS as readonly string[]).includes(kind)) return err('unknown kind');
     const title = clean(i.title, 90), why = clean(i.why, 300);
     if (!title || !why) return err('title and why are required');
+    if (hasFigure(title) || hasFigure(why)) return err('title and why must not contain money, percentages or rates; figures come only from value_ref and the page shows them. Say it in words.');
     const target: Proposal['target'] = {};
     const place = i.place != null ? ctx.refs.get(String(i.place)) : undefined;
     const space = i.space != null ? ctx.refs.get(String(i.space)) : undefined;

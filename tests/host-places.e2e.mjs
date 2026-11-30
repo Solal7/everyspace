@@ -199,7 +199,9 @@ const FAKE_SCAN = (mapResult) => {
     const evil = address.includes('<');
     return { ok: true, needsUnit: null, address, parts: split(address), type: 'house',
       facts: [fact('lot_area_sqft', 'Lot size', evil ? '<i>6,200</i> sq ft<img src=x onerror=window.__x=3>' : '6,200 sq ft'), fact('bedrooms', 'Bedrooms', '3')],
-      ideas: evil ? EVIL : /cochran/i.test(address) ? COCHRAN : HOUSE };
+      ideas: evil ? EVIL : /cochran/i.test(address) ? COCHRAN : HOUSE,
+      // as the real scan does for a found address: the bedrooms as a number, and where the home is (Woodland Hills here)
+      ...(/corbin/i.test(address) ? { facts: [fact('lot_area_sqft', 'Lot size', '6,200 sq ft'), { ...fact('bedrooms', 'Bedrooms', '3'), value: 3 }], profile: { attributes: { location: { tag: 'measured', value: { lat: 34.176, lng: -118.562 } } } } } : {}) };
   } };
 };
 
@@ -868,6 +870,9 @@ try {
     await page.locator('#guide [data-act=guideskip][data-step=photos]').click();
     await page.waitForSelector('#guide li[data-step=sites][aria-current=step]');
     check(await page.locator('#guide li[data-step=sites] [data-where] [data-site=swimply]').count() === 1, 'the pool the photo showed is now offered Swimply in the last step');
+    // what the scan learned about the home is kept in this browser, and with it the photo panel can compare the place with similar listings
+    const about = await page.evaluate((id) => JSON.parse(localStorage.getItem('everyspace.about') ?? '{}')[id] ?? null, b.db.properties[0].id);
+    check(about && about.type === 'house' && Number.isFinite(about.bedrooms) && Number.isFinite(about.lat) && Number.isFinite(about.lng), `the home's kind, bedrooms and position are kept on the device (${JSON.stringify(about)})`);
     // the photos reach the listing: "Prepare the listing" for the pool says which photos to use, in order, and what is missing
     await page.locator('#guide li[data-step=sites] [data-where] [data-act=whereprep]').last().click();
     await page.waitForSelector('dialog[open] #kit-photos');
@@ -880,6 +885,8 @@ try {
     check(/^1\. Pool First photo IMG_0001\.png/.test(row) && /Small photo\./.test(row), `once it is called a pool it leads the pool listing, with its file name and a note that it is small (${row})`);
     check(await page.locator('dialog[open] [data-kit-photo-missing]').count() === 0, 'nothing is listed as missing any more');
     check(await page.locator('dialog[open] [data-kit-photo] img').getAttribute('alt') === 'A pool with a wide deck', 'the photo keeps its text description');
+    const cmp = (await page.locator('dialog[open] [data-ph=compare]').innerText()).replace(/\s+/g, ' ');
+    check(/^What comparable listings ask/.test(cmp) && /Houses like yours with/.test(cmp) && !/private pool ask/.test(cmp) && /not proof that adding one would earn this/.test(cmp), `with photos in, it says what comparable listings ask, leaving out the pool this place has (${cmp.slice(0, 160)})`);
     await page.locator('dialog[open] [data-act=close]').click();
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     await page.locator('#guide [data-act=guidedismiss]').click();

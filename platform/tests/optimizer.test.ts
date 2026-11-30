@@ -29,7 +29,7 @@ function setup(script: unknown[] | ((n: number, body: any) => unknown), over: Pa
   const d: fn.OptimizerDeps = {
     now: () => NOW, apiKey: KEY, userId: async () => 'user-1', log: (e) => logs.push(e),
     load: async () => data(),
-    facts: async () => ({ kind: 'house', bedrooms: 3, neighbourhood: null, has: [] }),
+    facts: async () => ({ kind: 'house', bedrooms: 3, has: [] }),
     valueCards: async (s) => valueCards(s, FEATURE_VALUES_LA) as never,
     fetch: (async (url: string, init: RequestInit) => {
       urls.push(url); const body = JSON.parse(String(init.body)); bodies.push(body);
@@ -45,8 +45,8 @@ const lastToolResults = (b: any) => b.messages[b.messages.length - 1].content;
 
 test('a full run: the tool gives the numbers, the proposal carries those numbers, and it is only a proposal', async () => {
   const { d, bodies, urls } = setup([
-    reply([{ type: 'text', text: 'Checking.' }, tool('t1', 'value_of_amenity', { place: 'P1', amenity: 'hot_tub' }), tool('t2', 'propose_action', { kind: 'connect_site', title: 'Connect Airbnb for the Whole house', why: 'It is listed but its calendar is not connected, so a booking there could double up.', space: 'S1.1', site: 'airbnb' })]),
-    reply([tool('t3', 'propose_action', { kind: 'add_amenity', title: 'Add a hot tub', why: 'Comparable houses with one ask more. It would add $9,999 a year.', place: 'P1', value_ref: 'v1' })]),
+    reply([{ type: 'text', text: 'Checking.' }, tool('t1', 'value_of_amenity', { place: 'P1', amenity: 'private_pool' }), tool('t2', 'propose_action', { kind: 'connect_site', title: 'Connect Airbnb for the Whole house', why: 'It is listed but its calendar is not connected, so a booking there could double up.', space: 'S1.1', site: 'airbnb' })]),
+    reply([tool('t3', 'propose_action', { kind: 'add_amenity', title: 'Consider a pool', why: 'Comparable houses with one ask more a night. The figures are below.', place: 'P1', value_ref: 'v1' })]),
     reply([{ type: 'text', text: 'Two things to approve.' }], 'end_turn'),
   ]);
   const res = await fn.handle(post(), d);
@@ -56,9 +56,12 @@ test('a full run: the tool gives the numbers, the proposal carries those numbers
   assert.ok(out.proposals.every((p: O.Proposal) => p.needsApproval === true));
   const hot = out.proposals[1];
   const real = valueCards({ kind: 'house', bedrooms: 3 }, FEATURE_VALUES_LA);
-  const card = (real as any).cards.find((c: any) => c.key === 'hot_tub');
-  assert.deepEqual(hot.numbers.perNight, card.perNight, "the figures are the tool's, not the model's words");
-  assert.deepEqual(hot.numbers.perYear, card.perYear);
+  const card = (real as any).cards.find((c: any) => c.key === 'private_pool');
+  assert.deepEqual(hot.numbers.percent, card.percent, "the figures are the tool's, not the model's words");
+  assert.equal(hot.numbers.perNight, null, 'no rate is known for this place, so there are no dollars');
+  assert.equal(hot.numbers.perYear, null, 'and no yearly figure without the host\'s own booked nights');
+  assert.equal(hot.numbers.rate, null); assert.equal(hot.numbers.band, '3');
+  assert.doesNotMatch(JSON.stringify(out), /nights a year|modelled/i);
   assert.equal(hot.numbers.source.snapshot, '2026-09-14');
   assert.equal(hot.target.propertyId, REAL_PLACE);
   assert.equal(out.proposals[0].target.spaceId, REAL_SPACE);
@@ -71,13 +74,42 @@ test('a full run: the tool gives the numbers, the proposal carries those numbers
 
 test('the model cannot write its own numbers: add_amenity without a real value_ref is refused and says why', async () => {
   const { d, bodies } = setup([
-    reply([tool('t1', 'propose_action', { kind: 'add_amenity', title: 'Add a hot tub', why: 'Worth $50,000 a year.', place: 'P1' }), tool('t2', 'propose_action', { kind: 'add_amenity', title: 'Add a pool', why: 'x', place: 'P1', value_ref: 'v9' })]),
+    reply([tool('t1', 'propose_action', { kind: 'add_amenity', title: 'Add a hot tub', why: 'Guests like them.', place: 'P1' }), tool('t2', 'propose_action', { kind: 'add_amenity', title: 'Add a pool', why: 'x', place: 'P1', value_ref: 'v9' })]),
     reply([{ type: 'text', text: 'ok' }], 'end_turn'),
   ]);
   const out = await (await fn.handle(post(), d)).json();
   assert.deepEqual(out.proposals, []);
   const results = lastToolResults(bodies[1]);
   assert.ok(results.every((r: any) => r.is_error === true && /value_ref/.test(r.content)));
+});
+
+test('free text cannot carry a figure: money, a percentage or a rate in a title or a why is refused, even with a real value_ref', async () => {
+  const bad = ['It would add $9,999 a year.', 'Guests pay 20% more.', 'About 120 a night extra.', 'Roughly 5k per year.', 'Adds 40 percent.', 'Worth 3,000 dollars.', 'This could double your income.'];
+  const { d, bodies } = setup([
+    reply([tool('t0', 'value_of_amenity', { place: 'P1', amenity: 'private_pool' })]),
+    reply([...bad.map((why, k) => tool(`w${k}`, 'propose_action', { kind: 'add_amenity', title: 'Consider a pool', why, place: 'P1', value_ref: 'v1' })),
+      tool('tt', 'propose_action', { kind: 'add_amenity', title: 'A pool: $200 more', why: 'Comparable houses with one ask more.', place: 'P1', value_ref: 'v1' }),
+      tool('ok', 'propose_action', { kind: 'add_photos', title: 'Add photos of the yard', why: 'It has 3 bedrooms and no photos yet, and the next 30 nights are open.', place: 'P1' })]),
+    reply([{ type: 'text', text: 'ok' }], 'end_turn'),
+  ]);
+  const out = await (await fn.handle(post(), d)).json();
+  assert.deepEqual(out.proposals.map((p: O.Proposal) => p.kind), ['add_photos'], 'a plain count from the host\'s own data is fine; every made-up figure is refused');
+  const results = lastToolResults(bodies[2]);
+  assert.equal(results.filter((r: any) => r.is_error === true && /must not contain money, percentages or rates/.test(r.content)).length, bad.length + 1);
+  for (const t of bad) assert.equal(O.hasFigure(t), true, t);
+  for (const t of ['The next 30 nights are open.', 'It has 3 bedrooms.', 'Listed on 2 sites since 2024.', 'Open on 14 June.']) assert.equal(O.hasFigure(t), false, t);
+});
+
+test('an amenity with no clear difference cannot be proposed: the tool refuses to give a value_ref for it', async () => {
+  const { d, bodies } = setup([
+    reply([tool('t1', 'value_of_amenity', { place: 'P1', amenity: 'hot_tub' })]),
+    reply([tool('t2', 'propose_action', { kind: 'add_amenity', title: 'Add a hot tub', why: 'Guests like them.', place: 'P1', value_ref: 'v1' })]),
+    reply([{ type: 'text', text: 'ok' }], 'end_turn'),
+  ]);
+  const out = await (await fn.handle(post(), d)).json();
+  assert.deepEqual(out.proposals, []);
+  assert.match(lastToolResults(bodies[1])[0].content, /no clear difference in asking rates/);
+  assert.equal(lastToolResults(bodies[1])[0].is_error, true);
 });
 
 test('a value_ref cannot be attached to a different kind of proposal', async () => {

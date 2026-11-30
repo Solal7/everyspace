@@ -38,7 +38,17 @@ const classify = async (images) => {
 };
 const store = createPhotoStore({ spaces: () => spaces, classify });
 window.__store = store;
-mountPhotos(document.getElementById('mount'), store, { spaces: () => spaces, kindNames: { pool: 'Pool by the hour' }, onAddSpace: (c) => window.__added.push(c), cloud: q.get('cloud') === '1' });
+// ?compare=1: a stand-in for the page's comparable-listing figures, built with the real card code and the real table
+let compare;
+if (q.get('compare') === '1') {
+  const [V, D, T] = await Promise.all([import('../../core/value-cards.js'), import('../../core/data/feature-values-la.js'), import('../../core/photo-tags.js')]);
+  compare = (photos) => {
+    const seen = T.featuresSeen(photos);
+    const r = V.valueCards({ kind: 'house', bedrooms: 2, lat: 33.99, lng: -118.46, has: seen }, D.FEATURE_VALUES_LA);
+    return { heading: V.HEADING, seen: seen.map((id) => T.PHOTO_FEATURES[id]), items: r.cards.slice(0, 3).map((c) => ({ key: c.key, label: c.label, ...V.cardText(r, c) })), notClear: V.notClearText(r), caveat: V.CAVEAT, source: 'Inside Airbnb, Los Angeles' };
+  };
+}
+mountPhotos(document.getElementById('mount'), store, { spaces: () => spaces, kindNames: { pool: 'Pool by the hour' }, onAddSpace: (c) => window.__added.push(c), cloud: q.get('cloud') === '1', compare });
 window.__ready = true;
 </script>
 </body>

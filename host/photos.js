@@ -203,7 +203,9 @@ function h(tag, attrs = {}, ...kids) {
 /**
  * @param {HTMLElement} root
  * @param {ReturnType<typeof createPhotoStore>} store
- * @param {{ spaces: () => Array<{id: string, category: string, title: string}>, kindNames?: Record<string, string>, onAddSpace?: (category: string) => void, cloud?: boolean }} deps
+ * @param {{ spaces: () => Array<{id: string, category: string, title: string}>, kindNames?: Record<string, string>, onAddSpace?: (category: string) => void, cloud?: boolean,
+ *   compare?: (photos: Photo[]) => null | {heading: string, seen: string[], items: Array<{key: string, label: string, headline: string, dollars: string | null}>, notClear: string | null, caveat: string, source: string} }} deps
+ *   `compare` gives what comparable listings ask for amenities the place does not have yet (core/value-cards.js), or null when nothing can be said.
  * @returns {{destroy(): void}}
  */
 export function mountPhotos(root, store, deps) {
@@ -275,6 +277,15 @@ export function mountPhotos(root, store, deps) {
     if (items.length && missing.length) {
       out.push(h('div', { class: 'ph-missing', 'data-ph': 'missing' }, h('b', {}, 'Photos that would help'),
         h('ul', {}, missing.map(({ sp, m }) => h('li', {}, `${sp.title}: ${m.map((id) => PHOTO_LABELS[id].label.toLowerCase()).join(', ')}`)))));
+    }
+    let cmp = null;
+    try { cmp = items.length && typeof deps.compare === 'function' ? deps.compare(items) : null; } catch { cmp = null; }
+    if (cmp && (cmp.items.length || cmp.notClear)) {
+      out.push(h('div', { class: 'ph-compare', 'data-ph': 'compare' }, h('b', {}, cmp.heading),
+        cmp.seen.length ? h('p', { class: 'small', 'data-ph': 'compare-seen' }, `Your photos already show: ${cmp.seen.join(', ').toLowerCase()}. Those are left out below.`) : null,
+        cmp.items.length ? h('ul', {}, cmp.items.map((c) => h('li', { 'data-feature': c.key }, h('strong', {}, c.label), h('div', {}, c.headline), c.dollars ? h('div', {}, c.dollars) : null))) : null,
+        cmp.notClear ? h('p', { class: 'small', 'data-ph': 'compare-notclear' }, cmp.notClear) : null,
+        h('p', { class: 'tiny muted' }, `${cmp.caveat} Rates are Airbnb asking prices, not what guests paid. Source: ${cmp.source}.`)));
     }
     advice.replaceChildren(...out);
   }

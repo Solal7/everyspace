@@ -178,7 +178,8 @@ export function productionDeps(): OptimizerDeps {
       const type = pick('property_type'), beds = Number(pick('bedrooms'));
       const kind = type === 'single_family' || type === 'house' ? 'house' : type === 'condo' ? 'unit' : null;
       if (!kind || !Number.isFinite(beds) || beds < 0) return null;
-      return { kind, bedrooms: beds, neighbourhood: null, has: pick('pool_present') === true ? ['private_pool'] : [] };
+      // No position, rate or booked nights are passed yet, so a proposal carries a percentage only: the page must not show dollars it was not given.
+      return { kind, bedrooms: beds, has: pick('pool_present') === true ? ['private_pool'] : [] };
     },
     async valueCards(subject) {
       const [vc, d] = await values();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { valueCards, cardText, notClearText, nearestNeighbourhoodRate, CAVEAT, HEADING, MAX_NEIGHBOURHOOD_KM, MIN_NEIGHBOURHOOD_LISTINGS } from '../value-cards.js';
+import { valueCards, cardText, notClearText, nearestNeighbourhoodRate, covers, CAVEAT, HEADING, MAX_NEIGHBOURHOOD_KM, MIN_NEIGHBOURHOOD_LISTINGS } from '../value-cards.js';
 import { FEATURE_VALUES_LA } from '../data/feature-values-la.js';
 import { NO_FIGURE_FOR_UNITS, PLACEBO_KEYS } from '../airbnb-amenities.js';
 import { PHOTO_FEATURE_IDS } from '../photo-tags.js';
@@ -59,18 +59,20 @@ test('the host\'s own nightly rate gives dollars per night; a year only with the
   assert.equal(valueCards({ kind: 'house', bedrooms: 3, nightsBooked: 90 }, DATA).cards[0].perYear, null, 'nights without a rate give nothing');
 });
 
-test('otherwise the rate is the nearest neighbourhood\'s for that kind and bedroom count, named on the card', () => {
+test('otherwise the rate is the subject\'s own neighbourhood\'s for that kind and bedroom count, named on the card', () => {
   const r = valueCards({ kind: 'house', bedrooms: 3, ...VENICE }, DATA);
   assert.deepEqual(r.rate, { amount: 600, from: 'neighbourhood', neighbourhood: 'Venice', comparables: 40, distanceKm: 0.1 });
   assert.equal(cardText(r, r.cards[0]).dollars, 'At the typical asking rate near you ($600 for 3 bedrooms in Venice) that is about $95 to $200 a night.');
   assert.equal(r.cards[0].perYear, null);
 });
 
-test('a neighbourhood needs 10 listings of that size and to be within 5 km; a nearer one with too few is passed over', () => {
+test('only the subject\'s own neighbourhood lends a rate: with too few listings there, no rate, and a pricier one next door is never borrowed', () => {
   assert.equal(MIN_NEIGHBOURHOOD_LISTINGS, 10); assert.equal(MAX_NEIGHBOURHOOD_KM, 5);
-  const marVista = { lat: 34.0, lng: -118.43 }; // Mar Vista's own middle: it has only 9 three-bedroom houses
-  assert.equal(nearestNeighbourhoodRate('house', 3, marVista.lat, marVista.lng, DATA).neighbourhood, 'Venice');
-  assert.equal(nearestNeighbourhoodRate('house', 2, marVista.lat, marVista.lng, DATA).neighbourhood, 'Mar Vista');
+  const marVista = { lat: 34.0, lng: -118.43 }; // Mar Vista's own middle: it has only 9 three-bedroom houses, and Venice is 3 km away with 40
+  assert.equal(nearestNeighbourhoodRate('house', 3, marVista.lat, marVista.lng, DATA), null, 'Venice is not asked instead');
+  assert.equal(valueCards({ kind: 'house', bedrooms: 3, ...marVista }, DATA).rate, null);
+  assert.equal(valueCards({ kind: 'house', bedrooms: 3, ...marVista }, DATA).cards[0].perNight, null, 'so the card is the percentage alone');
+  assert.equal(nearestNeighbourhoodRate('house', 2, marVista.lat, marVista.lng, DATA).neighbourhood, 'Mar Vista', 'for two bedrooms it has enough');
   const far = { lat: 34.2, lng: -118.2 };
   assert.equal(nearestNeighbourhoodRate('house', 3, far.lat, far.lng, DATA), null, 'nothing within 5 km: no rate, never the whole city\'s');
   assert.equal(valueCards({ kind: 'house', bedrooms: 3, ...far }, DATA).rate, null);
@@ -159,4 +161,13 @@ test('a real address: a 3-bedroom house in Venice gets a pool card with a Venice
 
 test('every amenity a photo can show is an amenity the table can leave out', () => {
   for (const id of PHOTO_FEATURE_IDS) assert.ok(id in FEATURE_VALUES_LA.labels, id);
+});
+
+test('covers: the table speaks only for places inside its area', () => {
+  assert.equal(covers(33.99, -118.46, FEATURE_VALUES_LA), true, 'Venice');
+  assert.equal(covers(34.69, -118.14, FEATURE_VALUES_LA), true, 'Lancaster is in the county');
+  assert.equal(covers(32.72, -117.16, FEATURE_VALUES_LA), false, 'San Diego');
+  assert.equal(covers(30.27, -97.74, FEATURE_VALUES_LA), false, 'Austin');
+  for (const bad of [[null, null], [undefined, -118], ['34', '-118'], [NaN, NaN]]) assert.equal(covers(bad[0], bad[1], FEATURE_VALUES_LA), false);
+  assert.equal(covers(34, -118, null), false);
 });

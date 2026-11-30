@@ -137,6 +137,7 @@ function tickIcon() {
  *   facts: Array<{key:string, label:string, value:any, unit:any, text:string, tag:any, source:any}>,
  *   ideas: Array<{key:string, label:string, basis:any, easy:boolean, lowCents:number|null, highCents:number|null, why:string}>, profile?: any }} ScanResult
  * @typedef {{place: {address:string|null, city:string|null, state:string|null, zip:string|null, title:string},
+ *   about: {type:string|null, bedrooms:number|null, lat:number|null, lng:number|null} | null,
  *   spaces: Array<{ref:string, type:string, title:string, fromIdea:string|null}>,
  *   links: Array<{channel:string, kind:'listing'|'calendar', url:string, spaceRef:string}>,
  *   ideas: Array<{key:string, label:string, lowCents:number, highCents:number}>}} AddResult
@@ -450,8 +451,14 @@ export function mountAddProperty(root, deps) {
       street = splitAddress(S.typed).street; city = clean(S.place.city, 80); state = clean(S.place.state, 2).toUpperCase(); zip = clean(S.place.zip, 10);
     }
     street = street || S.typed;
+    // What the scan learned about the home itself (kind, bedrooms, where it is), so the page can compare it with similar listings.
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const beds = S.result ? (Array.isArray(S.result.facts) ? S.result.facts : []).find((f) => f?.key === 'bedrooms')?.value : null;
+    const at = S.result?.profile?.attributes?.location?.value;
+    const about = S.result ? { type: typeof S.result.type === 'string' ? S.result.type : null, bedrooms: num(beds), lat: num(at?.lat), lng: num(at?.lng) } : null;
     return {
       place: { address: street || null, city: city || null, state: state || null, zip: zip || null, title: street },
+      about,
       spaces, links,
       ideas: S.ideas.filter((i) => i.lowCents !== null && i.highCents !== null).map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents })),
     };

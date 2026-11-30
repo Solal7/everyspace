@@ -48,3 +48,21 @@ Claims to check: figures on a proposal can only come from a tool result (`runToo
 
 ## What to report back
 For each weak spot: confirmed / not confirmed, the size of any error, and a corrected figure where you can. Then one line: should the owner trust the hot tub and pool ranges as shown, trust them only with a changed label, or not show them yet.
+
+## Resolution (2026-11-30)
+The audit confirmed the arithmetic and found the presentation claimed more than the data supports. What changed (details in `docs/feature-values.md`):
+
+| Audit finding | Change |
+|---|---|
+| Log points shown as percentages | Shares are exp(b) − 1 |
+| One figure for all sizes used for a 3-bedroom house | One figure per kind and size band (0 to 2, 3, 4 to 8 bedrooms); a card uses its own band only |
+| Ranges ignored hidden differences (placebo amenities showed "effects") | Ten placebo amenities run in the same regression; every range widened by their spread; a card only when the widened low end is above zero |
+| County-wide median rate used for dollars | Dollars only from the host's own rate or the address's own neighbourhood when it has 10 or more such listings; otherwise a percentage only |
+| Yearly dollars from modelled nights (108, median over listings with any) | Modelled nights removed everywhere; a yearly figure only from the host's own booked nights |
+| Yearly "range" was two range ends multiplied | Per-night range times the host's nights |
+| Units' "pool" is the building's; unit hot tub negative | No figure for hot tub, pool, sauna or gym in units |
+| "Window AC unit" counted as no air conditioning | Counted as air conditioning |
+| Optimizer `title` and `why` were free text | Text with money, a percentage or a rate is refused; an amenity with no clear difference cannot be proposed |
+| Card wording ("Worth adding", "more a night … a year at that many bookings") | "What comparable listings ask": "ask about N% more a night (roughly L% to H%)", with a plain statement of what it is not |
+
+Result: of 57 figures, 10 are clear. For a 3-bedroom house the card that was "hot tub: about $37 a night, $3,996 a year" is gone (no clear difference at that size); a private pool reads "about 24% more a night (roughly 16% to 33%)".

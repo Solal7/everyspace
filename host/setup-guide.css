@@ -34,3 +34,7 @@
 .kit-photo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .kit-photo-list li { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: center; }
 .kit-photo-list img { width: 96px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--line); }
+
+.ph-compare { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.ph-compare ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 8px; }
+.ph-compare p { margin: 6px 0 0; }

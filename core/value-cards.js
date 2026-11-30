@@ -9,15 +9,16 @@
 //               over sizes. The range already allows for what the comparison cannot see (the placebo noise of that band).
 //   clear       only an amenity whose range is entirely above zero gets a card. The others are listed by name as "no clear difference".
 //   per night   dollars are shown only from the host's own nightly rate, or from the median asking rate of listings of the same kind
-//               and bedroom count in the nearest neighbourhood that has at least 10 of them and whose middle is within 5 km of the
-//               subject. With neither, the card is the percentage alone. There is no rate for the whole of Los Angeles.
+//               and bedroom count in the subject's own neighbourhood (the one whose middle is nearest, within 5 km), and only when
+//               it has at least 10 of them. A neighbourhood further away is never borrowed. With neither, the card is the
+//               percentage alone. There is no rate for the whole of Los Angeles.
 //   per year    only when the host gives their own booked nights: the per-night low, middle and high times those nights. Nothing else.
 //               Modelled nights are not used anywhere.
 // It is a comparison of listings, not an experiment: it says what listings with the amenity ask, not what adding it would earn.
 // It leaves out what the amenity costs to buy, install, insure and run.
 import { distanceM } from './geometry.js';
 
-/** A neighbourhood's rate is used only when its middle is this near the subject. */
+/** The nearest neighbourhood counts as the subject's own only when its middle is this near. */
 export const MAX_NEIGHBOURHOOD_KM = 5;
 /** ...and only when it has at least this many listings of the subject's kind and bedroom count. */
 export const MIN_NEIGHBOURHOOD_LISTINGS = 10;
@@ -44,23 +45,32 @@ const positive = (v) => { const n = typeof v === 'number' ? v : NaN; return Numb
  */
 
 /**
- * The nearest neighbourhood that can lend a rate, or null. `data.neighbourhoods[name]` is the middle of its listings.
+ * The rate of the neighbourhood the subject is in, or null. The table has no neighbourhood outlines, only each one's middle, so
+ * "in" means: the neighbourhood whose middle is nearest, if that is within 5 km. Its rate is used only if it has at least 10
+ * listings of the subject's kind and bedroom count. A neighbourhood further away is never used instead: next door can ask twice as much.
  * @param {string} kind @param {number} bedrooms @param {unknown} lat @param {unknown} lng @param {any} data
  * @returns {{neighbourhood: string, price: number, comparables: number, distanceKm: number} | null}
  */
 export function nearestNeighbourhoodRate(kind, bedrooms, lat, lng, data) {
   if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  const baselines = data?.kinds?.[kind]?.baselines ?? {};
-  /** @type {{neighbourhood: string, price: number, comparables: number, distanceKm: number} | null} */ let best = null;
-  for (const [name, byBeds] of Object.entries(baselines)) {
-    const cell = /** @type {any} */ (byBeds)?.[String(bedrooms)];
-    const at = data?.neighbourhoods?.[name];
-    if (!cell || !(cell.n >= MIN_NEIGHBOURHOOD_LISTINGS) || !(cell.price > 0) || !at) continue;
+  /** @type {{name: string, km: number} | null} */ let nearest = null;
+  for (const [name, at] of Object.entries(/** @type {Record<string, any>} */ (data?.neighbourhoods ?? {}))) {
     const km = distanceM({ lat, lng }, { lat: at.lat, lng: at.lng }) / 1000;
-    if (!(km <= MAX_NEIGHBOURHOOD_KM)) continue;
-    if (!best || km < best.distanceKm || (km === best.distanceKm && name < best.neighbourhood)) best = { neighbourhood: name, price: cell.price, comparables: cell.n, distanceKm: km };
+    if (!Number.isFinite(km)) continue;
+    if (!nearest || km < nearest.km || (km === nearest.km && name < nearest.name)) nearest = { name, km };
   }
-  return best && { ...best, distanceKm: Math.round(best.distanceKm * 10) / 10 };
+  if (!nearest || !(nearest.km <= MAX_NEIGHBOURHOOD_KM)) return null;
+  const cell = data?.kinds?.[kind]?.baselines?.[nearest.name]?.[String(bedrooms)];
+  if (!cell || !(cell.n >= MIN_NEIGHBOURHOOD_LISTINGS) || !(cell.price > 0)) return null;
+  return { neighbourhood: nearest.name, price: cell.price, comparables: cell.n, distanceKm: Math.round(nearest.km * 10) / 10 };
+}
+
+/** The table speaks only for places inside its area: true when some neighbourhood in it has its middle within this many km. */
+export const AREA_REACH_KM = 8;
+/** @param {unknown} lat @param {unknown} lng @param {any} data */
+export function covers(lat, lng, data) {
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  return Object.values(data?.neighbourhoods ?? {}).some((at) => distanceM({ lat, lng }, { lat: /** @type {any} */ (at).lat, lng: /** @type {any} */ (at).lng }) / 1000 <= AREA_REACH_KM);
 }
 
 /**

@@ -181,6 +181,26 @@ await scenario('the same shot twice is said so and sent once; a photo read befor
   assert.match((await issueTexts(page))[0], /Looks dark/);
 });
 
+await scenario('what comparable listings ask: shown once there are photos, leaving out what the photos already show', async (page) => {
+  await open(page, 'compare=1&ai=issues'); // the stand-in reader says each photo is a backyard with a hot tub and a fire pit
+  assert.equal(await page.locator('[data-ph=compare]').count(), 0, 'nothing before there is a photo');
+  await add(page, [png('yard.png')]); await settle(page, 1);
+  const box = page.locator('[data-ph=compare]');
+  assert.match(await box.locator('b').first().innerText(), /^What comparable listings ask$/);
+  assert.match(await page.locator('[data-ph=compare-seen]').innerText(), /^Your photos already show: hot tub, fire pit, backyard\. Those are left out below\.$/);
+  const keys = await box.locator('li').evaluateAll((els) => els.map((e) => e.dataset.feature));
+  assert.deepEqual(keys, ['private_pool', 'sauna'], 'a small house: hot tub would lead, but the photos show one, so the pool and the sauna remain');
+  const first = (await box.locator('li').first().innerText()).replace(/\s+/g, ' ');
+  assert.match(first, /^Private pool Houses like yours with a private pool ask about \d+% more a night \(roughly \d+% to \d+%\)\. At the typical asking rate near you \(\$[\d,]+ for 2 bedrooms in [^)]+\) that is about \$[\d,]+ to \$[\d,]+ a night\.$/);
+  const text = (await box.innerText()).replace(/\s+/g, ' ');
+  assert.match(text, /No clear difference in asking rates: /);
+  assert.doesNotMatch(text.split('No clear difference')[1].split('This compares')[0], /hot tub|fire pit|backyard/, 'what the photos show is left out of that line too');
+  assert.match(text, /It is not proof that adding one would earn this/);
+  assert.doesNotMatch(text, /a year|will earn/i);
+  await page.selectOption('[data-ph=label]', 'kitchen'); // the owner says it is a kitchen: their word wins, but the amenities seen in it stay seen
+  assert.equal(await page.locator('[data-ph=compare] li').count(), 2);
+});
+
 await scenario('labels switched off: the host labels by hand and is told so plainly', async (page) => {
   await open(page, 'ai=off');
   await add(page, [png('a.png')]); await settle(page, 1);
