@@ -291,7 +291,18 @@ await scenario('pasted links: told apart by the host name alone, never fetched, 
   assert.equal(after.find((r) => r.site === 'SpotHero').space, 'new:parking_spot');
   await page.getByRole('checkbox', { name: 'Pool by the hour' }).uncheck();
   assert.equal((await rows(page)).find((r) => r.site === 'Swimply').space, 'new:pool', 'unticking the idea moves its link to a new space of that kind');
-  assert.equal(await page.locator('#mount a, #mount img, #mount iframe, #mount link, #mount script').count(), 0, 'a pasted link is never made into something that loads');
+  assert.equal(await page.locator('#mount a:not([data-find]), #mount img, #mount iframe, #mount link, #mount script').count(), 0, 'a pasted link is never made into something that loads');
+  // "Find it": the only links in the panel open each site's own search at this address, in a new tab; they are built from the
+  // address text and nothing is requested until the host taps one
+  const finds = await page.locator('#mount a[data-find]').evaluateAll((els) => els.map((a) => [a.dataset.find, a.textContent, a.getAttribute('href'), a.target, a.rel]));
+  assert.deepEqual(finds.map((f) => f[0]), ['airbnb', 'vrbo', 'booking_com']);
+  assert.ok(finds.every((f) => f[3] === '_blank' && /noopener/.test(f[4]) && /^Find it on /.test(f[1])), JSON.stringify(finds));
+  const shown = (await page.locator('#mount [data-ap="address"], #mount .ap-address').first().innerText().catch(() => '')).split('\n')[0].trim();
+  assert.match(finds[0][2], /^https:\/\/www\.airbnb\.com\/s\/[^/]+\/homes$/);
+  assert.match(finds[1][2], /^https:\/\/www\.vrbo\.com\/search\?destination=[^&]+$/);
+  assert.match(finds[2][2], /^https:\/\/www\.booking\.com\/searchresults\.html\?ss=[^&]+$/);
+  assert.equal(new Set(finds.map((f) => decodeURIComponent(f[2].replace(/^.*(?:\/s\/|destination=|ss=)/, '').replace(/\/homes$/, '')))).size, 1, 'all three carry the same address text');
+  assert.ok(await page.locator('#mount [data-ap="paste-button"]').isVisible(), 'a button pastes a copied link');
   await page.waitForTimeout(500);
   assert.deepEqual([...new Set(rec.local.map((u) => u.split('?')[0]))].sort(), ['/host/add-property.css', '/host/add-property.js', PAGE], 'only the page, its script and its styles were requested');
   assert.deepEqual(rec.external, [], 'no pasted link was requested');
