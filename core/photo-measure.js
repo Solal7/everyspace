@@ -2,8 +2,7 @@
 // What plain arithmetic on a photo's pixels can tell, with no model and no network: how bright it is, whether anything in it is in
 // focus, and a fingerprint for spotting the same shot twice. It cannot tell what a photo shows (a kitchen from a bathroom): that
 // needs a model, see platform/supabase/functions/photo-tag.
-// Pure and deterministic. The thresholds were set on test pictures made darker and blurrier on purpose, not on real hosts' photos
-// (docs/photos.md), so they are kept cautious: a photo is called dark or blurry only when it is plainly so.
+// Pure and deterministic. See docs/photos.md for the checks on real property photos and the limits of these measurements.
 
 /** The page measures a copy whose longer side is this many pixels. The thresholds below assume it. */
 export const MEASURE_SIDE_PX = 512;
@@ -11,7 +10,7 @@ export const MEASURE_SIDE_PX = 512;
 export const DARK_MEAN = 50;
 export const DARK_SHARE = 0.6;
 /** Blurry: even the picture's most detailed parts have edge strength under this. */
-export const BLURRY_BELOW = 12;
+export const BLURRY_BELOW = 150;
 /** Two fingerprints this many bits apart, or fewer, are treated as the same shot. */
 export const SAME_SHOT_BITS = 4;
 const TILES = 4;
