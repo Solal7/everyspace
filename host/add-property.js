@@ -72,6 +72,13 @@ function splitAddress(text) {
 }
 
 /** Build an element. Strings among `kids` become text nodes, so nothing passed here is ever parsed as HTML. */
+// Each site's own public search page for a place, by address text. Only a link is built here; nothing is requested.
+const FIND_ON = [
+  ['airbnb', (q) => `https://www.airbnb.com/s/${encodeURIComponent(q)}/homes`],
+  ['vrbo', (q) => `https://www.vrbo.com/search?destination=${encodeURIComponent(q)}`],
+  ['booking_com', (q) => `https://www.booking.com/searchresults.html?ss=${encodeURIComponent(q)}`],
+];
+
 function h(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -549,8 +556,33 @@ export function mountAddProperty(root, deps) {
     paste.value = S.linksText;
     paste.addEventListener('input', () => { S.linksText = paste.value; sync(); });
     const linksHead = h('h3', { id: `${id}-links-h`, tabindex: '-1' }, 'Already renting it somewhere?');
+    // "Find it": each button opens that site's own search at this address, in a new tab. The host sees the map there, taps their
+    // listing and copies its link. Everyspace only builds the link: it never opens or reads the site itself.
+    const where = clean((S.result && S.result.address) || S.typed, 240);
+    const finder = h('div', { class: 'ap-find', 'data-ap': 'find' });
+    if (where) {
+      finder.append(h('p', { class: 'ap-find-help' }, 'Not sure of the link? Open the site’s map at your address, tap your listing, copy its link and paste it here.'));
+      const row = h('div', { class: 'ap-find-row' });
+      for (const [channel, url] of FIND_ON) {
+        if (!siteNames[channel]) continue;
+        row.append(h('a', { class: 'ap-find-link', href: url(where), target: '_blank', rel: 'noopener noreferrer', 'data-find': channel }, `Find it on ${siteNames[channel]}`));
+      }
+      const pasteBtn = h('button', { type: 'button', class: 'ap-find-paste', 'data-ap': 'paste-button' }, 'Paste a copied link');
+      pasteBtn.addEventListener('click', async () => {
+        let text = '';
+        try { text = await Promise.race([navigator.clipboard.readText(), new Promise((_, no) => setTimeout(() => no(new Error('no answer')), 1500))]); } catch { text = ''; }
+        if (typeof text === 'string' && text.trim()) {
+          paste.value = `${paste.value.trim() ? `${paste.value.replace(/\s+$/, '')}\n` : ''}${text.trim().slice(0, 2000)}`;
+          S.linksText = paste.value; sync();
+        }
+        paste.focus(); // the browser may not allow reading the clipboard: the box is ready for a normal paste either way
+      });
+      row.append(pasteBtn);
+      finder.append(row);
+    }
     parts.push(h('section', { class: 'ap-part', 'data-ap': 'renting', 'aria-labelledby': `${id}-links-h` },
       linksHead,
+      finder,
       h('div', { class: 'ap-field' }, h('label', { for: `${id}-links` }, 'Paste your listing links or calendar links, one per line.'), paste),
       linkList));
 
