@@ -395,7 +395,10 @@ try {
     check(pp.query.includes('id=eq.p1') && pp.body.title === 'Maple bungalow' && pp.body.city === 'Tarzana' && pp.body.address === '1 Maple St' && pp.body.timezone === 'America/Denver', `the edit is saved to that place only (${JSON.stringify(pp)})`);
     check(/Maple bungalow/.test(await page.locator('#place-p1 h2').innerText()) && (await page.locator('#place-p1 [data-place-address]').innerText()) === '1 Maple St, Tarzana, CA 90001', 'the card shows the edited place');
     await page.click('#space-s1 [data-act=editspace]'); await page.waitForSelector('dialog[open] [name=title]');
-    await page.fill('dialog [name=title]', 'Back bedroom'); await page.fill('dialog [name=quantity]', '2'); await page.click('dialog [type=submit]'); await closed(page);
+    // "Edit" on a card is now "Edit listing": one editor whose Basics part saves by its own button and stays open for the other parts
+    await page.fill('dialog [name=title]', 'Back bedroom'); await page.fill('dialog [name=quantity]', '2'); await page.click('dialog [type=submit]');
+    await page.waitForFunction(() => document.querySelector('dialog [data-saved=basics]')?.textContent === 'Saved.');
+    await page.click('dialog [data-act=close]'); await closed(page);
     const sp = patches(b, 'spaces')[0];
     check(sp.query.includes('id=eq.s1') && sp.body.title === 'Back bedroom' && sp.body.quantity === 2 && sp.body.category === 'private_room', `a space can be renamed (${JSON.stringify(sp)})`);
     check(/Back bedroom/.test(await page.locator('#space-s1 h3').innerText()), 'the space shows its new name');
@@ -608,7 +611,8 @@ try {
     const newSpace = b.db.spaces.find((x) => x.title === 'Garage storage');
     check(/Neighbor/.test(await page.locator(`#space-${newSpace.id}`).innerText()), 'back on Places the space shows the site, ready for its calendar');
     // the draft is kept in this browser, and reopening shows it
-    await page.locator(`#space-${newSpace.id} [data-act=listspace]`).click(); await page.waitForSelector('dialog[open] form[data-form=listing]');
+    // "Write a listing" left the card: it is "Prepare it for more sites" inside "Edit listing"
+    await page.locator(`#space-${newSpace.id} [data-act=editspace]`).click(); await page.locator('dialog[open] [data-act=listspace]').click(); await page.waitForSelector('dialog[open] form[data-form=listing]');
     check(await page.locator('dialog [name=headline]').inputValue() === 'Dry, lockable garage storage' && await page.locator('dialog .pick', { hasText: 'Neighbor' }).count() === 0, 'reopening shows the draft; a site the space is already on is not offered again');
     await page.click('dialog [data-act=close]');
     // adding a site says what connecting means for that site
@@ -621,7 +625,7 @@ try {
     // phone
     const ph = await open(new Backend(data), { viewport: { width: 390, height: 844 } });
     await ph.page.goto(PAGE); await ph.page.waitForSelector('#assistant'); check(await hscroll(ph.page) <= 0, 'phone: Today with the assistant does not scroll sideways');
-    await goPlaces(ph.page); await ph.page.click('#space-s1 [data-act=listspace]'); await ph.page.waitForSelector('dialog[open] form[data-form=listing]');
+    await goPlaces(ph.page); await ph.page.click('#space-s1 [data-act=editspace]'); await ph.page.click('dialog[open] [data-act=listspace]'); await ph.page.waitForSelector('dialog[open] form[data-form=listing]');
     check(await ph.page.evaluate(() => { const d = document.querySelector('dialog').getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth; }) && await hscroll(ph.page) <= 0, 'phone: the listing dialog fits the screen');
     await ph.context.close();
   }

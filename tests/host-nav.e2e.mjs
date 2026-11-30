@@ -252,7 +252,7 @@ try {
   for (const [label, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
     const b = new Backend(empty()); const { context, page } = await open(b, { viewport });
     await page.goto(PAGE); await page.waitForSelector('.tabs');
-    check(/add your first place to get started/i.test(await view(page)) && await page.locator('[data-tab=places]', { hasText: 'Open' }).count() >= 1, `[${label}] empty account: Today says to add a first place and links to it`);
+    check(/add your first place to get started/i.test(await view(page)) && await page.locator('main .list [data-act=addlisting]', { hasText: 'Add listing' }).count() === 1, `[${label}] empty account: Today says to add a first place, and its button is “Add listing” (it was “Open”)`);
     await goTab(page, 'requests'); check(/No open requests/.test(await view(page)), `[${label}] empty account: Requests is empty but readable`);
     await goTab(page, 'calendar'); check(/Add a place and its spaces first/.test(await view(page)) && await page.locator('main [data-tab=places]').count() === 1, `[${label}] empty account: Calendar explains and links to Places`);
     await goTab(page, 'earnings'); check(/No finished stays/.test(await view(page)), `[${label}] empty account: Earnings is empty but readable`);

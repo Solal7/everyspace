@@ -115,6 +115,7 @@ input[type=text], input[type=email], input[type=password], input[type=url], inpu
 }
 input:focus, select:focus, .btn:focus-visible, .tabs button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; }
+.fields[hidden] { display: none; } /* a hidden group stays hidden (the grid rule above was showing the Hours fields beside Nights in "New request") */
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .seg button { border: 0; background: var(--surface); padding: 7px 12px; cursor: pointer; font-weight: 600; font-size: 13px; color: var(--ink-2); }
 .seg button + button { border-left: 1px solid var(--line); }
@@ -351,9 +352,15 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 .addbtn { flex: none; min-height: 44px; }
 .addbtn i { display: inline-grid; place-items: center; }
 .addbtn .short { display: none; }
+/* wide screens: the header now holds one more button, so the host's name gives way before the tabs wrap, and narrower windows drop it */
+@media (min-width: 1101px) { .tabs { flex: none; } }
+@media (min-width: 801px) and (max-width: 1100px) { .who { flex: none; } .who .name { display: none; } .top .wrap { gap: 10px; } .tabs button { padding-inline: 8px; } }
+@media (min-width: 801px) and (max-width: 980px) { .addbtn .long { display: none; } .addbtn .short { display: inline; } }
 @media (max-width: 800px) {
   .tabs { grid-template-columns: repeat(6, minmax(0, 1fr)); } /* five tabs and, fourth along, the gap the Add button sits in */
   .tabs button:nth-child(4) { grid-column: 5; }
+  .tabs button { padding-inline: 0; }
+  .tabs button > span:not(.dot) { max-width: 100%; white-space: nowrap; }
   .btn.addbtn { --bl: max(4px, env(safe-area-inset-left)); --br: max(4px, env(safe-area-inset-right));
     position: fixed; z-index: 21; left: calc(var(--bl) + (100% - var(--bl) - var(--br)) / 2); width: calc((100% - var(--bl) - var(--br)) / 6); bottom: calc(4px + env(safe-area-inset-bottom));
     flex-direction: column; justify-content: flex-end; gap: 2px; min-height: 66px; padding: 0 2px 5px; border: 0; border-radius: 12px; background: transparent; color: var(--accent); font-size: .6875rem; font-weight: 700; line-height: 1.2; filter: none; }
@@ -362,21 +369,22 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
   .addbtn .long { display: none; }
   .addbtn .short { display: block; }
 }
+@media (max-width: 350px) { .tabs button, .btn.addbtn { font-size: .625rem; } } /* six across on the narrowest phones: each label still on one line */
 /* "What are you adding?": two large choices */
 .choices { display: grid; gap: 12px; }
 .choice { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); text-align: start; cursor: pointer; }
 .choice:hover { border-color: var(--accent-line); background: var(--accent-soft); }
 .choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.choice .thumb { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
-.choice .thumb svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.choice .thumb, .choice-head .thumb { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+.choice .thumb svg, .choice-head .thumb svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .choice b { display: block; font-size: 1rem; }
 .choice .small { display: block; }
 .choice-group { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
 .choice-group .choice { min-height: 56px; }
 .choice-head { display: flex; align-items: center; gap: 14px; }
 /* the kinds of space, as big choices */
-.kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 108px), 1fr)); gap: 8px; }
-.kind { position: relative; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; font-weight: 600; line-height: 1.25; cursor: pointer; }
+.kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 96px), 1fr)); gap: 8px; }
+.kind { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 68px; padding: 8px 6px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; font-weight: 600; line-height: 1.25; text-align: center; overflow-wrap: normal; cursor: pointer; }
 .kind input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .kind svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); }
 .kind:hover { border-color: var(--accent-line); }
@@ -1327,7 +1335,7 @@ async function saveProperty(result, pending = null) {
   delete dlg().dataset.pending; clearPending();
   if (ADD.inline) ADD.inline.key = ''; // the panel that is saving stays until the new place is on the page
   if (dlg().open) closeDialog();
-  S.tab = 'places';
+  S.tab = 'places'; S.justAdded = [...idOf.values()];
   const show = async () => {
     try { await loadAll(); }
     catch (e) {
@@ -1336,7 +1344,7 @@ async function saveProperty(result, pending = null) {
     }
     render();
   };
-  await show(); $(`#place-${place.id}`)?.scrollIntoView({ block: 'start' });
+  await show(); ($('#wherelist') ?? $(`#place-${place.id}`))?.scrollIntoView({ block: 'start' });
   // f. read the calendars that were just connected (the regular sync reads them later if this try does not)
   if (toSync.size) {
     const answers = await Promise.all([...toSync].map((space_id) => callFn('calendar-sync', { space_id }).catch(() => null)));
@@ -1400,14 +1408,21 @@ function editSpaceDialog(spaceId) {
     <div class="df"><button class="btn" type="button" data-act="close">Close</button></div>`);
 }
 // The "Where it is listed" part of the editor. Redrawn by itself after a save or a removal, so what is typed in the other parts stays.
+const FIND_ON = {
+  airbnb: (a) => `https://www.airbnb.com/s/${encodeURIComponent(a)}/homes`,
+  vrbo: (a) => `https://www.vrbo.com/search?destination=${encodeURIComponent(a)}`,
+  booking_com: (a) => `https://www.booking.com/searchresults.html?ss=${encodeURIComponent(a)}`,
+};
 function editorSites(s) {
   const ls = S.listings.filter((l) => l.space_id === s.id);
+  const place = S.properties.find((x) => x.id === s.property_id); const address = place?.address ? fullAddress(place) : ''; // only a place with a street address
+  const find = (c) => (address && Object.hasOwn(FIND_ON, c) ? `<a class="btn sm" data-find="${c}" href="${esc(FIND_ON[c](address))}" target="_blank" rel="noopener noreferrer">Find it on ${esc(siteName(c))}</a>` : '');
   const safe = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : ''); // only a plain https address is ever made into a link
   return `${ls.length ? ls.map((l) => `<div class="esite" data-esite="${esc(l.id)}">
       <div class="row"><span class="site" style="${siteVar(l.channel)}">${esc(siteName(l.channel))}</span>${siteChips(s, l)}</div>
       <form class="copy" data-form="siteurl" data-id="${esc(l.id)}" novalidate style="margin-top:8px;align-items:flex-end">
         <label class="f" style="flex:1 1 14rem;min-width:0">Listing web address<input type="url" name="url" maxlength="500" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(l.url ?? '')}"></label>
-        <button class="btn sm primary" type="submit" style="min-height:40px">Save address</button></form>
+        <button class="btn sm primary" type="submit" style="min-height:40px">Save address</button>${find(l.channel) ? `<span style="display:inline-flex;min-height:40px;align-items:center">${find(l.channel)}</span>` : ''}</form>
       <p class="saved" data-saved="site-${esc(l.id)}" role="status" style="margin-top:6px"></p>
       <div class="row" style="margin-top:6px">${safe(l.url) ? `<a class="btn sm" href="${esc(safe(l.url))}" target="_blank" rel="noopener noreferrer">Open it on ${esc(siteName(l.channel))}</a>` : ''}<button class="btn sm" type="button" data-act="opencal" data-id="${s.id}" data-channel="${esc(l.channel)}">Calendar connection</button><button class="btn sm ghost danger" type="button" data-act="delsite" data-id="${esc(l.id)}">Remove ${esc(siteName(l.channel))}</button></div>
     </div>`).join('') : '<p class="small muted" style="margin:0">Not on any site yet.</p>'}
@@ -1435,7 +1450,7 @@ function keepDetails(f) {
 //   1. the first line that is not empty is the headline (cut to 120 characters at a word)
 //   2. the lines after it are the description
 //   3. the first amount written like $120 that is followed, within a few words, by per / a / an / each / "/" and hour, day, night, week or month is the price
-const PASTE_PRICE = /\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?(?![\d.,]*\d)\s*(?:(?:[A-Za-z]+\s+){0,3}?(?:per|a|an|each)\s+|\/\s*)(hour|day|night|week|month)\b/i;
+const PASTE_PRICE = /\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?(?![\d.,]*\d)\s*(?:(?:[A-Za-z]+\s+){0,2}?(?:per|a|an|each)\s+|\/\s*)(hour|day|night|week|month)\b/i;
 function readPastedListing(text) {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').trim());
   const first = lines.findIndex((l) => l);
@@ -1536,7 +1551,7 @@ function keyOf(el) {
 }
 function refocus() {
   if (!FOCUS.back || Date.now() > FOCUS.until || dlg().open) return;
-  const a = document.activeElement; if (a && a !== document.body && a.isConnected) return; // something else has the focus: leave it there
+  const a = document.activeElement; if (a && a !== document.body && a.isConnected && !dlg().contains(a)) return; // something else on the page has the focus: leave it there
   let el = null; try { el = $(`#app ${FOCUS.back}`) ?? (FOCUS.back.includes('data-act="addlisting"') ? $('#app [data-act="addlisting"]') : null); } catch { /* not a selector: nothing to go back to */ }
   try { el?.focus({ preventScroll: true }); } catch { /* focus is a convenience */ }
 }
@@ -1588,7 +1603,7 @@ function addListing() {
   openDialog(`<div class="dh"><h2>What are you adding?</h2></div>
     <div class="db choices">
       <button class="choice" type="button" data-act="addlisting-property"><span class="thumb" aria-hidden="true">${icon(KIND_ICONS.entire_home)}</span><span><b>A new property</b><span class="small muted">Type the address and Everyspace finds what's there</span></span></button>
-      ${many ? `<div class="choice-group" role="group" aria-labelledby="add-at-h"><div class="choice-head"><span class="choice thumb-only" style="display:contents"><span class="thumb" aria-hidden="true">${icon(KIND_ICONS.private_room)}</span></span><span><b id="add-at-h" style="display:block">A listing at a place you have</b><span class="small muted">A room, the pool, parking or anything else you rent there. Pick the place.</span></span></div>
+      ${many ? `<div class="choice-group" role="group" aria-labelledby="add-at-h"><div class="choice-head"><span class="thumb" aria-hidden="true">${icon(KIND_ICONS.private_room)}</span><span><b id="add-at-h" style="display:block">A listing at a place you have</b><span class="small muted">A room, the pool, parking or anything else you rent there. Pick the place.</span></span></div>
         ${S.properties.map((p) => pick(p, false)).join('')}</div>` : pick(S.properties[0], true)}
     </div>
     <div class="df"><button class="btn" type="button" data-act="close">Cancel</button></div>`);
@@ -1701,6 +1716,22 @@ document.addEventListener('click', async (e) => {
     render(); const again = $(`[data-act="${a}"]`); (again && !again.disabled ? again : $('[data-act="calnext"]'))?.focus();
   }
   else if (a === 'close') { const wasKit = Boolean(dlg().querySelector('form[data-form="listing"]')); if (dlg().open) closeDialog(); else if (S.pending) { clearPending(); render(); } if (wasKit) render(); }
+  else if (a === 'addlisting') { addListing(); }
+  else if (a === 'addlisting-property') { addDialog(); }
+  else if (a === 'addlisting-space') { addSpaceDialog(t.dataset.id); }
+  else if (a === 'wheredismiss') { S.justAdded = []; render(); $('main [data-act="addlisting"]')?.focus(); }
+  else if (a === 'whereprep' || a === 'whereadd') {
+    const s = S.spaces.find((x) => x.id === t.dataset.id); if (!s) return;
+    const sites = whereSites(s);
+    if (a === 'whereprep') listingDialog(s.id, sites); else addSiteDialog(s.id, sites[0]);
+  }
+  else if (a === 'pastefill') { pasteFill(); }
+  else if (a === 'opencal') { // from the editor to that site's calendar connection on the card
+    const id = t.dataset.id, channel = t.dataset.channel;
+    closeDialog(); S.tab = 'places'; S.openSpace = id; render();
+    const box = $(`#space-${CSS.escape(id)} details[data-key="${CSS.escape(`${id}:${channel}`)}"]`);
+    if (box) { box.open = true; box.scrollIntoView({ block: 'center' }); box.querySelector('summary')?.focus({ preventScroll: true }); }
+  }
   else if (a === 'newreq') { newRequestDialog(); }
   else if (a === 'reqtype') {
     const d = dlg(); d.dataset.kind = t.dataset.v;
@@ -1715,7 +1746,11 @@ document.addEventListener('click', async (e) => {
     await busy(t, async () => { const r = await callFn('booking-guard', { action: 'release', hold_id: t.dataset.id }); if (r.expired) { await endSession(); return; } if (r.error) throw new Error(r.error); S.verdict = null; await loadAll(); render(); toast('Request released.'); });
   }
   else if (a === 'addplace') { addDialog(); }
-  else if (a === 'listspace') { listingDialog(t.dataset.id); }
+  else if (a === 'listspace') {
+    const f = editorOpen()?.querySelector('form[data-form="details"]'); // from the editor: what is typed there goes along, as the kit reads the same draft
+    if (f && keepDetails(f)) render();
+    listingDialog(t.dataset.id);
+  }
   else if (a === 'advice') {
     const x = S.advice[Number(t.dataset.i)]; const act = x?.action; if (!act) return;
     const openSpace = (id) => { S.tab = 'places'; S.openSpace = id; render(); $(`#space-${id}`)?.scrollIntoView({ block: 'start' }); };
@@ -1751,7 +1786,7 @@ document.addEventListener('click', async (e) => {
   else if (a === 'quickspace') {
     await busy(t, async () => {
       const row = must(await sb.from('spaces').insert({ property_id: t.dataset.id, title: SPACE_TYPES[t.dataset.type], category: t.dataset.type, parent_space_id: null, quantity: 1 }).select('id').single());
-      S.openSpace = row.id; await loadAll(); render(); toast(`${SPACE_TYPES[t.dataset.type]} added. Now add the sites it's listed on.`, false, true);
+      S.openSpace = row.id; S.justAdded = [row.id]; await loadAll(); render(); toast(`${SPACE_TYPES[t.dataset.type]} added. Now add the sites it's listed on.`, false, true);
     });
   }
   else if (a === 'addspace') { addSpaceDialog(t.dataset.id); }
@@ -1776,7 +1811,7 @@ document.addEventListener('click', async (e) => {
       must(await sb.from(table).delete().eq('id', t.dataset.id));
       if (a === 'delplace') saveIdeas(t.dataset.id, null);
       if (a === 'delspace') { try { localStorage.removeItem(draftKey(t.dataset.id)); } catch { /* nothing kept */ } }
-      await loadAll(); render(); toast('Removed.');
+      await loadAll(); render(); refreshEditorSites(); toast('Removed.');
     });
   }
 });
@@ -1786,6 +1821,12 @@ document.addEventListener('change', (e) => {
   if (e.target.matches('[data-act="reqspace"]')) { const sel = dlg().querySelector('select[name="channel"]'); sel.innerHTML = dlg()._siteOpts(e.target.value); }
   if (e.target.matches('form[data-form="site"] select[name="channel"]')) { const c = $('#siteCap'); if (c) c.textContent = capSentence(e.target.value); }
   if (e.target.closest('form[data-form="listing"]')) kitChanged();
+  if (e.target.matches('form[data-form="space"] input[name="category"]')) {
+    const f = e.target.form; const name = f.elements.title; const box = f.querySelector('[data-inside]'); const sel = f.elements.parent;
+    if (name.dataset.auto || !name.value.trim()) { name.value = SPACE_TYPES[e.target.value] ?? ''; name.dataset.auto = '1'; }
+    const ask = e.target.value === 'private_room' && sel.options.length > 1;
+    box.hidden = !ask; sel.disabled = !ask;
+  }
 });
 
 document.addEventListener('submit', async (e) => {
@@ -1866,12 +1907,13 @@ document.addEventListener('submit', async (e) => {
       const picks = [...f.querySelectorAll('input[name="space"]:checked')].map((i) => ({ category: SPACE_TYPES[i.dataset.type] ? i.dataset.type : 'other', title: clean(i.dataset.title, 120) || SPACE_TYPES[i.dataset.type] || 'Space' }))
         .sort((x, y) => (y.category === 'entire_home') - (x.category === 'entire_home')); // the whole home first, so rooms can sit inside it
       const place = must(await sb.from('properties').insert({ host_id: S.user.id, ...row }).select('id').single());
-      let home = null, added = 0; const missed = [];
+      let home = null, added = 0; const missed = [], newIds = [];
       for (const s of picks) {
         const r = await sb.from('spaces').insert({ property_id: place.id, title: s.title, category: s.category, parent_space_id: s.category === 'private_room' ? home : null, quantity: 1 }).select('id').single();
         if (r.error) { if (isAuthError(r.error)) throw fail(r.error); missed.push(s.title); continue; }
-        added++; if (s.category === 'entire_home' && !home) home = r.data.id;
+        added++; newIds.push(r.data.id); if (s.category === 'entire_home' && !home) home = r.data.id;
       }
+      S.justAdded = newIds;
       if (S.pending?.ideas?.length) saveIdeas(place.id, S.pending.ideas);
       delete dlg().dataset.pending; clearPending();
       if (dlg().open) closeDialog();
@@ -1881,10 +1923,28 @@ document.addEventListener('submit', async (e) => {
     } else if (kind === 'editspace') {
       const title = clean(fd.get('title'), 120); if (!title) return;
       must(await sb.from('spaces').update({ title, category: fd.get('category'), quantity: Math.min(500, Math.max(1, Number(fd.get('quantity')) || 1)) }).eq('id', f.dataset.id));
-      closeDialog(); await loadAll(); render(); toast('Saved.');
+      await loadAll(); render(); // the editor stays open: the other two parts may hold something not saved yet
+      const head = dlg().querySelector('[data-editor-title]'); if (head) head.textContent = `Edit “${title}”`;
+      savedNote('basics', 'Saved.');
+    } else if (kind === 'details') {
+      const dollars = f.elements.price.value.trim();
+      if (dollars !== '' && !(Number(dollars) >= 0)) { savedNote('details', 'The price should be a number, like 120.', 'bad'); f.elements.price.focus(); return; }
+      const kept = keepDetails(f); render();
+      savedNote('details', kept ? 'Saved on this device.' : 'This browser would not keep it, so it is not saved. A private window does that.', kept ? '' : 'bad');
+    } else if (kind === 'siteurl') {
+      const id = f.dataset.id; const raw = String(fd.get('url') ?? '').trim(); let url = null;
+      if (raw) { try { const u = new URL(raw); if (u.protocol !== 'https:' || !u.hostname.includes('.')) throw new Error('x'); url = u.href; } catch { savedNote(`site-${id}`, 'That web address does not look right. It should start with https://', 'bad'); f.elements.url.focus(); return; } }
+      must(await sb.from('channel_listings').update({ url }).eq('id', id));
+      await loadAll(); render(); refreshEditorSites();
+      savedNote(`site-${id}`, url ? 'Saved.' : 'Saved. No web address is kept for this site.');
+      dlg().querySelector(`form[data-form="siteurl"][data-id="${CSS.escape(id)}"] input`)?.focus();
     } else if (kind === 'space') {
-      const row = must(await sb.from('spaces').insert({ property_id: f.dataset.property, title: fd.get('title').trim(), category: fd.get('category'), parent_space_id: fd.get('parent') || null, quantity: Number(fd.get('quantity') || 1) }).select('id').single());
-      closeDialog(); S.openSpace = row.id; await loadAll(); render(); toast('Space added. Now add the sites it\'s listed on.', false, true);
+      const title = clean(fd.get('title'), 120); if (!title) { f.elements.title.focus(); return; }
+      const category = Object.hasOwn(SPACE_TYPES, fd.get('category')) ? fd.get('category') : 'other';
+      const row = must(await sb.from('spaces').insert({ property_id: f.dataset.property, title, category, parent_space_id: fd.get('parent') || null, quantity: Math.min(500, Math.max(1, Number(fd.get('quantity')) || 1)) }).select('id').single());
+      closeDialog(); S.tab = 'places'; S.openSpace = row.id; S.justAdded = [row.id]; await loadAll(); render();
+      ($('#wherelist') ?? $(`#space-${row.id}`))?.scrollIntoView({ block: 'start' });
+      toast('Space added. Now add the sites it\'s listed on.', false, true);
     } else if (kind === 'site') {
       const channel = fd.get('channel'); const space_id = f.dataset.space;
       const { error } = await sb.from('channel_listings').insert({ space_id, channel, status: 'live', booking_mode: fd.get('mode') });
