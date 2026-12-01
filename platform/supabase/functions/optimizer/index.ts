@@ -14,6 +14,12 @@
 // the service role is never used.
 //
 // Logging: status codes, step and proposal counts, token counts. Never a title, a reason, a photo or the key.
+// The comparison code and its table are the site's own files under core/. They are loaded when the function starts, so a function
+// that starts has them: if they were missing it would not start at all, and nothing could be invented in their place.
+// @ts-ignore: plain JavaScript modules shared with the page
+import { valueCards as coreValueCards } from '../../../../core/value-cards.js';
+// @ts-ignore: generated data
+import { FEATURE_VALUES_LA } from '../../../../core/data/feature-values-la.js';
 import { CORS, preflight } from '../_shared/cors.ts';
 import type { HostData } from '../_shared/assistant.ts';
 import {
@@ -140,12 +146,6 @@ export function productionDeps(): OptimizerDeps {
     return createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_ANON_KEY')!, { auth: { persistSession: false }, global: { headers: { Authorization: auth } } });
   };
   const limit = Number(D.env.get('OPTIMIZER_HOURLY_LIMIT'));
-  // The comparison code and its table are the site's own files under core/. These two imports are written as plain relative
-  // paths so that whatever packs this function for deployment includes them (docs/optimizer.md says how it is deployed).
-  // If they cannot be loaded, the amenity tool fails and nothing is invented.
-  // deno-lint-ignore no-explicit-any
-  let loaded: Promise<any[]> | null = null;
-  const values = () => (loaded ??= Promise.all([import('../../../../core/value-cards.js'), import('../../../../core/data/feature-values-la.js')]).catch((e) => { loaded = null; throw e; }));
   return {
     now: () => new Date(),
     apiKey: D.env.get('ANTHROPIC_API_KEY') || undefined,
@@ -185,10 +185,7 @@ export function productionDeps(): OptimizerDeps {
       // No position, rate or booked nights are passed yet, so a proposal carries a percentage only: the page must not show dollars it was not given.
       return { kind, bedrooms: beds, has: pick('pool_present') === true ? ['private_pool'] : [] };
     },
-    async valueCards(subject) {
-      const [vc, d] = await values();
-      return vc.valueCards(subject, d.FEATURE_VALUES_LA);
-    },
+    async valueCards(subject) { return coreValueCards(subject, FEATURE_VALUES_LA); },
   };
 }
 
