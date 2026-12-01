@@ -861,6 +861,10 @@ try {
     check(tagCalls.length === 1 && tagCalls[0].images.length === 1 && tagCalls[0].images[0].media_type === 'image/jpeg' && !JSON.stringify(tagCalls[0]).includes('IMG_0001'), 'one shrunk JPEG is sent for reading, without its file name');
     check(await page.locator('#guide [data-ph=badge]').innerText() === 'Suggested: Pool', 'the photo is labelled as a pool');
     check(await page.locator('#guide .ph-tile img').getAttribute('alt') === 'A pool with a wide deck', 'the picture has a text description');
+    const cmp = (await page.locator('#guide [data-ph=compare]').innerText()).replace(/\s+/g, ' ');
+    check(/^What comparable listings ask/.test(cmp) && /You already have Private pool Houses like yours with a private pool ask about \d+% more a night/.test(cmp) && /Put a photo of it among your first few\./.test(cmp) && /not proof that adding one would earn this/.test(cmp),
+      `for the whole home, the pool the photo shows is named as already there, with what comparable houses ask (${cmp.slice(0, 200)})`);
+    check(!/Not there yet.*Private pool/.test(cmp), 'and it is not offered as something to add');
     check(/Add Pool/.test(await page.locator('#guide [data-ph=seen]').innerText()), `a photo of a pool offers to add the pool as a space (${(await page.locator('#guide [data-ph=seen]').innerText()).replace(/\s+/g, ' ')})`);
     await page.locator('#guide [data-ph=seen] button').click();
     await page.waitForFunction(() => document.querySelectorAll('#guide [data-ph=seen]').length === 0);
@@ -887,8 +891,7 @@ try {
     check(await page.locator('dialog[open] [data-tour-room=pool] h4').innerText() === 'Pool' && await page.locator('dialog[open] [data-tour-room]').count() === 1, 'the tour is grouped by room, here one room: Pool');
     check(await page.locator('dialog[open] [data-kit-photo-missing]').count() === 0, 'nothing is listed as missing any more');
     check(await page.locator('dialog[open] [data-kit-photo] img').getAttribute('alt') === 'A pool with a wide deck', 'the photo keeps its text description');
-    const cmp = (await page.locator('dialog[open] [data-ph=compare]').innerText()).replace(/\s+/g, ' ');
-    check(/^What comparable listings ask/.test(cmp) && /Houses like yours with/.test(cmp) && !/private pool ask/.test(cmp) && /not proof that adding one would earn this/.test(cmp), `with photos in, it says what comparable listings ask, leaving out the pool this place has (${cmp.slice(0, 160)})`);
+    check(await page.locator('dialog[open] [data-ph=compare]').count() === 0, 'a pool listing is compared with nothing: the figures are about whole homes');
     await page.locator('dialog[open] [data-act=close]').click();
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     await page.locator('#guide [data-act=guidedismiss]').click();
