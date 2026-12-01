@@ -120,8 +120,8 @@ async function main() {
   let truth = all.filter((t) => which === 'all' || setOf(t.file) === which);
   const limit = Number(arg('limit')); if (Number.isInteger(limit) && limit > 0) truth = truth.slice(0, limit);
   if (!truth.length) { console.error('No photos to run.'); return 2; }
-  const guess = (truth.length * (1500 * PRICE.input + 300 * PRICE.output)) / 1e6;
-  console.log(`${truth.length} photos (${which}), model ${model}. Rough cost before running: $${guess.toFixed(3)} (a guess from 1,500 tokens in and 300 out a photo).`);
+  const guess = (truth.length * (800 * PRICE.input + 80 * PRICE.output)) / 1e6;
+  console.log(`${truth.length} photos (${which}), model ${model}. Rough cost before running: $${guess.toFixed(4)} (from about 800 tokens in and 80 out a photo, as measured on 2026-11-30).`);
   if (!flag('yes')) { console.log('Nothing was sent. Add --yes to run it.'); return 0; }
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) { console.error('Set ANTHROPIC_API_KEY in this shell first. Nothing was sent.'); return 2; }

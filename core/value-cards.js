@@ -28,7 +28,7 @@ const positive = (v) => { const n = typeof v === 'number' ? v : NaN; return Numb
 
 /**
  * @typedef {{
- *   kind: 'house' | 'unit', bedrooms: number, lat?: number | null, lng?: number | null, has?: readonly string[],
+ *   kind: 'house' | 'unit', bedrooms?: number | null, band?: string, who?: string, lat?: number | null, lng?: number | null, has?: readonly string[],
  *   nightlyRate?: number | null, nightsBooked?: number | null,
  * }} Subject
  * @typedef {{low: number, estimate: number, high: number}} Range
@@ -38,7 +38,7 @@ const positive = (v) => { const n = typeof v === 'number' ? v : NaN; return Numb
  *   perNight: Range | null, perYear: Range | null, comparedWith: {with: number, without: number},
  * }} Card
  * @typedef {{
- *   ok: true, kind: 'house' | 'unit', bedrooms: number, band: string, rate: Rate | null, nights: number | null,
+ *   ok: true, kind: 'house' | 'unit', bedrooms: number | null, band: string, who: string, rate: Rate | null, nights: number | null,
  *   cards: Card[], notClear: Array<{key: string, label: string, name: string}>,
  *   source: {name: string, area: string, snapshot: string, licence: string, priceKind: string},
  * }} Result
@@ -81,14 +81,18 @@ export function covers(lat, lng, data) {
 export function valueCards(subject, data) {
   const kind = subject?.kind;
   const block = data?.kinds?.[kind];
-  const beds = typeof subject?.bedrooms === 'number' ? Math.round(subject.bedrooms) : NaN;
-  if (!block || !Number.isFinite(beds) || beds < 0) return { ok: false, reason: 'no comparable listings for this kind of place' };
-  const bandDef = (Array.isArray(data.bands) ? data.bands : []).find((b) => beds >= b.min && beds <= b.max);
+  const known = typeof subject?.bedrooms === 'number' && Number.isFinite(subject.bedrooms) && subject.bedrooms >= 0;
+  const beds = known ? Math.round(/** @type {number} */ (subject.bedrooms)) : NaN;
+  const bands = Array.isArray(data?.bands) ? data.bands : [];
+  // The bedroom count picks the size band. Where it is not known (a guest house whose own bedrooms nobody has recorded), a band
+  // may be named instead: the percentages are the band's, and no neighbourhood rate is used, because that needs the exact count.
+  const bandDef = known ? bands.find((b) => beds >= b.min && beds <= b.max) : (typeof subject?.band === 'string' && subject.bedrooms == null ? bands.find((b) => b.key === subject.band) : undefined);
+  if (!block || !bandDef) return { ok: false, reason: 'no comparable listings for this kind of place' };
   const band = bandDef ? block.bands?.[bandDef.key] : null;
   if (!band || !Object.keys(band.features ?? {}).length) return { ok: false, reason: 'not enough comparable listings of this size to say anything' };
 
   const yourRate = positive(subject.nightlyRate);
-  const near = yourRate == null ? nearestNeighbourhoodRate(kind, beds, subject.lat, subject.lng, data) : null;
+  const near = yourRate == null && known ? nearestNeighbourhoodRate(kind, beds, subject.lat, subject.lng, data) : null;
   /** @type {Rate | null} */
   const rate = yourRate != null ? { amount: round(yourRate), from: 'yours' }
     : near ? { amount: near.price, from: 'neighbourhood', neighbourhood: near.neighbourhood, comparables: near.comparables, distanceKm: near.distanceKm } : null;
@@ -113,7 +117,7 @@ export function valueCards(subject, data) {
   }
   cards.sort((a, b) => b.share.estimate - a.share.estimate || (a.key < b.key ? -1 : 1));
   return {
-    ok: true, kind, bedrooms: beds, band: bandDef.key, rate, nights, cards, notClear,
+    ok: true, kind, bedrooms: known ? beds : null, band: bandDef.key, who: typeof subject.who === 'string' && subject.who ? subject.who.slice(0, 40) : (kind === 'house' ? 'Houses' : 'Homes'), rate, nights, cards, notClear,
     source: { name: data.source, area: data.area, snapshot: data.snapshot, licence: data.licence, priceKind: data.priceKind },
   };
 }
@@ -135,7 +139,7 @@ export const HEADING = 'What comparable listings ask';
  * @returns {{headline: string, dollars: string | null, yearly: string | null}}
  */
 export function cardText(result, card) {
-  const who = result.kind === 'house' ? 'Houses' : 'Homes';
+  const who = result.who ?? (result.kind === 'house' ? 'Houses' : 'Homes');
   const headline = `${who} like yours with ${card.phrase} ask about ${card.percent.estimate}% more a night (roughly ${pct(card.percent.low, card.share.low)} to ${pct(card.percent.high, card.share.high)}).`;
   const r = result.rate;
   let dollars = null;
@@ -152,4 +156,30 @@ export function cardText(result, card) {
 /** One line naming the amenities with no clear difference, or null when there are none. @param {Result} result */
 export function notClearText(result) {
   return result.notClear.length ? `No clear difference in asking rates: ${result.notClear.map((x) => x.name).join(', ')}.` : null;
+}
+
+/**
+ * What to compare for a place in the Host Console, or null when nothing fair can be compared.
+ *   - the whole home: the home the address lookup described (its kind and bedrooms);
+ *   - a guest house (ADU): small houses, 0 to 2 bedrooms. The lookup describes the main house, not the guest house, so its
+ *     bedroom count is not used, and no neighbourhood rate is shown (that needs the exact count);
+ *   - anything else (a pool, a driveway, a room): nothing. The figures are about whole listings.
+ * With no space named, the whole home is used if the place has one, else its guest house.
+ * @param {Array<{id: string, category: string}>} spaces the place's spaces
+ * @param {{type: string | null, bedrooms: number | null, lat: number | null, lng: number | null} | null | undefined} about what the lookup found
+ * @param {string | null} [spaceId]
+ * @returns {{kind: 'house' | 'unit', bedrooms?: number, band?: string, who?: string, lat: number | null, lng: number | null, note: string | null} | null}
+ */
+export function subjectFor(spaces, about, spaceId = null) {
+  const list = Array.isArray(spaces) ? spaces : [];
+  if (!about || (about.type !== 'house' && about.type !== 'condo')) return null;
+  const target = spaceId ? list.find((x) => x.id === spaceId) : (list.find((x) => x.category === 'entire_home') ?? list.find((x) => x.category === 'adu'));
+  if (!target) return null;
+  const at = { lat: about.lat ?? null, lng: about.lng ?? null };
+  if (target.category === 'entire_home') {
+    if (typeof about.bedrooms !== 'number' || !Number.isFinite(about.bedrooms)) return null;
+    return { kind: about.type === 'house' ? 'house' : 'unit', bedrooms: about.bedrooms, ...at, note: null };
+  }
+  if (target.category === 'adu') return { kind: 'house', band: '0-2', who: 'Small homes', ...at, note: 'A guest house is compared with small homes of 0 to 2 bedrooms, the closest match in the data.' };
+  return null;
 }

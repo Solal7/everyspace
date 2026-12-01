@@ -243,6 +243,12 @@ label.f > textarea { display: block; margin-top: 5px; }
 .ask form { display: flex; gap: 8px; }
 .ask input { flex: 1; }
 .ask-turns { display: grid; gap: 8px; margin-bottom: 10px; }
+.suggest { margin-top: 12px; }
+.suggest .head { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.suggest .list { margin-top: 10px; }
+.suggest .btn { min-height: 44px; }
+.suggest .item b { display: block; }
+.suggest .figs { display: block; margin-top: 4px; color: var(--muted); }
 .ask-turns p { margin: 0; padding: 9px 12px; border-radius: 10px; background: var(--surface-2); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask-turns p.me { justify-self: end; background: var(--accent-soft); }
 dialog.wide { width: min(880px, calc(100% - 32px)); }
@@ -575,7 +581,7 @@ const fail = (error) => Object.assign(new Error(/failed to fetch|networkerror|lo
 const must = ({ data, error }) => { if (error) throw fail(error); return data; };
 
 // ------------------------------------------------------------------ state
-const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] },
+const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] }, suggest: { on: true, busy: false, list: null, note: '' },
   resFilter: null, calSpace: null, calMonth: null, // which reservations Today lists, and the listing and month the calendar shows
   justAdded: [], guide: null }; // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
 const RESERVATION_LIMIT = 1000;
@@ -589,9 +595,10 @@ function loadMods() {
     .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv }); if (S.user && S.ready && !dlg().open) render(); });
   return modsLoading;
 }
-// Questions in the host's own words need the `assistant` server function and its key (docs/assistant.md). Until the owner
-// has switched that on, the question box is not shown at all. Tests turn it on with window.EVERYSPACE_FLAGS.
-const ASSISTANT_CHAT = window.EVERYSPACE_FLAGS?.assistantChat === true;
+// Questions in the host's own words and "Suggest next steps" use the `assistant` and `optimizer` server functions (docs/assistant.md,
+// docs/optimizer.md). They are on; window.EVERYSPACE_FLAGS.assistantChat = false hides both (tests that are about other things do).
+// If a function is not there or has no key, its part hides itself and says so once.
+const ASSISTANT_CHAT = window.EVERYSPACE_FLAGS?.assistantChat !== false;
 // Ideas from the owner's estimate, kept in this browser per place so the assistant can point at the ones not added yet.
 const IDEAS_KEY = 'everyspace.ideas';
 function readIdeas() { try { const o = JSON.parse(localStorage.getItem(IDEAS_KEY) ?? '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } }
@@ -609,15 +616,19 @@ function saveAbout(placeId, about) {
 // What comparable listings ask for amenities this place does not have yet (core/value-cards.js). Only for a place whose kind,
 // bedrooms and position the scan found, and only inside the area the figures cover. What the photos show, and a pool or backyard
 // already added as a space, are left out. Returns null when nothing can honestly be said.
-function compareFor(placeId) {
+function compareFor(placeId, spaceId = null) {
   return (photos) => {
     const a = readAbout()[placeId], V = MODS.vc, D = MODS.fv?.FEATURE_VALUES_LA, T = MODS.tags;
     if (!a || !V || !D || !T || !V.covers(a.lat, a.lng, D)) return null;
-    const seen = T.featuresSeen(photos), kinds = new Set(placeSpaces(placeId).map((x) => x.category));
+    const spaces = placeSpaces(placeId), subject = V.subjectFor(spaces, a, spaceId); // the whole home, or a guest house as a small home; nothing for a pool or a driveway
+    if (!subject) return null;
+    const seen = T.featuresSeen(photos), kinds = new Set(spaces.map((x) => x.category));
     const has = [...seen, ...(kinds.has('pool') ? ['private_pool'] : []), ...(kinds.has('backyard') ? ['private_backyard'] : [])];
-    const r = V.valueCards({ kind: a.type === 'house' ? 'house' : 'unit', bedrooms: a.bedrooms, lat: a.lat, lng: a.lng, has }, D);
-    if (!r.ok) return null;
-    return { heading: V.HEADING, seen: seen.map((id) => T.PHOTO_FEATURES[id]), items: r.cards.slice(0, 3).map((c) => ({ key: c.key, label: c.label, ...V.cardText(r, c) })),
+    const r = V.valueCards({ ...subject, has }, D), all = V.valueCards({ ...subject, has: [] }, D);
+    if (!r.ok || !all.ok) return null;
+    // what the place already has that comparable listings ask more for: worth showing early, not worth building again
+    const owned = all.cards.filter((c) => has.includes(c.key)).map((c) => ({ key: c.key, label: c.label, headline: V.cardText(all, c).headline }));
+    return { heading: V.HEADING, note: subject.note, seen: seen.map((id) => T.PHOTO_FEATURES[id]), owned, items: r.cards.slice(0, 3).map((c) => ({ key: c.key, label: c.label, ...V.cardText(r, c) })),
       notClear: V.notClearText(r), caveat: V.CAVEAT, source: `${r.source.name}, ${r.source.area}, ${r.source.snapshot} (${r.source.licence})` };
   };
 }
@@ -933,9 +944,77 @@ function assistantHtml() {
   return `<div class="section-title"><h2>Assistant</h2><span class="small muted">From your own places and calendar</span></div>
     ${items.length ? `<div class="list advice" id="assistant">${items.map((x, i) => `<div class="item" data-advice="${esc(x.kind)}"><div class="grow small"><b>${esc(x.title)}</b>${esc(x.detail)}</div>${x.action?.type && x.action.type !== 'none' ? `<button class="btn sm" data-act="advice" data-i="${i}">${esc(x.action.label)}</button>` : ''}</div>`).join('')}</div>`
       : '<div class="card flat small muted" id="assistant">Nothing to suggest right now. Once a space is listed and its calendar is connected, this shows its open weekends and how booked it is.</div>'}
+    ${ASSISTANT_CHAT && S.suggest.on && S.spaces.length ? suggestHtml() : ''}
     ${ASSISTANT_CHAT && S.chat.on ? `<div class="card ask" id="ask"><div class="ask-turns" aria-live="polite">${turns}</div>
       <form data-form="ask"><input type="text" name="question" maxlength="600" required placeholder="Ask about your spaces and dates" aria-label="Ask the assistant" ${S.chat.busy ? 'disabled' : ''}><button class="btn primary" type="submit" ${S.chat.busy ? 'disabled' : ''}>${S.chat.busy ? 'Thinking…' : 'Ask'}</button></form>
       <p class="tiny muted" style="margin:8px 0 0">It reads your places, sites and booked dates (never guest names or calendar links) and answers from those. It has no market prices and cannot change anything on other sites.</p></div>` : ''}`;
+}
+
+// "Suggest next steps": the optimizer function looks at the host's places, sites and calendar links and proposes steps. Each one is
+// only a proposal: the button beside it opens the place in the console where the host does it themselves. Figures on a proposal
+// come from the function's own table (never from the model's words) and are worded here by core/value-cards.js.
+const PROPOSAL_DO = { connect_site: 'Connect it', list_on_site: 'Prepare the listing', add_photos: 'Add photos', add_amenity: null, ask_owner: null };
+function proposalFigures(n) {
+  if (!n || !MODS.vc) return '';
+  try {
+    const t = MODS.vc.cardText({ kind: n.kind, who: n.who, rate: n.rate, nights: n.nights, bedrooms: n.bedrooms }, { phrase: n.phrase, percent: n.percent, share: n.share, perNight: n.perNight, perYear: n.perYear });
+    return `<span class="figs">${esc([t.headline, t.dollars, t.yearly].filter(Boolean).join(' '))} ${esc(MODS.vc.CAVEAT)}</span>`;
+  } catch { return ''; }
+}
+function suggestHtml() {
+  const g = S.suggest;
+  const rows = (g.list ?? []).map((x, i) => `<div class="item" data-proposal="${esc(x.kind)}"><div class="grow small"><b>${esc(x.title)}</b>${esc(x.why)}${proposalFigures(x.numbers)}</div>
+      ${PROPOSAL_DO[x.kind] ? `<button class="btn sm primary" data-act="proposaldo" data-i="${i}">${esc(PROPOSAL_DO[x.kind])}</button>` : ''}<button class="btn sm ghost" data-act="proposaldismiss" data-i="${i}">${PROPOSAL_DO[x.kind] ? 'Not now' : 'Got it'}</button></div>`).join('');
+  return `<div class="card suggest" id="suggest"><div class="head"><div class="small"><b>Not sure what to do next?</b></div>
+      <button class="btn sm primary" data-act="suggest" ${g.busy ? 'disabled' : ''}>${g.busy ? 'Thinking…' : g.list ? 'Suggest again' : 'Suggest next steps'}</button></div>
+    <p class="tiny muted" style="margin:8px 0 0">The assistant reads your places, sites and calendar links (never guest names or calendar links themselves) and proposes steps. It changes nothing: you do each step yourself.</p>
+    <div aria-live="polite">${g.busy ? '<p class="small muted" style="margin:10px 0 0">Looking at your places. This can take up to a minute.</p>' : ''}${g.note ? `<p class="small" style="margin:10px 0 0" data-suggest-note>${esc(g.note)}</p>` : ''}</div>
+    ${rows ? `<div class="list">${rows}</div>` : ''}</div>`;
+}
+// What the page knows about each place for the optimizer: the kind and size the address lookup found (a guest house as a small
+// home), where it is, and what it already has (seen in its photos, or added as a space). Places with nothing known are left out.
+function suggestFacts() {
+  const out = {};
+  if (!MODS.vc || !MODS.fv) return out;
+  const about = readAbout();
+  for (const p of S.properties) {
+    const a = about[p.id]; if (!a || !MODS.vc.covers(a.lat, a.lng, MODS.fv.FEATURE_VALUES_LA)) continue;
+    const spaces = placeSpaces(p.id), subject = MODS.vc.subjectFor(spaces, a); if (!subject) continue;
+    const kinds = new Set(spaces.map((x) => x.category));
+    const seen = MODS.tags ? MODS.tags.featuresSeen(PHOTO_STORES.get(p.id)?.items ?? []) : [];
+    const { note, ...facts } = subject;
+    out[p.id] = { ...facts, has: [...new Set([...seen, ...(kinds.has('pool') ? ['private_pool'] : []), ...(kinds.has('backyard') ? ['private_backyard'] : [])])] };
+  }
+  return out;
+}
+async function runSuggest() {
+  const g = S.suggest; if (g.busy) return;
+  g.busy = true; g.note = ''; render();
+  await loadMods();
+  const r = await callFn('optimizer', { facts: suggestFacts() });
+  g.busy = false;
+  if (r.expired) { await endSession(); return; }
+  if (r.status === 404 || r.status === 503 || r.error === 'optimizer_not_configured') { g.on = false; render(); toast("Suggestions from the assistant aren't switched on yet. The list above still works.", true); return; }
+  if (!Array.isArray(r.proposals)) { g.note = r.status === 429 ? 'That is a lot of suggestions for one hour. Try again a little later.' : 'The assistant is not available right now. Nothing was changed.'; render(); return; }
+  // only proposals about this host's own places and spaces are shown
+  g.list = r.proposals.filter((x) => x && typeof x.title === 'string' && typeof x.why === 'string' && Object.hasOwn(PROPOSAL_DO, x.kind)
+    && (!x.target?.spaceId || S.spaces.some((sp) => sp.id === x.target.spaceId)) && (!x.target?.propertyId || S.properties.some((pl) => pl.id === x.target.propertyId))).slice(0, 6);
+  g.note = g.list.length ? '' : 'Nothing to suggest right now.';
+  render(); $('#suggest [data-act=proposaldo], #suggest [data-act=suggest]')?.focus();
+}
+function doProposal(i) {
+  const x = S.suggest.list?.[i]; if (!x) return;
+  const t = x.target ?? {}, site = Object.hasOwn(SITES, t.site ?? '') ? t.site : null;
+  const space = S.spaces.find((sp) => sp.id === t.spaceId) ?? S.spaces.find((sp) => sp.property_id === t.propertyId);
+  if (!space) return;
+  if (x.kind === 'connect_site') {
+    if (site && S.listings.some((l) => l.space_id === space.id && l.channel === site)) { // the listing's card, with the cursor in its calendar link box
+      S.tab = 'places'; S.openSpace = space.id; render();
+      const card = document.getElementById(`space-${space.id}`); card?.scrollIntoView({ block: 'start' });
+      [...(card?.querySelectorAll('form[data-form="import"]') ?? [])].find((f) => f.dataset.channel === site)?.querySelector('input')?.focus();
+    } else addSiteDialog(space.id, site);
+  } else if (x.kind === 'list_on_site') listingDialog(space.id, site ? [site] : null);
+  else if (x.kind === 'add_photos') listingDialog(space.id);
 }
 
 function alertCard(a) {
@@ -1577,7 +1656,7 @@ function kitPhotos(s) {
     if (out._html !== html) { out.innerHTML = html; out._html = html; }
   };
   const off = st.subscribe(draw); draw();
-  const mount = MODS.photos.mountPhotos(slot, st, { spaces: () => placeSpaces(s.property_id), kindNames: SPACE_TYPES, cloud: PHOTO_CLOUD, onAddSpace: null, compare: compareFor(s.property_id) });
+  const mount = MODS.photos.mountPhotos(slot, st, { spaces: () => placeSpaces(s.property_id), kindNames: SPACE_TYPES, cloud: PHOTO_CLOUD, onAddSpace: null, compare: compareFor(s.property_id, s.id) });
   dlg().addEventListener('close', () => { off(); try { mount.destroy(); } catch { /* already gone */ } }, { once: true });
 }
 const defaultUnit = (category) => (['entire_home', 'private_room', 'adu'].includes(category) ? 'night' : ['storage', 'garage', 'parking_spot'].includes(category) ? 'month' : 'hour');
@@ -1859,6 +1938,9 @@ document.addEventListener('click', async (e) => {
   else if (a === 'addlisting-space') { addSpaceDialog(t.dataset.id); }
   else if (a === 'wheredismiss') { S.justAdded = []; render(); $('main [data-act="addlisting"]')?.focus(); }
   else if (a === 'guidedismiss') { S.guide = null; render(); }
+  else if (a === 'suggest') runSuggest();
+  else if (a === 'proposaldo') doProposal(Number(t.dataset.i));
+  else if (a === 'proposaldismiss') { S.suggest.list = (S.suggest.list ?? []).filter((_, i) => i !== Number(t.dataset.i)); render(); }
   else if (a === 'guideskip') { if (S.guide) { S.guide.skipped = new Set([...S.guide.skipped, t.dataset.step]); render(); } }
   else if (a === 'guideask') { if (S.spaces.some((x) => x.id === t.dataset.id)) addSiteDialog(t.dataset.id, t.dataset.site || null); }
   else if (a === 'guideconnect') { // open that listing's card, where its calendar link goes

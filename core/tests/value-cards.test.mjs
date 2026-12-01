@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { valueCards, cardText, notClearText, nearestNeighbourhoodRate, covers, CAVEAT, HEADING, MAX_NEIGHBOURHOOD_KM, MIN_NEIGHBOURHOOD_LISTINGS } from '../value-cards.js';
+import { valueCards, cardText, notClearText, nearestNeighbourhoodRate, covers, subjectFor, CAVEAT, HEADING, MAX_NEIGHBOURHOOD_KM, MIN_NEIGHBOURHOOD_LISTINGS } from '../value-cards.js';
 import { FEATURE_VALUES_LA } from '../data/feature-values-la.js';
 import { NO_FIGURE_FOR_UNITS, PLACEBO_KEYS } from '../airbnb-amenities.js';
 import { PHOTO_FEATURE_IDS } from '../photo-tags.js';
@@ -170,4 +170,42 @@ test('covers: the table speaks only for places inside its area', () => {
   assert.equal(covers(30.27, -97.74, FEATURE_VALUES_LA), false, 'Austin');
   for (const bad of [[null, null], [undefined, -118], ['34', '-118'], [NaN, NaN]]) assert.equal(covers(bad[0], bad[1], FEATURE_VALUES_LA), false);
   assert.equal(covers(34, -118, null), false);
+});
+
+test('a size band can stand in for an unknown bedroom count: percentages only, never a neighbourhood rate', () => {
+  const r = valueCards({ kind: 'house', band: '0-2', who: 'Small homes', ...VENICE }, DATA);
+  assert.equal(r.ok, true); assert.equal(r.band, '0-2'); assert.equal(r.bedrooms, null);
+  assert.equal(r.rate, null, 'a rate needs the exact bedroom count');
+  assert.equal(cardText(r, r.cards[0]).headline, 'Small homes like yours with a hot tub ask about 16% more a night (roughly 4% to 29%).');
+  assert.equal(cardText(r, r.cards[0]).dollars, null);
+  assert.deepEqual(valueCards({ kind: 'house', band: '0-2', nightlyRate: 200 }, DATA).cards[0].perNight, { low: 8, estimate: 31, high: 58 }, 'the host\'s own rate still gives dollars');
+  assert.equal(valueCards({ kind: 'house', band: 'nope' }, DATA).ok, false);
+  assert.equal(valueCards({ kind: 'house', bedrooms: 3, band: '0-2' }, DATA).band, '3', 'a known bedroom count always wins over a named band');
+  assert.equal(valueCards({ kind: 'house', bedrooms: 3 }, DATA).who, 'Houses');
+});
+
+test('subjectFor: the whole home uses the lookup\'s facts; a guest house is a small home; a pool or driveway is compared with nothing', () => {
+  const about = { type: 'house', bedrooms: 3, lat: 34.0, lng: -118.4 };
+  const spaces = [{ id: 'h', category: 'entire_home' }, { id: 'g', category: 'adu' }, { id: 'p', category: 'pool' }];
+  assert.deepEqual(subjectFor(spaces, about, 'h'), { kind: 'house', bedrooms: 3, lat: 34.0, lng: -118.4, note: null });
+  const g = subjectFor(spaces, about, 'g');
+  assert.deepEqual([g.kind, g.band, g.who, g.bedrooms], ['house', '0-2', 'Small homes', undefined], 'the main house\'s three bedrooms are not the guest house\'s');
+  assert.match(g.note, /guest house is compared with small homes of 0 to 2 bedrooms/);
+  assert.equal(subjectFor(spaces, about, 'p'), null);
+  assert.equal(subjectFor(spaces, about).bedrooms, 3, 'with no space named, the whole home');
+  assert.equal(subjectFor([{ id: 'g', category: 'adu' }, { id: 'p', category: 'pool' }], about).band, '0-2', 'else the guest house');
+  assert.equal(subjectFor([{ id: 'p', category: 'pool' }], about), null);
+  assert.equal(subjectFor(spaces, { ...about, type: 'building' }, 'h'), null);
+  assert.equal(subjectFor(spaces, { ...about, bedrooms: null }, 'h'), null);
+  assert.equal(subjectFor(spaces, { ...about, bedrooms: null }, 'g').band, '0-2');
+  assert.equal(subjectFor(spaces, null, 'h'), null);
+  assert.equal(subjectFor(spaces, { ...about, type: 'condo' }, 'h').kind, 'unit');
+});
+
+test('a real guest house in Culver City: small homes with a hot tub ask clearly more, and nothing is said in dollars', () => {
+  const subject = subjectFor([{ id: 'g', category: 'adu' }], { type: 'house', bedrooms: 3, lat: 34.002, lng: -118.396 });
+  const r = valueCards({ ...subject, has: [] }, FEATURE_VALUES_LA);
+  assert.equal(r.ok, true); assert.equal(r.band, '0-2'); assert.equal(r.rate, null);
+  assert.deepEqual(r.cards.map((c) => c.key), ['hot_tub', 'private_pool', 'sauna']);
+  for (const c of r.cards) { assert.equal(c.perNight, null); assert.match(cardText(r, c).headline, /^Small homes like yours with /); }
 });

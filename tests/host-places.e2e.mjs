@@ -652,7 +652,7 @@ try {
     check(!advice.some(([k, t]) => k === 'idea-not-added' && /Private room/.test(t)), 'an idea that is already a space is not suggested');
     check(advice.some(([k, t]) => k === 'mostly-open' && /^“Guest room” has 0 booked nights in the next 30\.$/.test(t)), 'it reads the calendar: how booked a connected space is');
     check(advice.every(([k]) => !['sync-error', 'no-calendar', 'feed-not-read', 'no-site', 'no-space'].includes(k)), 'what “Finish setting up” already lists is not repeated');
-    check(await page.locator('#ask').count() === 0, 'the question box is not shown while it is switched off');
+    check(await page.locator('#ask').count() === 1 && await page.locator('#suggest [data-act=suggest]').count() === 1, 'the question box and “Suggest next steps” are there');
     await shot(page, 'assistant');
     // act on the idea: the space is added and its listing opens
     await page.locator('#assistant .item', { hasText: 'Garage storage' }).locator('button').click();
@@ -807,9 +807,65 @@ try {
     expected(/status of 503/);
     await context.close();
     const off = new Backend(onePlace()); const o = await open(off);
+    await o.context.addInitScript(() => { window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), assistantChat: false }; });
     await o.page.goto(PAGE); await o.page.waitForSelector('#assistant');
-    check(await o.page.locator('#ask').count() === 0 && off.log.every((l) => !l.path.includes('/functions/v1/assistant')), 'switched off (as on the live site today): no box and no request');
+    check(await o.page.locator('#ask').count() === 0 && await o.page.locator('#suggest').count() === 0 && off.log.every((l) => !/\/functions\/v1\/(assistant|optimizer)/.test(l.path)), 'switched off by its flag: no box, no suggestions card and no request');
     await o.context.close();
+  }
+
+  // ---------------------------------------------------------------- 11. "Suggest next steps": proposals from the optimizer, each one only a proposal
+  {
+    const d = onePlace();
+    d.channel_listings = [{ id: 'l1', space_id: 's1', channel: 'airbnb', status: 'live', booking_mode: 'request', url: null, created_at: iso(now - 7e9) }];
+    const b = new Backend(d);
+    const sent = [];
+    const range = (low, estimate, high) => ({ low, estimate, high });
+    const PROPOSALS = [
+      { id: 'a1', kind: 'connect_site', title: 'Connect the Airbnb calendar for the Guest room', why: 'It is listed but its calendar is not linked, so two guests could book the same dates.', needsApproval: true, target: { spaceId: 's1', propertyId: 'p1', site: 'airbnb' } },
+      { id: 'a2', kind: 'add_amenity', title: 'Consider a pool', why: 'Comparable houses with one ask more a night.', needsApproval: true, target: { propertyId: 'p1' },
+        numbers: { label: 'Private pool', phrase: 'a private pool', percent: range(16, 24, 33), share: range(0.158, 0.243, 0.333), perNight: null, perYear: null, comparedWith: { with: 665, without: 3328 }, rate: null, nights: null, kind: 'house', bedrooms: 3, band: '3', who: 'Houses', source: {} } },
+      { id: 'a3', kind: 'ask_owner', title: 'How many bedrooms does Maple House have?', why: 'Needed to compare it with <b>similar</b> homes.', needsApproval: true, target: { propertyId: 'p1' } },
+      { id: 'a4', kind: 'connect_site', title: 'Someone else\'s space', why: 'x', needsApproval: true, target: { spaceId: 'not-mine', site: 'airbnb' } },
+      { id: 'a5', kind: 'send_email', title: 'Email the guest', why: 'x', needsApproval: true, target: {} },
+    ];
+    b.fn.optimizer = async (body) => { sent.push(body); return sent.length === 1 ? { body: { proposals: PROPOSALS, summary: '**Two** things', model: 'm', usage: { input_tokens: 1, output_tokens: 1 }, steps: 3 } } : sent.length === 2 ? { status: 429, body: { error: 'You have asked for a lot of suggestions this hour. Try again later.' } } : { status: 503, body: { error: 'optimizer_not_configured' } }; };
+    const { context, page } = await open(b);
+    await page.goto(PAGE); await page.waitForSelector('#suggest [data-act=suggest]');
+    check(/It changes nothing: you do each step yourself\./.test(await page.locator('#suggest').innerText()), 'the card says the assistant only proposes');
+    check(sent.length === 0, 'nothing is asked until the button is pressed');
+    await page.click('#suggest [data-act=suggest]');
+    await page.waitForSelector('#suggest [data-proposal]');
+    check(JSON.stringify(sent[0]) === JSON.stringify({ facts: {} }), `only what the page knows about the places is sent; here nothing is known (${JSON.stringify(sent[0])})`);
+    const rows = await page.locator('#suggest [data-proposal]').evaluateAll((els) => els.map((e) => [e.dataset.proposal, e.querySelector('b').textContent, [...e.querySelectorAll('button')].map((x) => x.textContent)]));
+    check(JSON.stringify(rows) === JSON.stringify([['connect_site', 'Connect the Airbnb calendar for the Guest room', ['Connect it', 'Not now']], ['add_amenity', 'Consider a pool', ['Got it']], ['ask_owner', 'How many bedrooms does Maple House have?', ['Got it']]]),
+      `three proposals are shown; one about a space that is not this host's and one of an unknown kind are dropped (${JSON.stringify(rows)})`);
+    const pool = (await page.locator('#suggest [data-proposal=add_amenity]').innerText()).replace(/\s+/g, ' ');
+    check(/Houses like yours with a private pool ask about 24% more a night \(roughly 16% to 33%\)\. This compares listings with and without each amenity\. It is not proof that adding one would earn this/.test(pool), `figures are worded by the page from the function's numbers, with the caveat (${pool.slice(0, 200)})`);
+    check(await page.locator('#suggest [data-proposal=ask_owner] b').count() === 1 && await page.locator('#suggest [data-proposal=ask_owner] .grow b').evaluateAll((els) => els.length) === 1 && /<b>similar<\/b>/.test(await page.locator('#suggest [data-proposal=ask_owner]').innerText()), 'markup in a reason is shown as text');
+    check(!/\*\*/.test(await page.locator('#suggest').innerText()), 'the model\'s own summary is not shown');
+    if (process.env.SHOT_DIR) await page.locator('#suggest').screenshot({ path: `${process.env.SHOT_DIR}/suggest.png` }); // for a person to look at; never asserted on
+    await page.locator('#suggest [data-proposal=add_amenity] [data-act=proposaldismiss]').click();
+    check(await page.locator('#suggest [data-proposal]').count() === 2, '“Got it” puts a proposal away');
+    for (const w of [320, 390]) {
+      await page.setViewportSize({ width: w, height: 844 });
+      const m = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - document.documentElement.clientWidth, small: [...document.querySelectorAll('#suggest button')].filter((e) => e.getBoundingClientRect().height < 43.5).map((e) => e.textContent.trim()) }));
+      check(m.over <= 0 && m.small.length === 0, `${w} px: the suggestions fit and every button is at least 44 px tall (${JSON.stringify(m)})`);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const before = b.log.filter((l) => l.method !== 'GET').length;
+    await page.locator('#suggest [data-act=proposaldo]').click();
+    await page.waitForFunction(() => document.activeElement?.closest('form')?.dataset.form === 'import');
+    check(await page.evaluate(() => document.activeElement.closest('form').dataset.channel) === 'airbnb' && await page.locator('button[data-tab=places][aria-current=page]').count() === 1, '“Connect it” opens the listing with the cursor in its Airbnb calendar link box');
+    check(b.log.filter((l) => l.method !== 'GET').length === before, 'approving a proposal saves nothing by itself');
+    await page.click('button[data-tab="today"]'); await page.waitForSelector('#suggest [data-act=suggest]');
+    await page.click('#suggest [data-act=suggest]'); await page.waitForSelector('[data-suggest-note]');
+    check(/a lot of suggestions for one hour/.test(await page.locator('[data-suggest-note]').innerText()), 'the hourly limit is said plainly');
+    expected(/status of 429/);
+    await page.click('#suggest [data-act=suggest]');
+    await page.waitForFunction(() => !document.getElementById('suggest'));
+    check(/aren.t switched on yet/.test(await toastText(page)) && await page.locator('#assistant').count() === 1, 'if the server side is not set up, the card goes away, says so once, and the rest stays');
+    expected(/status of 503/);
+    await context.close();
   }
 
   // ---------------------------------------------------------------- 9. "Set up <place>": only the address is asked; sites are connected first (Airbnb before others); then photos, labelled; then more sites
@@ -861,6 +917,10 @@ try {
     check(tagCalls.length === 1 && tagCalls[0].images.length === 1 && tagCalls[0].images[0].media_type === 'image/jpeg' && !JSON.stringify(tagCalls[0]).includes('IMG_0001'), 'one shrunk JPEG is sent for reading, without its file name');
     check(await page.locator('#guide [data-ph=badge]').innerText() === 'Suggested: Pool', 'the photo is labelled as a pool');
     check(await page.locator('#guide .ph-tile img').getAttribute('alt') === 'A pool with a wide deck', 'the picture has a text description');
+    const cmp = (await page.locator('#guide [data-ph=compare]').innerText()).replace(/\s+/g, ' ');
+    check(/^What comparable listings ask/.test(cmp) && /You already have Private pool Houses like yours with a private pool ask about \d+% more a night/.test(cmp) && /Put a photo of it among your first few\./.test(cmp) && /not proof that adding one would earn this/.test(cmp),
+      `for the whole home, the pool the photo shows is named as already there, with what comparable houses ask (${cmp.slice(0, 200)})`);
+    check(!/Not there yet.*Private pool/.test(cmp), 'and it is not offered as something to add');
     check(/Add Pool/.test(await page.locator('#guide [data-ph=seen]').innerText()), `a photo of a pool offers to add the pool as a space (${(await page.locator('#guide [data-ph=seen]').innerText()).replace(/\s+/g, ' ')})`);
     await page.locator('#guide [data-ph=seen] button').click();
     await page.waitForFunction(() => document.querySelectorAll('#guide [data-ph=seen]').length === 0);
@@ -887,8 +947,7 @@ try {
     check(await page.locator('dialog[open] [data-tour-room=pool] h4').innerText() === 'Pool' && await page.locator('dialog[open] [data-tour-room]').count() === 1, 'the tour is grouped by room, here one room: Pool');
     check(await page.locator('dialog[open] [data-kit-photo-missing]').count() === 0, 'nothing is listed as missing any more');
     check(await page.locator('dialog[open] [data-kit-photo] img').getAttribute('alt') === 'A pool with a wide deck', 'the photo keeps its text description');
-    const cmp = (await page.locator('dialog[open] [data-ph=compare]').innerText()).replace(/\s+/g, ' ');
-    check(/^What comparable listings ask/.test(cmp) && /Houses like yours with/.test(cmp) && !/private pool ask/.test(cmp) && /not proof that adding one would earn this/.test(cmp), `with photos in, it says what comparable listings ask, leaving out the pool this place has (${cmp.slice(0, 160)})`);
+    check(await page.locator('dialog[open] [data-ph=compare]').count() === 0, 'a pool listing is compared with nothing: the figures are about whole homes');
     await page.locator('dialog[open] [data-act=close]').click();
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     await page.locator('#guide [data-act=guidedismiss]').click();
