@@ -21,13 +21,13 @@ export const PROPOSAL_KINDS = ['add_amenity', 'connect_site', 'add_photos', 'lis
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 /** `lat`/`lng` let a nearby neighbourhood lend an asking rate; `nightlyRate` and `nightsBooked` are the host's own, never modelled. */
-export type Facts = { kind: 'house' | 'unit'; bedrooms: number; has: string[]; lat?: number | null; lng?: number | null; nightlyRate?: number | null; nightsBooked?: number | null };
+export type Facts = { kind: 'house' | 'unit'; bedrooms?: number | null; band?: string; who?: string; has: string[]; lat?: number | null; lng?: number | null; nightlyRate?: number | null; nightsBooked?: number | null };
 export type Range = { low: number; estimate: number; high: number };
 export type Rate = { amount: number; from: 'yours' } | { amount: number; from: 'neighbourhood'; neighbourhood: string; comparables: number; distanceKm: number };
 /** The shape core/value-cards.js returns (docs/feature-values.md). A card exists only for an amenity with a clear difference. */
 export type ValueCard = { key: string; label: string; phrase: string; clear: true; share: Range; percent: Range; perNight: Range | null; perYear: Range | null; comparedWith: { with: number; without: number } };
 export type ValueResult = {
-  ok: true; kind: 'house' | 'unit'; bedrooms: number; band: string; rate: Rate | null; nights: number | null;
+  ok: true; kind: 'house' | 'unit'; bedrooms: number | null; band: string; who?: string; rate: Rate | null; nights: number | null;
   cards: ValueCard[]; notClear: Array<{ key: string; label: string; name: string }>;
   source: Record<string, string>;
 } | { ok: false; reason: string };
@@ -36,17 +36,44 @@ export type Proposal = {
   id: string; kind: ProposalKind; title: string; why: string; needsApproval: true;
   target: { propertyId?: string; spaceId?: string; site?: string };
   /** Only on add_amenity, and only ever copied from a tool result. `perNight` is null without a rate; `perYear` is null without the host's own booked nights. */
-  numbers?: { label: string; phrase: string; percent: Range; perNight: Range | null; perYear: Range | null; comparedWith: { with: number; without: number }; rate: Rate | null; nights: number | null; kind: 'house' | 'unit'; bedrooms: number; band: string; source: Record<string, string> };
+  numbers?: { label: string; phrase: string; percent: Range; perNight: Range | null; perYear: Range | null; comparedWith: { with: number; without: number }; rate: Rate | null; nights: number | null; kind: 'house' | 'unit'; bedrooms: number | null; band: string; who: string; share: Range; source: Record<string, string> };
 };
 
-export type Validated = { ok: true; focus: string } | { ok: false; message: string };
+export type Validated = { ok: true; focus: string; facts: Record<string, Facts> } | { ok: false; message: string };
 export function validateBody(body: unknown): Validated {
-  if (body == null) return { ok: true, focus: '' };
+  if (body == null) return { ok: true, focus: '', facts: {} };
   if (typeof body !== 'object' || Array.isArray(body)) return { ok: false, message: 'Send a JSON object.' };
   const f = (body as { focus?: unknown }).focus;
-  if (f == null) return { ok: true, focus: '' };
-  if (typeof f !== 'string') return { ok: false, message: 'focus must be text.' };
-  return { ok: true, focus: clean(f, 200) };
+  if (f != null && typeof f !== 'string') return { ok: false, message: 'focus must be text.' };
+  const facts = readFacts((body as { facts?: unknown }).facts);
+  if (!facts) return { ok: false, message: 'facts must be an object of places.' };
+  return { ok: true, focus: f == null ? '' : clean(f, 200), facts };
+}
+
+const BAND_KEYS = ['0-2', '3', '4-8'];
+/**
+ * What the page already knows about the host's own places (kind, bedrooms, where they are, what they have), keyed by place id.
+ * The live database has no table for these yet, so the page sends what the address lookup found. They only ever shape the
+ * proposals shown back to the same signed-in host, and every value is checked here: anything odd is dropped, never trusted.
+ * Returns null only when `facts` is present and is not an object.
+ */
+export function readFacts(raw: unknown): Record<string, Facts> | null {
+  if (raw == null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Record<string, Facts> = {};
+  const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : null);
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>).slice(0, 50)) {
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !v || typeof v !== 'object') continue;
+    const o = v as Record<string, unknown>;
+    if (o.kind !== 'house' && o.kind !== 'unit') continue;
+    const bedrooms = num(o.bedrooms, 0, 20);
+    const band = bedrooms == null && typeof o.band === 'string' && BAND_KEYS.includes(o.band) ? o.band : undefined;
+    if (bedrooms == null && !band) continue;
+    const has = Array.isArray(o.has) ? (AMENITIES as readonly string[]).filter((a) => (o.has as unknown[]).includes(a)) : [];
+    out[id] = { kind: o.kind, ...(bedrooms != null ? { bedrooms: Math.round(bedrooms) } : { band }), ...(typeof o.who === 'string' && clean(o.who, 40) ? { who: clean(o.who, 40) } : {}),
+      has, lat: num(o.lat, -90, 90), lng: num(o.lng, -180, 180) };
+  }
+  return out;
 }
 
 /** Plain text only: no angle brackets (so nothing can close a tag), no control characters, one line, clipped. */
@@ -159,7 +186,7 @@ export async function runTool(name: string, input: unknown, ctx: RunCtx): Promis
     if (!card && r.notClear.some((c) => c.key === i.amenity)) return err('comparable listings show no clear difference in asking rates for this amenity at this size of place; do not propose adding it');
     if (!card) return err('the host already has this, or there is no comparison for it');
     const valueRef = `v${ctx.values.size + 1}`;
-    const numbers = { label: card.label, phrase: card.phrase, percent: card.percent, perNight: card.perNight, perYear: card.perYear, comparedWith: card.comparedWith, rate: r.rate, nights: r.nights, kind: r.kind, bedrooms: r.bedrooms, band: r.band, source: r.source };
+    const numbers = { label: card.label, phrase: card.phrase, percent: card.percent, perNight: card.perNight, perYear: card.perYear, comparedWith: card.comparedWith, rate: r.rate, nights: r.nights, kind: r.kind, bedrooms: r.bedrooms, band: r.band, who: r.who ?? (r.kind === 'house' ? 'Houses' : 'Homes'), share: card.share, source: r.source };
     ctx.values.set(valueRef, { propertyId: ref.id, amenity: card.key, numbers });
     return { content: JSON.stringify({ value_ref: valueRef, amenity: card.label, percent_more_asked_a_night: card.percent, dollars_a_night: card.perNight, dollars_a_year: card.perYear, rate_used: r.rate, compared_with: card.comparedWith, source: r.source,
       note: 'A comparison of listings, not proof that adding it would earn this. It leaves out what the amenity costs. Do not repeat these figures in title or why.' }), isError: false };

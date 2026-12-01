@@ -3,7 +3,8 @@
 // that runs tested code over a data table (_shared/optimizer.ts explains the guard). It acts on nothing: no message is sent, no
 // listing published, nothing bought. The host approves each proposal in the page.
 //
-// POST /functions/v1/optimizer   JSON { focus?: string }   (Authorization: Bearer <host's login token>)
+// POST /functions/v1/optimizer   JSON { focus?: string, facts?: { <place id>: { kind, bedrooms | band, lat, lng, has } } }   (Authorization: Bearer <host's login token>)
+//   facts: what the page knows about the host's own places from the address lookup (checked in readFacts; see _shared/optimizer.ts)
 // Answers 200 { proposals: [...], summary, model, usage, steps }
 //   400 bad body · 401 not signed in · 405 not POST · 429 hourly limit · 502 upstream failed · 503 { error: 'optimizer_not_configured' }
 //
@@ -79,7 +80,8 @@ export async function handle(req: Request, deps: OptimizerDeps): Promise<Respons
   let data: HostData;
   try { data = await deps.load(auth); } catch { return done(502, { error: UNAVAILABLE }, { stage: 'load' }); }
   const { text: contextText, refs } = buildContext(data);
-  const ctx: RunCtx = { refs, facts: (propertyId) => deps.facts(auth, propertyId), valueCards: (s) => deps.valueCards(s), values: new Map(), proposals: [] };
+  // What the page sent about a place is used first; the database is asked only for a place the page said nothing about.
+  const ctx: RunCtx = { refs, facts: async (propertyId) => parsed.facts[propertyId] ?? deps.facts(auth, propertyId), valueCards: (s) => deps.valueCards(s), values: new Map(), proposals: [] };
 
   const model = deps.model || DEFAULT_MODEL;
   const rest: Message[] = [];
@@ -138,10 +140,12 @@ export function productionDeps(): OptimizerDeps {
     return createClient(D.env.get('SUPABASE_URL')!, D.env.get('SUPABASE_ANON_KEY')!, { auth: { persistSession: false }, global: { headers: { Authorization: auth } } });
   };
   const limit = Number(D.env.get('OPTIMIZER_HOURLY_LIMIT'));
-  // BUNDLING CHECK BEFORE DEPLOY: core/ lives outside supabase/functions/ (same situation as the property-profile function).
-  // If `supabase functions deploy` does not bundle it, copy core/value-cards.js and core/data/feature-values-la.js into
-  // supabase/functions/_shared/core/ and change the two paths below.
-  const values = () => Promise.all([import('../../../../core/value-cards.js'), import('../../../../core/data/feature-values-la.js')]);
+  // The comparison code and its table are the site's own files under core/. These two imports are written as plain relative
+  // paths so that whatever packs this function for deployment includes them (docs/optimizer.md says how it is deployed).
+  // If they cannot be loaded, the amenity tool fails and nothing is invented.
+  // deno-lint-ignore no-explicit-any
+  let loaded: Promise<any[]> | null = null;
+  const values = () => (loaded ??= Promise.all([import('../../../../core/value-cards.js'), import('../../../../core/data/feature-values-la.js')]).catch((e) => { loaded = null; throw e; }));
   return {
     now: () => new Date(),
     apiKey: D.env.get('ANTHROPIC_API_KEY') || undefined,

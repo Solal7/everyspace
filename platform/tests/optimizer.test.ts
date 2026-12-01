@@ -234,3 +234,32 @@ test('logs hold counts and codes, never titles, reasons or the key', async () =>
   assert.ok(!/SECRET|sk-ant|Hillside/.test(all));
   assert.deepEqual(logs[0], { fn: 'optimizer', status: 200, upstream: 200, steps: 2, proposals: 1, input_tokens: 1000, output_tokens: 120 });
 });
+
+test('facts the page sends about a place are checked and used before the database is asked', async () => {
+  const asked: string[] = [];
+  const { d, bodies } = setup([
+    reply([tool('t1', 'value_of_amenity', { place: 'P1', amenity: 'hot_tub' })]),
+    reply([tool('t2', 'propose_action', { kind: 'add_amenity', title: 'Consider a hot tub', why: 'Comparable small homes with one ask more a night.', place: 'P1', value_ref: 'v1' })]),
+    reply([{ type: 'text', text: 'ok' }], 'end_turn'),
+  ], { facts: async (_auth, id) => { asked.push(id); return null; } });
+  // a guest house: no bedroom count, so the small-home band stands in for it
+  const out = await (await fn.handle(post({ facts: { [REAL_PLACE]: { kind: 'house', band: '0-2', who: 'Small homes', lat: 34.0, lng: -118.4, has: ['private_pool', 'helipad'] } } }), d)).json();
+  assert.deepEqual(asked, [], 'the database was not asked');
+  assert.equal(out.proposals.length, 1);
+  const n = out.proposals[0].numbers;
+  assert.deepEqual([n.band, n.bedrooms, n.who, n.perNight, n.rate], ['0-2', null, 'Small homes', null, null], 'a band gives percentages only');
+  assert.ok(n.percent.estimate > 0 && n.share.low > 0);
+  assert.match(lastToolResults(bodies[1])[0].content, /percent_more_asked_a_night/);
+});
+
+test('readFacts drops anything odd instead of trusting it', () => {
+  const id = REAL_PLACE;
+  assert.deepEqual(O.readFacts(undefined), {});
+  assert.equal(O.readFacts('x'), null); assert.equal(O.readFacts([]), null);
+  assert.deepEqual(O.readFacts({ [id]: { kind: 'house', bedrooms: 3.2, lat: 34, lng: -118, has: ['hot_tub', 'moat', 7] } }), { [id]: { kind: 'house', bedrooms: 3, has: ['hot_tub'], lat: 34, lng: -118 } });
+  assert.deepEqual(O.readFacts({ [id]: { kind: 'unit', bedrooms: null, band: '0-2', who: '<b>Small</b> homes', lat: 999, lng: 'x' } }), { [id]: { kind: 'unit', band: '0-2', who: 'bSmall/b homes', has: [], lat: null, lng: null } });
+  for (const bad of [{ kind: 'castle', bedrooms: 3 }, { kind: 'house' }, { kind: 'house', bedrooms: -1 }, { kind: 'house', band: 'huge' }, null, 'x']) assert.deepEqual(O.readFacts({ [id]: bad }), {}, JSON.stringify(bad));
+  assert.deepEqual(O.readFacts({ 'not-an-id': { kind: 'house', bedrooms: 3 } }), {});
+  assert.equal((O.validateBody({ facts: 5 }) as { ok: false; message: string }).message, 'facts must be an object of places.');
+  assert.deepEqual(O.validateBody({ focus: 'pool' }), { ok: true, focus: 'pool', facts: {} });
+});
