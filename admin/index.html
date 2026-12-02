@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Everyspace</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:,">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<link rel="stylesheet" href="../ui.css">
+<link rel="stylesheet" href="./admin.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 11h7v9m0-9 4-3 5 4"/></svg></span>Everyspace</a>
+  <span id="demoBadge" class="badge badge-demo" hidden>Demo data</span>
+</header>
+<main id="main" tabindex="-1">
+  <div id="status" class="sr-only" role="status" aria-live="polite"></div>
+  <div id="app" aria-busy="true">
+    <div class="skel-block" aria-hidden="true"><div class="skel skel-title"></div><div class="skel-row"><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div><div class="skel skel-chart"></div></div>
+  </div>
+</main>
+<script type="module" src="./admin.js"></script>
+</body>
+</html>
