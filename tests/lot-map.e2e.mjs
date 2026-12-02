@@ -1244,9 +1244,9 @@ const rowProblems = (page) => page.evaluate(() => {
     for (const el of row.querySelectorAll('.flabel, label, .unit, .approx, .edited, button, .fact-hint')) {
       const r = el.getBoundingClientRect(); const text = (el.textContent || '').trim();
       if (!r.width || !r.height || !text) continue;
-      const cs = getComputedStyle(el), fs = parseFloat(cs.fontSize), lh = cs.lineHeight === 'normal' ? fs * 1.25 : parseFloat(cs.lineHeight);
+      const cs = getComputedStyle(el), fs = parseFloat(cs.fontSize), lh = cs.lineHeight === 'normal' ? fs * 1.25 : parseFloat(cs.lineHeight), minH = parseFloat(cs.minHeight) || 0; // a 44 px control is taller than two lines of text by design
       const longPhrase = /\s/.test(text) && text.length * fs * 0.5 > rr.width;
-      if (r.height > 2 * lh + 1 && !longPhrase) out.push(`${row.dataset.key}: "${text.slice(0, 30)}" is ${Math.round(r.height)}px tall (a line is ${Math.round(lh)}px)`);
+      if (r.height > Math.max(2 * lh + 1, minH) && !longPhrase) out.push(`${row.dataset.key}: "${text.slice(0, 30)}" is ${Math.round(r.height)}px tall (a line is ${Math.round(lh)}px)`);
       if (r.width < fs * 1.6 && text.length >= 3 && !el.classList.contains('approx')) out.push(`${row.dataset.key}: "${text}" is only ${Math.round(r.width)}px wide`);
     }
     const ctl = [...row.querySelectorAll('input, select, button, .unit, .approx, .edited')].map((e) => ({ e, r: e.getBoundingClientRect() })).filter((x) => x.r.width > 0 && x.r.height > 0);

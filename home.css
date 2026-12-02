@@ -160,7 +160,7 @@
 
 .home-estimate-note h2 { font-size: 1.5rem; letter-spacing: -.035em; }
 .home-estimate-note p { max-width: 65ch; margin-top: .4375rem; color: var(--ink-2); }
-.home-estimate-note a { display: inline-block; margin-top: .875rem; font-weight: 700; text-underline-offset: .2em; }
+.home-estimate-note a { display: inline-flex; align-items: center; min-height: 2.75rem; margin-top: .5rem; font-weight: 700; text-underline-offset: .2em; }
 
 .home footer { padding-block: 1.5rem 1.875rem; }
 
