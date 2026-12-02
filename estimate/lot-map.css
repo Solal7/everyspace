@@ -8,7 +8,7 @@
 .lm-title { font-size: 1.125rem; }
 .lm-sub { margin-top: 2px; }
 .lm-stage { margin-top: 10px; text-align: center; }
-.lm-frame { position: relative; display: block; margin: 0 auto; max-width: 100%; background: var(--lm-bg); border-radius: .75rem; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; border: 1px solid var(--line); }
+.lm-frame { position: relative; display: block; margin: 0 auto; max-width: 100%; background: var(--lm-bg); border-radius: var(--map-radius, 1rem); overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; border: 1px solid var(--line); }
 .lm-img, .lm-canvas, .lm-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
 .lm-img { object-fit: fill; image-rendering: auto; }
 .lm-canvas { pointer-events: none; }

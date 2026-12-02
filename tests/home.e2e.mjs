@@ -161,6 +161,11 @@ await scenario('form semantics: labelled, native GET fallback, required, capped,
 
 await scenario('homepage says where the address goes and promises nothing it does not do', async (page) => {
   await page.goto(`${ORIGIN}/`);
+  assert.match(await page.locator('#privacy-short').innerText(), /^Nothing you enter is saved\. The address you type goes only to public address and map services\.$/);
+  assert.equal(await page.locator('#where-details > summary').innerText(), 'Where your address goes');
+  assert.equal(await page.locator('#privacy-line').isVisible(), false, 'the full list is one click away, closed by default');
+  await page.click('#where-details > summary');
+  assert.equal(await page.locator('#privacy-line').isVisible(), true);
   const t = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
   assert.match(t, /Start typing and pick your address/);
   assert.match(t, /Nothing you enter is saved\. While you type, the text is sent to Los Angeles County's public address service to suggest matches\. Your property is looked up only when you press the button: the address goes to Los Angeles County's public map services, and addresses they cannot find go to OpenStreetMap's public search\./);
@@ -169,9 +174,10 @@ await scenario('homepage says where the address goes and promises nothing it doe
   assert.doesNotMatch(t, /earlier demo/i);
   assert.equal(await page.locator('a[href^="http"]').count(), 0, 'homepage links are local');
   assert.match(t, /surfboards/);
-  assert.match(t, /weekdays could rent by the hour/);
+  assert.match(t, /a pool rented by the hour on weekdays/);
   const earnings = page.getByRole('region', { name: 'What can earn' });
   assert.equal(await earnings.getByRole('listitem').count(), 7);
+  assert.equal(await page.locator('main h2').count(), 3, 'sample result, how it works, what can earn: short sections only');
   assert.equal(await earnings.locator('a, button, [role="button"], [tabindex]').count(), 0, 'earnings labels are static');
 });
 

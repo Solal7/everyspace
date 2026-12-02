@@ -198,7 +198,7 @@ for (const { name, origin, base } of SITES) {
     await page.goto(`${origin}${base}/estimate`);
     assert.equal(pathOf(page), `${base}/estimate/`);
     await page.waitForSelector('#address-form');
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.card')).borderTopLeftRadius), '14px', 'stylesheet applied');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.card')).borderTopLeftRadius), '12px', 'stylesheet applied');
     // /estimate/index.html: relative links still work
     await page.goto(`${origin}${base}/estimate/index.html`);
     await page.waitForSelector('#address-form');

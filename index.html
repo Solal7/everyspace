@@ -54,8 +54,8 @@
 <main class="wrap" id="main">
   <section class="home-hero" aria-labelledby="home-title">
     <div>
-      <h1 id="home-title">What could your property <span>earn?</span></h1>
-      <p class="home-lede">See what’s on your property and explore the ways it could earn.</p>
+      <h1 id="home-title">What could your property earn?</h1>
+      <p class="home-lede">Type your address. You get a range of what your yard, pool, garage or driveway could earn each year.</p>
       <form id="home-form" action="estimate/" method="get">
         <label class="f" for="address">Property address</label>
         <div class="home-address-entry">
@@ -71,26 +71,14 @@
     <img class="home-lot-map" src="./assets/home-lot-map.svg" width="512" height="412" alt="Example lot with a home, front yard, backyard, pool and driveway marked.">
   </section>
 
-  <section class="home-section" aria-labelledby="examples-title">
-    <h2 id="examples-title">What an idea looks like</h2>
-    <p class="home-section-intro">A few ideas you could check with your estimate.</p>
-    <div class="home-ideas">
-      <article class="home-idea">
-        <span class="home-idea-icon"><svg class="home-icon" aria-hidden="true"><use href="#icon-pool"/></svg></span>
-        <h3>A quiet pool</h3>
-        <p>A pool you don’t use on weekdays could rent by the hour.</p>
-      </article>
-      <article class="home-idea">
-        <span class="home-idea-icon"><svg class="home-icon" aria-hidden="true"><use href="#icon-storage"/></svg></span>
-        <h3>Room for surfboards</h3>
-        <p>An empty corner of your garage could store a neighbor’s surfboards by the month.</p>
-      </article>
-      <article class="home-idea">
-        <span class="home-idea-icon"><svg class="home-icon" aria-hidden="true"><use href="#icon-driveway"/></svg></span>
-        <h3>Game-day parking</h3>
-        <p>A driveway near a stadium could be a parking spot on event days.</p>
-      </article>
+  <section class="home-sample" id="sample" aria-labelledby="sample-title" hidden>
+    <div class="home-sample-head">
+      <p class="home-sample-tag">Example, not your property</p>
+      <h2 id="sample-title">What you get back</h2>
+      <p class="home-sample-lead" id="sample-lead"></p>
+      <p class="home-sample-note" id="sample-note"></p>
     </div>
+    <ul class="home-sample-list" id="sample-list" role="list"></ul>
   </section>
 
   <section class="home-section" aria-labelledby="steps-title">
@@ -113,7 +101,7 @@
 
   <section class="home-section home-earnings" aria-labelledby="earnings-title">
     <h2 id="earnings-title">What can earn</h2>
-    <p class="home-section-intro">Works for houses, condos and apartment buildings.</p>
+    <p class="home-section-intro">Houses, condos and apartment buildings. For example, a pool rented by the hour on weekdays, a garage corner that stores a neighbor’s surfboards by the month, or a driveway used for game-day parking.</p>
     <ul class="home-earnings-list" role="list">
       <li><svg class="home-icon" aria-hidden="true"><use href="#icon-driveway"/></svg>Driveway</li>
       <li><svg class="home-icon" aria-hidden="true"><use href="#icon-yard"/></svg>Backyard</li>
@@ -124,17 +112,16 @@
       <li><svg class="home-icon" aria-hidden="true"><use href="#icon-storage"/></svg>Storage</li>
     </ul>
   </section>
-
-  <section class="home-estimate-note" aria-labelledby="estimate-note-title">
-    <h2 id="estimate-note-title">An estimate you can change</h2>
-    <p>Change the numbers to see what fits. This estimate is private and for planning only. Nothing you type here is saved.</p>
-    <a href="host/">Manage your spaces</a>
-  </section>
+  <p class="home-estimate-note">Every number is a planning estimate you can change. Already renting? <a href="host/">Manage your spaces</a></p>
 </main>
 
 <footer>
   <div class="wrap">
-    <p id="privacy-line">Nothing you enter is saved. While you type, the text is sent to Los Angeles County's public address service to suggest matches. Your property is looked up only when you press the button: the address goes to Los Angeles County's public map services, and addresses they cannot find go to OpenStreetMap's public search. For addresses outside Los Angeles County, the text you type is also sent to Photon, an OpenStreetMap address search, to suggest matches.</p>
+    <p id="privacy-short">Nothing you enter is saved. The address you type goes only to public address and map services.</p>
+    <details class="where" id="where-details">
+      <summary>Where your address goes</summary>
+      <p id="privacy-line">Nothing you enter is saved. While you type, the text is sent to Los Angeles County's public address service to suggest matches. Your property is looked up only when you press the button: the address goes to Los Angeles County's public map services, and addresses they cannot find go to OpenStreetMap's public search. For addresses outside Los Angeles County, the text you type is also sent to Photon, an OpenStreetMap address search, to suggest matches.</p>
+    </details>
     <p id="attribution">Property data: Los Angeles County public GIS services. Map data © OpenStreetMap contributors (ODbL). Address suggestions © OpenStreetMap contributors (via Photon).</p>
   </div>
 </footer>
@@ -159,6 +146,42 @@ document.getElementById('home-form').addEventListener('submit', function (e) {
   } catch (err) { /* fall back to the address alone */ }
   try { location.href = to; } catch (err) { e.preventDefault(); }
 });
+</script>
+<script type="module">
+// The sample is computed by the estimator's own code (core/) for an example lot, with the same planning defaults the estimator uses.
+try {
+  const [{ createProfile, setAttribute }, { sourced }, { identifyOpportunities }, { defaultInputs, estimateOpportunity }] = await Promise.all([
+    import('./core/profile.js'), import('./core/provenance.js'), import('./core/opportunities.js'), import('./core/revenue.js')]);
+  const now = new Date().toISOString();
+  let p = createProfile();
+  const lot = { lot_area_sqft: 6500, living_area_sqft: 1400, bedrooms: 3, bathrooms: 2, front_yard_sqft: 1250, back_yard_sqft: 3200, yard_area_sqft: 4450, building_footprint_sqft: 1400, pool_present: true, parking_spaces: 2, garage_present: true, property_type: 'single_family' };
+  for (const [k, v] of Object.entries(lot)) p = setAttribute(p, k, sourced(v, { tag: 'estimated', source: 'Example lot', confidence: 0.5, retrievedAt: now }));
+  const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  const opps = identifyOpportunities(p, { now });
+  const rows = [];
+  for (const id of ['pool', 'backyard', 'garage_storage']) {
+    const o = opps.find((x) => x.id === id);
+    if (!o) continue;
+    const e = estimateOpportunity(o, defaultInputs(o, p));
+    if (!e.available) continue;
+    rows.push({ name: o.label, lo: e.scenarios.conservative.noiCentsPerYear / 100, hi: e.scenarios.optimistic.noiCentsPerYear / 100, conf: e.confidenceLabel });
+  }
+  if (rows.length >= 2) {
+    const list = document.getElementById('sample-list');
+    for (const r of rows) {
+      const li = document.createElement('li');
+      const name = document.createElement('span'); name.className = 'home-sample-name'; name.textContent = r.name;
+      const range = document.createElement('span'); range.className = 'home-sample-range';
+      const b = document.createElement('strong'); b.textContent = `${usd.format(r.lo)} to ${usd.format(r.hi)}`;
+      range.append(b, ' a year');
+      li.append(name, range);
+      list.append(li);
+    }
+    document.getElementById('sample-lead').textContent = 'An example lot of 6,500 sq ft with a 3-bedroom home and a pool.';
+    document.getElementById('sample-note').textContent = `Each range is net income a year after the costs we could count. The prices behind it are planning defaults, not market prices, so we are only ${rows[0].conf === 'low' ? 'a little' : 'fairly'} sure (confidence: ${rows[0].conf}). Enter your own numbers to firm it up.`;
+    document.getElementById('sample').hidden = false;
+  }
+} catch (err) { /* the example is optional */ }
 </script>
 </body>
 </html>
