@@ -1,0 +1,44 @@
+/* Shared colour tokens. Linked before every other stylesheet. shadcn-style names are the source; the older names are aliases. */
+:root {
+  --background: #ece9e1; --card: #faf9f5; --secondary: #e3dfd4;
+  --foreground: #23261f; --foreground-2: #454a3e; --muted-foreground: #5b6250;
+  --border: #cfcabb; --input: #7c8270;
+  --primary: #44592a; --primary-foreground: #faf9f5; --primary-soft: #dfe5cf; --primary-line: #b9c4a0;
+  --action: #e9a919; --action-foreground: #23261f; --action-line: #7a5a00;
+  --ring: #44592a;
+  --ok: #2f6b3a; --ok-soft: #dce8d6; --warn: #855600; --warn-soft: #f3e4bf;
+  --destructive: #a8321f; --bad-soft: #f2d9d2;
+  --shadow: 0 1px 2px rgba(35, 38, 31, .06), 0 4px 16px rgba(35, 38, 31, .05);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --background: #171915; --card: #20231d; --secondary: #2a2e26;
+    --foreground: #eceadf; --foreground-2: #c9c7b8; --muted-foreground: #a3a493;
+    --border: #3a3f34; --input: #7c8270;
+    --primary: #a9c27a; --primary-foreground: #171915; --primary-soft: #2b3520; --primary-line: #4a5a33;
+    --action: #f0b93a; --action-foreground: #1b1d17; --action-line: #f0b93a;
+    --ring: #a9c27a;
+    --ok: #8fcb8a; --ok-soft: #22301f; --warn: #e8be5a; --warn-soft: #33290f;
+    --destructive: #f09a86; --bad-soft: #3a1f18;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --background: #171915; --card: #20231d; --secondary: #2a2e26;
+  --foreground: #eceadf; --foreground-2: #c9c7b8; --muted-foreground: #a3a493;
+  --border: #3a3f34; --input: #7c8270;
+  --primary: #a9c27a; --primary-foreground: #171915; --primary-soft: #2b3520; --primary-line: #4a5a33;
+  --action: #f0b93a; --action-foreground: #1b1d17; --action-line: #f0b93a;
+  --ring: #a9c27a;
+  --ok: #8fcb8a; --ok-soft: #22301f; --warn: #e8be5a; --warn-soft: #33290f;
+  --destructive: #f09a86; --bad-soft: #3a1f18;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3); color-scheme: dark;
+}
+:root {
+  --bg: var(--background); --surface: var(--card); --surface-2: var(--secondary);
+  --ink: var(--foreground); --ink-2: var(--foreground-2); --muted: var(--muted-foreground);
+  --line: var(--border); --accent: var(--primary); --accent-ink: var(--primary-foreground);
+  --accent-soft: var(--primary-soft); --accent-line: var(--primary-line);
+  --bad: var(--destructive);
+}

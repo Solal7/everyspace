@@ -1,29 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 412" width="512" height="412">
   <style>
     :root {
-      --sheet: #e4f5f2;
-      --dots: #a7dfd6;
-      --neighbor: #9dd9d0;
-      --ink: #08776e;
-      --lot: #fcfdfd;
-      --lawn: #e2f4f0;
-      --roof: #b5e2db;
-      --roof-shade: #a7d9d1;
-      --road: #eff3f4;
-      --road-line: #c7d1d5;
+      --sheet: #e3dfd4;
+      --dots: #b9c4a0;
+      --neighbor: #c9d3b2;
+      --ink: #44592a;
+      --lot: #faf9f5;
+      --lawn: #dfe5cf;
+      --roof: #c4cfab;
+      --roof-shade: #b3c096;
+      --road: #ece9e1;
+      --road-line: #b9b4a4;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --sheet: #142b2e;
-        --dots: #285654;
-        --neighbor: #3d716d;
-        --ink: #79ddd0;
-        --lot: #213c3e;
-        --lawn: #193739;
-        --roof: #315e5e;
-        --roof-shade: #275252;
-        --road: #1b2932;
-        --road-line: #50646b;
+        --sheet: #20231d;
+        --dots: #3a4a2a;
+        --neighbor: #4a5a33;
+        --ink: #a9c27a;
+        --lot: #2a2e26;
+        --lawn: #2b3520;
+        --roof: #3d4b2b;
+        --roof-shade: #34402a;
+        --road: #171915;
+        --road-line: #5e6350;
       }
     }
     text { fill: var(--ink); font: 700 14px system-ui, sans-serif; }

@@ -195,9 +195,9 @@ await scenario('happy path: type, scan, ticks, tiles, ideas, links, and the exac
   assert.equal(await summary(page), '1 space will be added');
   await page.getByRole('checkbox', { name: 'Pool by the hour' }).check();
   assert.equal(await summary(page), '2 spaces will be added');
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-key="pool"]')).borderTopColor === 'rgb(15, 118, 110)');
-  assert.equal(await css(page, '[data-key="pool"] .ap-check', 'backgroundColor'), 'rgb(15, 118, 110)');
-  assert.equal(await css(page, '[data-key="garage_storage"]', 'borderTopColor'), 'rgb(226, 232, 236)', 'an unticked card stays plain');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-key="pool"]')).borderTopColor === 'rgb(68, 89, 42)');
+  assert.equal(await css(page, '[data-key="pool"] .ap-check', 'backgroundColor'), 'rgb(68, 89, 42)');
+  assert.equal(await css(page, '[data-key="garage_storage"]', 'borderTopColor'), 'rgb(207, 202, 187)', 'an unticked card stays plain');
 
   // moment 3: paste links
   assert.equal(await page.locator('[data-ap="renting"] h3').innerText(), 'Already renting it somewhere?');
@@ -477,7 +477,7 @@ await scenario('pasted links: told apart by the host name alone, never fetched, 
   assert.equal(new Set(finds.map((f) => decodeURIComponent(f[2].replace(/^.*(?:\/s\/|destination=|ss=)/, '').replace(/\/homes$/, '')))).size, 1, 'all three carry the same address text');
   assert.ok(await page.locator('#mount [data-ap="paste-button"]').isVisible(), 'a button pastes a copied link');
   await page.waitForTimeout(500);
-  assert.deepEqual([...new Set(rec.local.map((u) => u.split('?')[0]))].sort(), ['/host/add-property.css', '/host/add-property.js', PAGE], 'only the page, its script and its styles were requested');
+  assert.deepEqual([...new Set(rec.local.map((u) => u.split('?')[0]))].sort(), ['/host/add-property.css', '/host/add-property.js', PAGE, '/ui.css'], 'only the page, its script and its styles were requested');
   assert.deepEqual(rec.external, [], 'no pasted link was requested');
 });
 
@@ -783,23 +783,23 @@ await scenario('390 px wide: no sideways scroll and 44 px tap targets in every m
 
 await scenario('dark mode: every surface follows the page colours', async (page) => {
   await open(page, 'case=happy');
-  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(11, 16, 22)');
-  assert.equal(await css(page, '#mount input', 'backgroundColor'), 'rgb(18, 26, 35)');
-  assert.equal(await css(page, '[data-ap="scan"]', 'backgroundColor'), 'rgb(45, 212, 191)');
-  assert.equal(await css(page, '[data-ap="scan"]', 'color'), 'rgb(6, 43, 40)');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(23, 25, 21)');
+  assert.equal(await css(page, '#mount input', 'backgroundColor'), 'rgb(32, 35, 29)');
+  assert.equal(await css(page, '[data-ap="scan"]', 'backgroundColor'), 'rgb(240, 185, 58)');
+  assert.equal(await css(page, '[data-ap="scan"]', 'color'), 'rgb(27, 29, 23)');
   await scanFor(page, '12 Oak St, Venice');
   await headingIs(page, "Here's what we found");
   await page.getByRole('checkbox', { name: 'Pool by the hour' }).check();
   await paste(page, [AIRBNB, 'nope']);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-key="pool"]')).borderTopColor === 'rgb(45, 212, 191)');
-  assert.equal(await css(page, '#mount h2', 'color'), 'rgb(238, 243, 246)');
-  assert.equal(await css(page, '[data-ap="fact"]', 'backgroundColor'), 'rgb(24, 34, 45)');
-  assert.equal(await css(page, '[data-ap="fact"] .ap-fact-text', 'color'), 'rgb(238, 243, 246)');
-  assert.equal(await css(page, '[data-key="parking_spot"]', 'backgroundColor'), 'rgb(18, 26, 35)');
-  assert.equal(await css(page, '[data-ap="paste"]', 'backgroundColor'), 'rgb(18, 26, 35)');
-  assert.equal(await css(page, '[data-ap="paste"]', 'color'), 'rgb(238, 243, 246)');
-  assert.equal(await css(page, '[data-ap="link-space"]', 'backgroundColor'), 'rgb(18, 26, 35)');
-  assert.equal(await css(page, '[data-ap="add"]', 'backgroundColor'), 'rgb(45, 212, 191)');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-key="pool"]')).borderTopColor === 'rgb(169, 194, 122)');
+  assert.equal(await css(page, '#mount h2', 'color'), 'rgb(236, 234, 223)');
+  assert.equal(await css(page, '[data-ap="fact"]', 'backgroundColor'), 'rgb(42, 46, 38)');
+  assert.equal(await css(page, '[data-ap="fact"] .ap-fact-text', 'color'), 'rgb(236, 234, 223)');
+  assert.equal(await css(page, '[data-key="parking_spot"]', 'backgroundColor'), 'rgb(32, 35, 29)');
+  assert.equal(await css(page, '[data-ap="paste"]', 'backgroundColor'), 'rgb(32, 35, 29)');
+  assert.equal(await css(page, '[data-ap="paste"]', 'color'), 'rgb(236, 234, 223)');
+  assert.equal(await css(page, '[data-ap="link-space"]', 'backgroundColor'), 'rgb(32, 35, 29)');
+  assert.equal(await css(page, '[data-ap="add"]', 'backgroundColor'), 'rgb(240, 185, 58)');
   // nothing in the panel is left with a light background or dark text
   const stray = await page.locator('#mount *').evaluateAll((els) => els.filter((el) => {
     const s = getComputedStyle(el), rgb = (v) => (v.match(/[\d.]+/g) ?? []).map(Number);
@@ -827,7 +827,7 @@ await scenario('reduced motion: nothing animates and the flow still works', asyn
   await page.getByRole('checkbox', { name: 'Driveway parking' }).check();
   assert.equal(await css(page, '[data-key="parking_spot"]', 'transitionDuration'), '0s');
   assert.equal(await css(page, '[data-key="parking_spot"] .ap-check', 'transitionDuration'), '0s');
-  assert.equal(await css(page, '[data-key="parking_spot"]', 'borderTopColor'), 'rgb(15, 118, 110)', 'the ticked state shows at once');
+  assert.equal(await css(page, '[data-key="parking_spot"]', 'borderTopColor'), 'rgb(68, 89, 42)', 'the ticked state shows at once');
   assert.equal(await css(page, '[data-ap="summary"]', 'animationName'), 'none');
   await paste(page, [AIRBNB]);
   assert.equal(await css(page, '[data-ap="link"]', 'animationName'), 'none');

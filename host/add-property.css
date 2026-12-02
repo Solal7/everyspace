@@ -25,7 +25,7 @@
 }
 .ap-btn:hover { border-color: var(--accent-line); }
 .ap-btn:active { transform: scale(.98); }
-.ap-btn.ap-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.ap-btn.ap-primary { background: var(--action); border-color: var(--action-line); color: var(--action-foreground); font-weight: 700; }
 .ap-btn.ap-primary:hover { filter: brightness(1.06); }
 .ap-btn.ap-quiet { background: transparent; border-color: transparent; color: var(--accent); padding-inline: .625rem; }
 .ap-btn[disabled] { opacity: .6; cursor: progress; transform: none; }

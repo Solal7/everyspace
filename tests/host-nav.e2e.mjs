@@ -221,7 +221,7 @@ try {
     await page.goto(PAGE); await page.waitForSelector('.tabs');
     const tag = `${label}/${scheme}`;
     check(await page.locator('h1', { hasText: 'Hi Test' }).count() === 1, `[${tag}] dashboard renders even though one conflict row has no dates`);
-    if (scheme === 'dark') check(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(11, 16, 22)', `[${tag}] dark theme applies`);
+    if (scheme === 'dark') check(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(23, 25, 21)', `[${tag}] dark theme applies`);
     for (const k of TABS) {
       await goTab(page, k);
       check(await hscroll(page) <= 0, `[${tag}] ${k}: no horizontal scroll`);

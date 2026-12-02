@@ -9,7 +9,6 @@
      ?ai=ok|off|error|unsure|throws|issues   what the fake photo-labelling answers
      &spaces=home|poolhome            which spaces the place has -->
 <style>
-:root { --bg: #f6f8f9; --surface: #fff; --ink: #0f1720; --muted: #5b6773; --line: #e2e8ec; --accent: #0f766e; --ok: #15803d; --warn: #b45309; --bad: #c62828; color-scheme: light; }
 * { box-sizing: border-box; } body { background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; margin: 0; }
 .wrap { width: calc(100% - 32px); max-width: 44rem; margin: 22px auto; } .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
 .btn { min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; display: inline-flex; align-items: center; cursor: pointer; }
@@ -17,6 +16,7 @@
 .chip { display: inline-block; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; font-size: .8rem; } .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); }
 .muted { color: var(--muted); } .tiny { font-size: .8rem; }
 </style>
+<link rel="stylesheet" href="../../ui.css">
 <link rel="stylesheet" href="../../host/setup-guide.css">
 </head>
 <body>

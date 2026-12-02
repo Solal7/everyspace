@@ -261,7 +261,7 @@ try {
       await goTab(page, k);
       const a = await page.evaluate(() => { const all = [...document.querySelectorAll('header [data-act=addlisting]')]; const e = all[0]; const r = e.getBoundingClientRect(); const h = document.querySelector('header.top').getBoundingClientRect(); const cs = getComputedStyle(e);
         return { n: all.length, text: e.innerText.trim(), name: e.getAttribute('aria-label'), w: Math.round(r.width), h: Math.round(r.height), inHeader: r.top >= h.top && r.bottom <= h.bottom + 1 && r.left >= 0 && r.right <= innerWidth, position: cs.position, bg: cs.backgroundColor, icon: Boolean(e.querySelector('svg')) }; });
-      check(a.n === 1 && a.text === 'Add listing' && a.name === 'Add listing' && a.inHeader && a.position !== 'fixed' && a.h >= 44 && a.w >= 44 && a.icon && a.bg === 'rgb(15, 118, 110)', `1280 px ${k}: “Add listing” is in the header, a primary button at least 44 px tall (${JSON.stringify([a.w, a.h, a.text])})`);
+      check(a.n === 1 && a.text === 'Add listing' && a.name === 'Add listing' && a.inHeader && a.position !== 'fixed' && a.h >= 44 && a.w >= 44 && a.icon && a.bg === 'rgb(233, 169, 25)', `1280 px ${k}: “Add listing” is in the header, a primary button at least 44 px tall (${JSON.stringify([a.w, a.h, a.text])})`);
     }
     check(same(await page.locator('.tabs button').evaluateAll((els) => els.map((x) => x.dataset.tab)), TAB_KEYS) && await hscroll(page) <= 0, '1280 px: the five tabs are as they were, and nothing scrolls sideways');
     await goTab(page, 'today'); await shot(page, 'add-button-today');
@@ -571,17 +571,17 @@ try {
     const dark = await open(new Backend(places()), { scheme: 'dark' }); const d = dark.page;
     await d.evaluate(() => { S.justAdded = ['s3']; }); await goTab(d, 'places'); await d.waitForSelector('#wherelist');
     const dk = await d.evaluate(() => { const c = (s, p = 'backgroundColor') => getComputedStyle(document.querySelector(s))[p]; return { add: c('header [data-act=addlisting]'), ink: c('header [data-act=addlisting]', 'color'), where: c('#wherelist'), chip: c('#wherelist .where-sites li'), note: c('#wherelist .note', 'color') }; });
-    check(dk.add === 'rgb(45, 212, 191)' && dk.ink === 'rgb(6, 43, 40)' && dk.where === 'rgb(18, 26, 35)' && dk.chip === 'rgb(18, 26, 35)' && dk.note === 'rgb(154, 168, 181)', `dark: the Add button and the “Where to list it” card use the dark theme (${JSON.stringify(dk)})`);
+    check(dk.add === 'rgb(240, 185, 58)' && dk.ink === 'rgb(27, 29, 23)' && dk.where === 'rgb(32, 35, 29)' && dk.chip === 'rgb(32, 35, 29)' && dk.note === 'rgb(163, 164, 147)', `dark: the Add button and the “Where to list it” card use the dark theme (${JSON.stringify(dk)})`);
     await openEditor(d, 's1');
     const de = await d.evaluate(() => { const c = (s, p = 'backgroundColor') => getComputedStyle(document.querySelector(s))[p]; return { dialog: c('dialog'), ink: c('dialog h2', 'color'), field: c('dialog [name=headline]'), paste: c('dialog .pastebox'), line: c('dialog .epart', 'borderTopColor') }; });
-    check(de.dialog === 'rgb(18, 26, 35)' && de.ink === 'rgb(238, 243, 246)' && de.field === 'rgb(18, 26, 35)' && de.paste === 'rgb(24, 34, 45)' && de.line === 'rgb(36, 50, 65)', `dark: the editor uses the dark surfaces and inks (${JSON.stringify(de)})`);
+    check(de.dialog === 'rgb(32, 35, 29)' && de.ink === 'rgb(236, 234, 223)' && de.field === 'rgb(32, 35, 29)' && de.paste === 'rgb(42, 46, 38)' && de.line === 'rgb(58, 63, 52)', `dark: the editor uses the dark surfaces and inks (${JSON.stringify(de)})`);
     await d.keyboard.press('Escape'); await closed(d);
     await d.click('header [data-act=addlisting]'); await d.waitForSelector('dialog[open] .choice');
-    check(await d.evaluate(() => getComputedStyle(document.querySelector('dialog .choice')).backgroundColor) === 'rgb(18, 26, 35)' && await d.evaluate(() => getComputedStyle(document.querySelector('dialog .choice b')).color) === 'rgb(238, 243, 246)', 'dark: the chooser too');
+    check(await d.evaluate(() => getComputedStyle(document.querySelector('dialog .choice')).backgroundColor) === 'rgb(32, 35, 29)' && await d.evaluate(() => getComputedStyle(document.querySelector('dialog .choice b')).color) === 'rgb(236, 234, 223)', 'dark: the chooser too');
     await dark.context.close();
     const dph = await open(new Backend(places()), { viewport: { width: 390, height: 844 }, scheme: 'dark', reducedMotion: 'reduce' });
     const pb = await dph.page.evaluate(() => { const e = document.querySelector('header [data-act=addlisting]'); const i = getComputedStyle(e.querySelector('i')); const cs = getComputedStyle(e); return { circle: i.backgroundColor, plus: i.color, label: cs.color, bg: cs.backgroundColor, anim: cs.animationName, move: cs.transitionDuration, ianim: i.animationName, imove: i.transitionDuration }; });
-    check(pb.circle === 'rgb(45, 212, 191)' && pb.plus === 'rgb(6, 43, 40)' && pb.label === 'rgb(45, 212, 191)' && pb.bg === 'rgba(0, 0, 0, 0)', `dark, 390 px: the raised button is the Everyspace colour on the dark bar (${JSON.stringify([pb.circle, pb.label])})`);
+    check(pb.circle === 'rgb(169, 194, 122)' && pb.plus === 'rgb(23, 25, 21)' && pb.label === 'rgb(169, 194, 122)' && pb.bg === 'rgba(0, 0, 0, 0)', `dark, 390 px: the raised button is the Everyspace colour on the dark bar (${JSON.stringify([pb.circle, pb.label])})`);
     check(pb.anim === 'none' && pb.ianim === 'none' && pb.move === '0s' && pb.imove === '0s', 'with reduced motion (as without) the new button does not move or fade');
     await dph.context.close();
   }

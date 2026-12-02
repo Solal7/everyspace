@@ -201,7 +201,7 @@ await scenario('390 px wide: the full-width form and privacy note come before th
 await scenario('dark mode follows the colour scheme', async (page) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(`${ORIGIN}/`);
-  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(11, 16, 22)');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(23, 25, 21)');
 });
 
 await scenario('old everyspace.html redirects to the demo', async (page) => {

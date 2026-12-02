@@ -311,7 +311,7 @@ try {
       return { block: one('.mbar.k'), hold: one('.mbar.h'), holds: document.querySelectorAll('#month .mbar.h').length, x: [...document.querySelectorAll('#month .md.x')].map((d) => d.dataset.day), xStyle: getComputedStyle(document.querySelector('#month .md.x')).outlineColor }; });
     check(kinds.block.from === '2026-06-25' && kinds.block.to === '2026-06-26' && kinds.block.text === 'Closed' && /^repeating-linear-gradient/.test(kinds.block.image) && kinds.block.outline === 'none', `dates the host closed are hatched and say Closed (${JSON.stringify(kinds.block)})`);
     check(kinds.hold.from === '2026-06-27' && kinds.hold.text === 'Request held' && kinds.hold.outline === 'dashed' && kinds.hold.image === 'none' && kinds.holds === 2, `held dates are dashed, say Request held, and cannot be mistaken for closed ones (${JSON.stringify(kinds.hold)})`);
-    check(same(kinds.x, ['2026-06-21', '2026-06-22']) && kinds.xStyle === 'rgb(198, 40, 40)', `the two days booked twice are outlined in the error colour (${JSON.stringify(kinds.x)})`);
+    check(same(kinds.x, ['2026-06-21', '2026-06-22']) && kinds.xStyle === 'rgb(168, 50, 31)', `the two days booked twice are outlined in the error colour (${JSON.stringify(kinds.x)})`);
     check(await page.locator('#month .md').evaluateAll((els) => els.every((e) => !e.matches('button, a, [tabindex], [data-act]') && getComputedStyle(e).cursor === 'auto')), 'days are not clickable');
     await shot(page, 'calendar-1280');
     // the strip is still there, under its own heading
@@ -361,9 +361,9 @@ try {
         pad: parseFloat(getComputedStyle(document.querySelector('main')).paddingBottom) }; });
     check(bar.position === 'fixed' && bar.left === 0 && bar.right === bar.vw && Math.abs(bar.bottom - bar.vh) < 1 && bar.belowHeader, `390 px: the tabs are a bar fixed along the bottom, out of the header (${JSON.stringify({ bottom: bar.bottom, vh: bar.vh, header: bar.headerHeight })})`);
     check(bar.btn.length === 5 && bar.btn.every((x) => x.h >= 44 && x.w >= 44 && x.icon && x.above) && same(bar.btn.map((x) => x.label), ['Today', 'Calendar', 'Listings', 'Requests', 'Earnings']), `each of its five buttons is at least 44 px with a drawn icon above its label (${JSON.stringify(bar.btn.map((x) => [x.w, x.h]))})`);
-    check(bar.current === 'today' && bar.curColor !== bar.otherColor && bar.curPill !== bar.otherPill && bar.curColor === 'rgb(15, 118, 110)', `the current tab is marked in the Everyspace colour (${bar.curColor})`);
+    check(bar.current === 'today' && bar.curColor !== bar.otherColor && bar.curPill !== bar.otherPill && bar.curColor === 'rgb(68, 89, 42)', `the current tab is marked in the Everyspace colour (${bar.curColor})`);
     check(bar.pad >= bar.height + 16 && parseFloat(bar.safe) >= 4, `the page leaves room under its last line for the bar (${bar.pad} px for a ${Math.round(bar.height)} px bar)`);
-    check(await p.evaluate(() => /viewport-fit=cover/.test(document.querySelector('meta[name=viewport]').content)) && await p.evaluate(() => [...document.styleSheets[0].cssRules].some((r) => r.cssText.includes('.tabs') && r.cssText.includes('safe-area-inset-bottom'))), "the bar's bottom padding follows the phone's safe area");
+    check(await p.evaluate(() => /viewport-fit=cover/.test(document.querySelector('meta[name=viewport]').content)) && await p.evaluate(() => [...document.styleSheets].flatMap((sh) => [...sh.cssRules]).some((r) => r.cssText.includes('.tabs') && r.cssText.includes('safe-area-inset-bottom'))), "the bar's bottom padding follows the phone's safe area");
     for (const k of TAB_KEYS) {
       await goTab(p, k);
       const hidden = await p.evaluate(() => { scrollTo(0, document.documentElement.scrollHeight); const top = document.querySelector('.tabs').getBoundingClientRect().top; const last = [...document.querySelectorAll('main .wrap > *')].filter((e) => e.getBoundingClientRect().height > 0).pop().getBoundingClientRect(); return Math.round(last.bottom - top); });
@@ -397,16 +397,16 @@ try {
     await small.context.close();
     const dark = await open(new Backend(fixture()), { scheme: 'dark' }); const d = dark.page;
     const dk = await d.evaluate(() => { const c = (s, p = 'backgroundColor') => getComputedStyle(document.querySelector(s))[p]; return { body: c('body'), card: c('.rcard'), ink: c('.rcard .rtitle', 'color'), chip: c('.fchip[aria-pressed=true]', 'color') }; });
-    check(dk.body === 'rgb(11, 16, 22)' && dk.card === 'rgb(18, 26, 35)' && dk.ink === 'rgb(238, 243, 246)' && dk.chip === 'rgb(45, 212, 191)', `dark: the reservation cards and chips use the dark surfaces and inks (${JSON.stringify(dk)})`);
+    check(dk.body === 'rgb(23, 25, 21)' && dk.card === 'rgb(32, 35, 29)' && dk.ink === 'rgb(236, 234, 223)' && dk.chip === 'rgb(169, 194, 122)', `dark: the reservation cards and chips use the dark surfaces and inks (${JSON.stringify(dk)})`);
     await shot(d, 'today-1280-dark');
     await goTab(d, 'calendar');
     const dc = await d.evaluate(() => { const c = (s, p = 'backgroundColor') => getComputedStyle(document.querySelector(s))[p]; return { grid: c('.mcal'), today: c('.mcal .md.t .n'), x: c('.mcal .md.x', 'outlineColor'), num: c('.mcal .md:not(.t):not(.past) .n', 'color') }; });
-    check(dc.grid === 'rgb(18, 26, 35)' && dc.today === 'rgb(45, 212, 191)' && dc.x === 'rgb(248, 113, 113)' && dc.num === 'rgb(195, 206, 215)', `dark: the month grid follows the dark theme (${JSON.stringify(dc)})`);
+    check(dc.grid === 'rgb(32, 35, 29)' && dc.today === 'rgb(169, 194, 122)' && dc.x === 'rgb(240, 154, 134)' && dc.num === 'rgb(201, 199, 184)', `dark: the month grid follows the dark theme (${JSON.stringify(dc)})`);
     await shot(d, 'calendar-1280-dark');
-    await goTab(d, 'places'); check(await d.evaluate(() => getComputedStyle(document.querySelector('.lcard')).backgroundColor) === 'rgb(18, 26, 35)', 'dark: listing cards use the dark surface'); await shot(d, 'listings-1280-dark');
+    await goTab(d, 'places'); check(await d.evaluate(() => getComputedStyle(document.querySelector('.lcard')).backgroundColor) === 'rgb(32, 35, 29)', 'dark: listing cards use the dark surface'); await shot(d, 'listings-1280-dark');
     await dark.context.close();
     const dph = await open(new Backend(fixture()), { viewport: { width: 390, height: 844 }, scheme: 'dark' });
-    check(await dph.page.evaluate(() => getComputedStyle(document.querySelector('.tabs')).backgroundColor) === 'rgb(18, 26, 35)', 'dark: the bottom bar uses the dark surface'); await shot(dph.page, 'today-390-dark');
+    check(await dph.page.evaluate(() => getComputedStyle(document.querySelector('.tabs')).backgroundColor) === 'rgb(32, 35, 29)', 'dark: the bottom bar uses the dark surface'); await shot(dph.page, 'today-390-dark');
     await dph.context.close();
   }
 

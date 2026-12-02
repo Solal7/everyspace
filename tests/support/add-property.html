@@ -14,18 +14,7 @@
      &cancel=0    no onCancel dep -->
 <style>
 :root {
-  --bg: #f6f8f9; --surface: #ffffff; --surface-2: #f1f5f6; --ink: #0f1720; --ink-2: #3a4652; --muted: #5b6773;
-  --line: #e2e8ec; --accent: #0f766e; --accent-ink: #ffffff; --accent-soft: #e6f6f3; --accent-line: #b9e6df;
-  --ok: #15803d; --warn: #b45309; --bad: #c62828;
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0b1016; --surface: #121a23; --surface-2: #18222d; --ink: #eef3f6; --ink-2: #c3ced7; --muted: #9aa8b5;
-    --line: #243241; --accent: #2dd4bf; --accent-ink: #062b28; --accent-soft: rgba(45, 212, 191, .12); --accent-line: rgba(45, 212, 191, .3);
-    --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; color-scheme: dark;
-  }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
@@ -33,6 +22,7 @@ body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font); -we
 .wrap { width: calc(100% - clamp(32px, 7vw, 80px)); max-width: 44rem; margin: 22px auto 60px; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: .875rem; padding: clamp(14px, 2.2vw, 18px); }
 </style>
+<link rel="stylesheet" href="../../ui.css">
 <link rel="stylesheet" href="../../host/add-property.css">
 </head>
 <body>

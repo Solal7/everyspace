@@ -551,7 +551,7 @@ await scenario('mobile 390px: no horizontal scroll at any stage; screenshot', as
 await scenario('dark mode renders (colour scheme follows the console)', async (page, rec) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await happy(page, rec);
-  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(11, 16, 22)');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(23, 25, 21)');
   await page.locator('section#property').screenshot({ path: `${SHOTS}/older-path-dark-desktop.png` });
 });
 
