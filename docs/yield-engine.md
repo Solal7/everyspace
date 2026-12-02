@@ -14,3 +14,8 @@ What it does: one adapter per target platform (Swimply, Peerspace, SpotHero, Nei
 - Mocked or stubbed: nothing is sent anywhere. No adapter does I/O. The host always publishes themselves.
 - Needs a partnership for any real API: Airbnb, Vrbo and Booking.com list APIs are partner-only per `channel-capabilities.js`; for the others no public listing API is confirmed.
 - A planning-default price is never put in a draft; only the owner's own price is.
+
+## Specialty insurance referral card (`core/insurance.js`, `core/data/insurance-referrals.js`)
+What it does: `insuranceCard({category, unit, channel})` returns `{title, body, points[], links[], disclaimer}`. Three kinds of use (guest stays, day use, parking and storage) plus a general one. Information only: no insurer is named, no price, no "you are covered", no partner or "best" wording. The disclaimer says it is general information, not insurance advice, and that Everyspace receives nothing from these sites.
+- Links are general pages, all `verified: false, checkedOn: null`: a person must open and check each one before launch. Platform help pages for Airbnb (`/help`), Vrbo (`help.vrbo.com`), Booking.com (root), Peerspace and Neighbor (roots), Swimply and SpotHero (host pages already in the repo), plus the roots of `content.naic.org` and `www.iii.org`. The exact NAIC home-sharing page was not known with confidence, so the root is used.
+- Mocked: nothing. Needs a key or partnership: none, and none is intended (no referral relationship).
