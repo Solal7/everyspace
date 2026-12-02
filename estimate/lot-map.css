@@ -109,11 +109,11 @@
 .lm-img { max-width: none; }
 /* phone: a compact pinned strip, bigger on request and while an area is edited */
 .lm-compact { padding: 6px 8px; margin: 0; border-radius: 10px; }
-.lm-compact .lm-sub, .lm-compact .lm-actions, .lm-compact .lm-legend, .lm-compact .lm-tip, .lm-compact .lm-note, .lm-compact .lm-pick, .lm-compact .lm-editbar, .lm-compact .lm-credit { display: none; } /* the credit (14 px, three lines on a phone) shows in the bigger view */
+.lm-compact .lm-sub, .lm-compact .lm-actions, .lm-compact .lm-legend, .lm-compact .lm-tip, .lm-compact .lm-note, .lm-compact .lm-pick, .lm-compact .lm-editbar { display: none; } /* the credit (14 px, three lines on a phone) shows in the bigger view */
 .lm-compact .lm-title { font-size: 14px; }
 .lm-compact .lm-head { align-items: center; flex-wrap: nowrap; }
 .lm-compact .lm-stage { margin-top: 6px; }
-.lm-compact .lm-credit { margin-top: 4px; font-size: 14px; line-height: 1.3; }
+.lm-compact .lm-credit { margin-top: 3px; font-size: 12px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* the source stays visible on the strip, on one line; the full sentence shows in the bigger view */
 .lm-compact .btn.sm { min-height: 44px; padding: 3px 12px; }
 .lm-phone.lm-big { max-height: calc(100vh - var(--lm-top, 56px) - 10px); overflow-y: auto; margin: 0; }
 .lm-phone .lm-editbtns .btn, .lm-phone .lm-ctl .btn { min-height: 44px; }

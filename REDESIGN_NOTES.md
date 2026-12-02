@@ -3,7 +3,7 @@
 For Miles, and for any Claude opened on this repo. This file is updated after every item of the redesign.
 Everything here lives on a copy. Nothing in this work touches `milessilverman/everyspace`, the live site, or the production Supabase project.
 
-Last updated: 2026-12-01, evening (PROMPT 1, in progress).
+Last updated: 2026-12-02, early morning (PROMPT 1, in progress).
 
 ## Links
 
@@ -46,7 +46,12 @@ bun test core/tests/
 NODE_PATH="$HOME/.claude/skills/gstack/node_modules" bun tests/run-e2e.mjs
 ```
 
-Baseline on `redesign/p1` before any change (2026-12-01): core tests 746 pass, 0 fail. Browser tests: see "Baseline" under PROMPT 1 below.
+```bash
+bun test api/tests/
+```
+
+Baseline before any change (2026-12-01): core tests 746 pass, 0 fail; all 17 browser test files pass.
+The full browser run takes about 15 minutes, 8 of them in `lot-map.e2e.mjs`.
 
 ## Model settings for AI features inside the app
 
@@ -59,7 +64,7 @@ No model name is hard-coded. Each feature reads its model from an environment va
 | Multi-step recommendations (what to rent, when, at what price) | `EVERYSPACE_MODEL_REASON` | `claude-opus-5-5` |
 | Reserved for a task that clearly needs it (none so far) | `EVERYSPACE_MODEL_MAX` | `claude-fable-5-2` |
 
-Status: planned. None of these features is built yet. The existing edge functions (`assistant`, `optimizer`, `photo-tag`) keep their current settings until STEP 4 reaches them.
+Status: built in `api/_lib/models.js` (commit `5c784e0`). No model has been called yet: there is no API key, so every AI feature answers with demo data. The existing Supabase edge functions (`assistant`, `optimizer`, `photo-tag`) are Miles's and keep their own settings.
 
 ---
 
@@ -205,17 +210,51 @@ So the public aerial photo stays the default. Any commercial layer will be opt-i
 
 Original status: not started. The current photo is USDA NAIP at about 60 cm per pixel, public domain. Candidates to verify (licence terms and free tier must be read from the providers' current pages before any is wired): Mapbox Satellite, MapTiler Satellite, Google Map Tiles. Open question for the licence check: the estimator lets the owner trace outlines on the photo and measures them, and some providers restrict deriving data from their imagery. The fallback when no key is set stays NAIP.
 
+### STEP 3 build log
+
+| Item | Commit | What changed | Tests |
+|---|---|---|---|
+| 3c palette | `b329c18` | One `ui.css` with the colour tokens for every page; primary buttons are amber, everything else green and stone; light and dark | 17 of 17 browser files, 746 core |
+| 3b sizes | `33273b0` | Body text 16px, help text 14px minimum, every button, field, toggle and standalone link at least 44px tall | 17 of 17 browser files, 848 core |
+| 3a clarity (home, estimator) | in progress | | |
+| 3a/3f Host Console (tabs in the address, one name per thing, every field editable, in-page confirmations) | in progress | | |
+| 3d components (skeletons, toasts, empty states as shared patterns) | partly: the new panels and the admin page have them; the older screens are next | | |
+| 3e imagery | licence check only, see above | | |
+
+Sizes after `33273b0`, measured with the same script: 0 axe violations and 0 controls under 44px on the home page, the empty estimator and the Host sign-in. Left under 44px on purpose: the question dots (24px wide hit area, so 16 fit on a phone) and bare radio and checkbox glyphs whose whole label row is 44px. Left under 14px on purpose: chips (13px), labels drawn on the aerial photo, and calendar cells.
+
 ## STEP 4: yield and calendar engine
 
-Not started.
+Logic lives in `core/` (pure functions, no network, tested), server calls in `api/`, screens in `host/`. Details in `docs/yield-engine.md`, `docs/yield-gaps.md`, `docs/ai-functions.md`.
+
+| Item | Commits | State |
+|---|---|---|
+| 4.1 Feature values by area | `ec2fdb0`, shown in `c9098aa` | Real for Los Angeles from Inside Airbnb (hot tub, sauna, pool, backyard). Extra bedroom, sofa bed, parking and storage are "not in the data". AirDNA, PriceLabs, Mashvisor and platform partner feeds are declared but switched off: they need a key or a partnership (PROMPT 2). A mock provider exists and labels every row as demo. |
+| 4.2 Calendar import and merge | `730c560` | One calendar per property from all sites' bookings. Importing the iCal links themselves already existed in Miles's backend (`calendar-sync`). |
+| 4.3 Gap detector | `72fdc9d`, screen `c9098aa` | Finds open nights, scores them, suggests a space and a site with a price and a range. Prices are the owner's own or an Everyspace planning default (not market data). |
+| 4.4 Routing and booking adapters | `3796d0e` | One click prepares a listing draft and opens the site. Nothing is published. A common adapter contract is ready for real booking APIs. For Peerspace, Neighbor, Vrbo and Booking.com only the site's home page is linked: no start-a-listing URL has been verified. |
+| 4.5 Photo and description optimizer | `5c784e0`, screen `c9098aa` | Server function and screen built; answers are demo data until an Anthropic key exists. No confirmed title or description length limits exist per site, so a cautious 50 and 500 characters is used and labelled as unknown. |
+| 4.6 Competitor agent | `5c784e0`, screen `c9098aa` | Works only from comparable listings handed to it (Inside Airbnb rows or ones the host pastes). It never fetches a listing site. Demo data until a key exists. |
+| 4.7 Insurance referral | `b99a31e`, shown in `c9098aa` | Information-only card. Every link is marked unverified and points to a root or help-centre page; a person must check them before launch. No partner, no recommendation. |
+| 4.8 Receipts and tax | `58b4c14`, `5c784e0`, screen `d9079be` | Upload, extraction (demo until a key exists), editable rows, totals, yearly CSV, print to PDF, a visible "not tax advice" note. Receipts are kept in the browser only for now. |
+
+Known weak points to fix: the default booking volume makes a $60-an-hour pool show only about $16 to $45 for a day; the scoring counts Sunday as a weekday night while the label says Monday to Thursday; the new panels are not yet mounted in the Host Console (in progress).
 
 ## STEP 5: admin page
 
-Not started.
+Built in `6cd554e`: `/admin` with headline numbers, a sign-ups chart, a searchable and sortable accounts table, account detail, CSV export, and an audit row per view. Access is checked on the server against `ADMIN_EMAILS` (default `chasques@gmail.com`); everyone else gets the same 404 as an unknown page. Details and what Miles would need to do for production are in `docs/admin.md`.
+
+It runs on a built-in demo dataset (25 `@example.com` accounts) because no staging Supabase project exists yet. The new migration `20261201010000_activity_and_admin_audit.sql` has not been run on any database. Until the app writes `activity_events` on a real project, gaps, drafts, receipts and AI calls read 0 there.
 
 ## What is mocked
 
-Nothing yet.
+| What | Why | Becomes real when |
+|---|---|---|
+| Every AI answer (receipt reading, listing optimizer, competitor advice, gap explanations, recommendations) | no Anthropic key | `ANTHROPIC_API_KEY` is set in Vercel |
+| The admin page's data | no staging Supabase project | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` are set |
+| Licensed rental data providers | need paid keys or partnerships | PROMPT 2 |
+| Receipt storage | kept in the browser | a table and upload bucket on staging |
+| Signed-in screenshots | taken against the test suite's mocked backend | a staging project with a test account |
 
 ## What is blocked or waiting
 
@@ -235,26 +274,28 @@ Browser access note: Solal's standing instruction for this machine is to use the
 
 | # | Item | Where | Status | Proof |
 |---|---|---|---|---|
-| 1 | Feature values by area from rental platforms (compliant data) | STEP 4.1 | not started | |
-| 2 | Contacting platform staff for API keys to do bookings | PROMPT 2 (adapters in STEP 4.4) | planned for PROMPT 2 | |
+| 1 | Feature values by area from rental platforms (compliant data) | STEP 4.1 | done for Los Angeles (Inside Airbnb); other providers switched off until a key or partnership | `ec2fdb0`, `c9098aa` |
+| 2 | Contacting platform staff for API keys to do bookings | PROMPT 2 (adapters in STEP 4.4) | planned for PROMPT 2; adapter contract ready | `3796d0e` |
 | 3 | AI agent recommending what to rent when, and contacting people | PROMPT 2 | planned for PROMPT 2 | |
-| 4 | AI photo and description optimizer across platforms | STEP 4.5 | not started | |
-| 5 | Tax credits and receipt uploads | STEP 4.8 | not started | |
-| 6 | Competitor agent | STEP 4.6 | not started | |
+| 4 | AI photo and description optimizer across platforms | STEP 4.5 | mocked (demo data until an Anthropic key) | `5c784e0`, `c9098aa` |
+| 5 | Tax credits and receipt uploads | STEP 4.8 | done, with extraction mocked until a key | `58b4c14`, `d9079be` |
+| 6 | Competitor agent | STEP 4.6 | mocked (demo data until a key); works from supplied comparables only | `5c784e0` |
 | 7 | Proactive outreach to owners missing profits | PROMPT 2 | planned for PROMPT 2 | |
 | 8 | Outreach to businesses (EV, solar, fleet, city, redevelopment) | PROMPT 2 | planned for PROMPT 2 | |
 | 9 | Personal vehicles and ad space on vehicles | PROMPT 2 | planned for PROMPT 2, switched off | |
-| 10 | Yield and calendar optimizer: gaps, routing, pricing, photo tips, insurance | STEP 4.2 to 4.5, 4.7 | not started | |
-| 11 | Better satellite imagery everywhere | STEP 3e | not started (licence check first) | |
+| 10 | Yield and calendar optimizer: gaps, routing, pricing, photo tips, insurance | STEP 4.2 to 4.5, 4.7 | done as logic and a panel; mounting in the Host Console in progress | `730c560`, `72fdc9d`, `3796d0e`, `b99a31e`, `c9098aa` |
+| 11 | Better satellite imagery everywhere | STEP 3e | blocked: no provider's terms verified to allow owners to trace and measure | see 3e |
 | 12 | Everything editable | STEP 3f | not started | |
 | 13 | Terms-of-service issues logged and routed around | all steps | ongoing | see the log below |
 | 14 | Apollo.io | PROMPT 2 | planned for PROMPT 2 | |
-| 15 | Design, clarity, accessibility, colours, shadcn buttons | STEP 3 | audit, baseline and direction done; build not started | this file, `docs/redesign/before/` |
-| 16 | Admin page | STEP 5 | not started | |
+| 15 | Design, clarity, accessibility, colours, shadcn buttons | STEP 3 | palette and sizes done; clarity and Host Console pass in progress | `b329c18`, `33273b0` |
+| 16 | Admin page | STEP 5 | done on demo data; waits for a staging project | `6cd554e` |
 
 ## Terms-of-service log
 
 | Date | Item | Issue | Route taken |
 |---|---|---|---|
 | 2026-12-01 | Satellite imagery (3e) | Some imagery licences restrict tracing or deriving measurements | Licence check before choosing; NAIP stays the fallback |
+| 2026-12-01 | Rental platform data (4.1, 4.6) | Scraping Airbnb, Vrbo, Booking.com, Swimply, Peerspace or SpotHero is against their terms | Inside Airbnb's open data, the host's own numbers and pasted comparables; partner feeds recorded for PROMPT 2 |
+| 2026-12-01 | Publishing listings (4.4) | No site offers an open posting API | Drafts and a link to the site; the host publishes |
 | 2026-12-01 | Signed-in "before" screenshots | Would need a test account on Miles's production backend | Capture from the local copy with the mocked backend instead |
