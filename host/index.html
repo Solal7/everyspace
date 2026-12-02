@@ -2259,7 +2259,7 @@ document.addEventListener('click', async (e) => {
     const l0 = a === 'delsite' ? S.listings.find((x) => x.id === t.dataset.id) : null;
     const sp0 = a === 'delspace' ? S.spaces.find((x) => x.id === t.dataset.id) : null; const pr0 = a === 'delplace' ? S.properties.find((x) => x.id === t.dataset.id) : null;
     const words = {
-      delsite: { title: `Remove ${siteName(l0?.channel)} from “${spaceTitle(l0?.space_id)}”?`, body: 'Its calendar connection is removed too. You can undo this for a few seconds.', ok: 'Remove site' },
+      delsite: { title: `Remove ${siteName(l0?.channel)} from “${spaceTitle(l0?.space_id)}”?`, body: `Its calendar connection and its Everyspace calendar link are removed too (the link other sites read stops working). Bookings already read from ${siteName(l0?.channel)} stay in your calendar. You can undo this for a few seconds.`, ok: 'Remove site' },
       delspace: { title: `Remove “${sp0?.title ?? 'this space'}”?`, body: "Its sites, calendar links and bookings are removed with it. This can't be undone.", ok: 'Remove space' },
       delplace: { title: `Remove “${pr0?.title ?? 'this property'}”?`, body: "Everything in it is removed: its spaces, sites and bookings. This can't be undone.", ok: 'Remove property' } }[a];
     if (!await ask(words)) return;
@@ -2270,15 +2270,31 @@ document.addEventListener('click', async (e) => {
         const imp = S.imports.find((x) => x.space_id === l0.space_id && x.channel === l0.channel); const feed = S.feeds.find((x) => x.space_id === l0.space_id && x.for_channel === l0.channel);
         again = async () => { // puts back the site, its calendar link and its Everyspace link (same token, so nothing has to be pasted again on the other site)
           await busy(null, async () => {
-            must(await sb.from('channel_listings').insert({ id: l0.id, space_id: l0.space_id, channel: l0.channel, status: l0.status, booking_mode: l0.booking_mode, url: l0.url }));
-            if (imp?.url) must(await sb.from('calendar_imports').insert({ space_id: l0.space_id, channel: l0.channel, url: imp.url }));
-            if (feed?.token) must(await sb.from('calendar_feeds').insert({ space_id: l0.space_id, for_channel: l0.channel, token: feed.token }));
+            // In order: the site, then its calendar link, then the Everyspace link. All of it or none: if a step fails, what was put back is taken away again.
+            const undone = [];
+            try {
+              must(await sb.from('channel_listings').insert({ id: l0.id, space_id: l0.space_id, channel: l0.channel, status: l0.status, booking_mode: l0.booking_mode, url: l0.url }));
+              undone.push(() => sb.from('channel_listings').delete().eq('id', l0.id));
+              if (imp?.url) { must(await sb.from('calendar_imports').insert({ space_id: l0.space_id, channel: l0.channel, url: imp.url })); undone.push(() => sb.from('calendar_imports').delete().eq('space_id', l0.space_id).eq('channel', l0.channel)); }
+              if (feed?.token) must(await sb.from('calendar_feeds').insert({ space_id: l0.space_id, for_channel: l0.channel, token: feed.token }));
+            } catch (e) {
+              for (const undo of undone.reverse()) { try { await undo(); } catch { /* best effort: the reload below shows what is really there */ } }
+              try { await loadAll(); render(); refreshEditorSites(true); } catch { /* the page keeps what it had */ }
+              if (isAuthError(e)) throw e;
+              toast(`${siteName(l0.channel)} was not put back, and nothing of it was kept. Connect it again from “${spaceTitle(l0.space_id)}”.`, true);
+              return;
+            }
             await loadAll(); render(); refreshEditorSites(true); toast('Restored.', false, true);
           });
         };
         must(await sb.from('calendar_imports').delete().eq('space_id', l0.space_id).eq('channel', l0.channel)); must(await sb.from('calendar_feeds').delete().eq('space_id', l0.space_id).eq('for_channel', l0.channel));
       }
-      must(await sb.from(table).delete().eq('id', t.dataset.id));
+      try { must(await sb.from(table).delete().eq('id', t.dataset.id)); }
+      catch (e) { // the calendar links of a site were already taken away: if the site itself stays, put them back as they were
+        if (a === 'delsite' && l0) { const sp = l0.space_id, ch = l0.channel; const imp = S.imports.find((x) => x.space_id === sp && x.channel === ch); const feed = S.feeds.find((x) => x.space_id === sp && x.for_channel === ch);
+          try { if (imp?.url) await sb.from('calendar_imports').insert({ space_id: sp, channel: ch, url: imp.url }); if (feed?.token) await sb.from('calendar_feeds').insert({ space_id: sp, for_channel: ch, token: feed.token }); await loadAll(); render(); } catch { /* reported below */ } }
+        throw e;
+      }
       if (a === 'delplace') saveIdeas(t.dataset.id, null);
       if (a === 'delspace') { try { localStorage.removeItem(draftKey(t.dataset.id)); } catch { /* nothing kept */ } }
       await loadAll(); render(); refreshEditorSites(true); toast('Removed.', false, false, again);

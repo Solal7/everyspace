@@ -278,6 +278,18 @@ await scenario('Print or save as PDF: a clean summary is shown only for print, w
   assert.ok(await page.evaluate(() => getComputedStyle(document.querySelector('[data-rp=print]')).position === 'absolute'));
 });
 
+await scenario('Print total: receipts in other currencies are listed but said to be left out of the total', async (page) => {
+  await open(page, 'seed=mixed');
+  assert.match(await text(page, '[data-rp=total]'), /3 receipts in 2026, \$355\.25 in all\. 2 receipts in other currencies are listed below but not in this total, which counts USD only\./);
+  await page.evaluate(() => document.documentElement.classList.add('rp-printing'));
+  await page.emulateMedia({ media: 'print' });
+  const t = await page.locator('[data-rp=print]').innerText();
+  assert.match(t, /3 receipts, \$355\.25 in all\. 2 receipts in other currencies are listed below but not in this total, which counts USD only\./);
+  assert.match(t, /Paris Plomberie/, 'the list still shows the euro receipts');
+  await open(page, 'seed=some'); await page.evaluate(() => document.documentElement.classList.add('rp-printing'));
+  assert.doesNotMatch(await page.locator('[data-rp=print]').innerText(), /other currencies/, 'nothing is said when nothing is left out');
+});
+
 await scenario('keyboard only: the file input opens the chooser, a row is checked and saved, a receipt is removed', async (page) => {
   await open(page, 'seed=some&store=memory');
   let n = 0;

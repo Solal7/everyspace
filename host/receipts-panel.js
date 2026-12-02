@@ -226,7 +226,7 @@ export function mountReceipts(root, deps = {}) {
       h('div', { class: 'rp-field rp-year' }, h('label', { for: `${id}-year` }, 'Year'), sel),
       t.count
         ? h('div', { class: 'rp-totals' },
-          h('p', { class: 'rp-lead', 'data-rp': 'total' }, `${t.count} ${t.count === 1 ? 'receipt' : 'receipts'} in ${year}, ${moneyText(t.totalCents)} in all.`),
+          h('p', { class: 'rp-lead', 'data-rp': 'total' }, `${t.count} ${t.count === 1 ? 'receipt' : 'receipts'} in ${year}, ${moneyText(t.totalCents)} in all.${leftOut(t)}`),
           table(`${year} by category`, 'Category', t.byCategory.map((c) => [c.label, c.count, moneyText(c.cents)])),
           table(`${year} by property`, 'Property', t.byProperty.map((p) => [nameOf(p.propertyId), p.count, moneyText(p.cents)])),
           t.needsReviewCount ? h('p', { class: 'rp-muted' }, `${t.needsReviewCount} still ${t.needsReviewCount === 1 ? 'needs' : 'need'} a check.`) : null,
@@ -241,11 +241,18 @@ export function mountReceipts(root, deps = {}) {
     empty.hidden = rows.length > 0;
     empty.textContent = items.length ? `No receipts in ${year}. Pick another year to see the rest.` : 'No receipts yet. Add a photo or a PDF, or add one by hand.';
   }
+  // What the total does not include, said in words: the list below shows every receipt of the year, the total counts one currency.
+  function leftOut(t) {
+    const oc = t.excluded?.otherCurrency ?? 0; const na = t.excluded?.noAmount ?? 0; const parts = [];
+    if (oc) parts.push(`${oc} receipt${oc === 1 ? '' : 's'} in other currencies ${oc === 1 ? 'is' : 'are'} listed below but not in this total, which counts ${t.currency ?? 'USD'} only`);
+    if (na) parts.push(`${na} receipt${na === 1 ? ' has' : 's have'} no amount and ${na === 1 ? 'is' : 'are'} not in it`);
+    return parts.length ? ` ${parts.join('. ')}.` : '';
+  }
   function renderPrint() {
     const named = items.map((r) => ({ ...r, propertyId: r.propertyId }));
     const s = exportSummary(named, { year });
     printBox.replaceChildren(
-      h('h1', null, `${s.title}`), h('p', null, `Prepared ${dateText(today)}. ${s.totals.count} receipts, ${moneyText(s.totals.totalCents)} in all.`),
+      h('h1', null, `${s.title}`), h('p', null, `Prepared ${dateText(today)}. ${s.totals.count} receipts, ${moneyText(s.totals.totalCents)} in all.${leftOut(s.totals)}`),
       h('h2', null, 'By category'), h('ul', null, s.totals.byCategory.map((c) => h('li', null, `${c.label}: ${moneyText(c.cents)} (${c.count})`))),
       h('h2', null, 'By property'), h('ul', null, s.totals.byProperty.map((p) => h('li', null, `${nameOf(p.propertyId)}: ${moneyText(p.cents)} (${p.count})`))),
       h('h2', null, 'Receipts'), h('ul', null, sorted().filter((r) => (r.date ?? '').startsWith(`${year}-`)).map((r) => h('li', null, `${dateText(r.date)}, ${r.vendor ?? 'No name'}, ${catLabel(r.category)}, ${nameOf(r.propertyId)}, ${moneyText(r.amountCents, r.currency)}${r.needsReview ? ' (needs a check)' : ''}`))),

@@ -70,6 +70,24 @@ try {
     await page.click('dialog.ask [data-ask=cancel]');
     await context.close();
   }
+  // Undo of a removed site: all of it or none of it
+  {
+    const b = new Backend(populated()); const { context, page } = await open(b); await page.goto(PAGE); await page.waitForSelector('.tabs'); await goTab(page, 'places');
+    const openAll = () => page.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
+    const feed = b.db.calendar_feeds.find((f) => f.id === 'f2'); const imp = b.db.calendar_imports.find((i) => i.space_id === 's1' && i.channel === 'vrbo');
+    await openAll(); await page.click('#space-s1 [data-act=delsite][data-id=l2]'); await page.waitForSelector('dialog.ask[open]');
+    const body = await page.locator('dialog.ask p').innerText();
+    check(/calendar connection/.test(body) && /Everyspace calendar link/.test(body) && /other sites read/.test(body) && /stay in your calendar/.test(body) && /undo this for a few seconds/.test(body), `the confirmation says what is removed and what stays (${body})`);
+    await page.click('dialog.ask [data-ask=ok]'); await page.waitForSelector('.toast [data-toast-undo]');
+    check(!b.db.calendar_feeds.some((f) => f.id === 'f2') && !b.db.calendar_imports.some((i) => i === imp), 'Remove took the site, its calendar link and its Everyspace link');
+    b.fail['POST calendar_feeds'] = { status: 500, message: 'boom' }; // the last step of the undo fails
+    await page.click('.toast [data-toast-undo]'); await page.waitForFunction(() => /was not put back/.test(document.querySelector('.toast')?.textContent ?? ''));
+    const t = await page.locator('.toast').innerText();
+    check(/Vrbo was not put back/.test(t) && /Connect it again/.test(t), `the host is told plainly it was not restored (${t})`);
+    check(!b.db.channel_listings.some((l) => l.id === 'l2') && !b.db.calendar_imports.some((i) => i.space_id === 's1' && i.channel === 'vrbo') && !b.db.calendar_feeds.some((f) => f.space_id === 's1' && f.for_channel === 'vrbo'), 'nothing of it is left half-restored');
+    delete b.fail['POST calendar_feeds']; env.expected(/status of 500/);
+    await context.close();
+  }
   // Today: what needs an answer first
   {
     const { context, page } = await open(new Backend(populated())); await page.goto(PAGE); await page.waitForSelector('[data-yield] .yp h2');

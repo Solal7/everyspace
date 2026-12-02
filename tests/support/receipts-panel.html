@@ -6,7 +6,7 @@
 <title>Receipts panel: test page</title>
 <link rel="icon" href="data:,">
 <!-- For tests/host-receipts.e2e.mjs only. Mounts host/receipts-panel.js with fake data; reading a receipt calls /api/receipt-extract, which the test answers.
-     ?seed=none|some   start with no receipts, or a few saved ones
+     ?seed=none|some|mixed   start with no receipts, a few saved ones, or those plus two in euros
      &store=local|memory   the default localStorage store, or an in-memory store the test can inspect
      &keep=1          do not reset localStorage (to check that receipts survive a reload)
      &api=on|none     none: no api option (reading is not available, add by hand)
@@ -31,11 +31,15 @@ import { mountReceipts, localStore } from '../../host/receipts-panel.js';
 const q = new URLSearchParams(location.search);
 if (q.get('theme')) document.documentElement.setAttribute('data-theme', q.get('theme'));
 const properties = [{ id: 'prop-1', name: 'Maple Street' }, { id: 'prop-2', name: 'Lake Cabin' }];
-const saved = q.get('seed') === 'some' ? [
+const saved = ['some', 'mixed'].includes(q.get('seed')) ? [
   { id: 'a1', date: '2026-03-14', vendor: 'Hardware Hank', description: 'Faucet and washers', amountCents: 8450, currency: 'USD', category: 'repairs_maintenance', tags: ['faucet'], propertyId: 'prop-1', source: 'manual', confidence: 1, needsReview: false, reasons: [] },
   { id: 'a2', date: '2026-05-02', vendor: '=HYPERLINK("http://evil.example","pay")', description: '', amountCents: 12000, currency: 'USD', category: 'cleaning', tags: [], propertyId: 'prop-2', source: 'manual', confidence: 1, needsReview: false, reasons: [] },
   { id: 'a3', date: '2026-07-20', vendor: 'Sunny Linens, Inc.', description: 'Sheets', amountCents: 15075, currency: 'USD', category: 'furnishings_equipment', tags: [], propertyId: 'prop-1', source: 'extracted', confidence: 0.9, needsReview: false, reasons: [], demo: true },
   { id: 'a4', date: '2025-11-30', vendor: 'City Water', description: '', amountCents: 6000, currency: 'USD', category: 'utilities', tags: [], propertyId: 'prop-1', source: 'manual', confidence: 1, needsReview: false, reasons: [] },
+  ...(q.get('seed') === 'mixed' ? [
+    { id: 'e1', date: '2026-04-01', vendor: 'Paris Plomberie', description: '', amountCents: 9000, currency: 'EUR', category: 'repairs_maintenance', tags: [], propertyId: 'prop-1', source: 'manual', confidence: 1, needsReview: false, reasons: [] },
+    { id: 'e2', date: '2026-04-09', vendor: 'Paris Linge', description: '', amountCents: 4000, currency: 'EUR', category: 'cleaning', tags: [], propertyId: 'prop-1', source: 'manual', confidence: 1, needsReview: false, reasons: [] },
+  ] : []),
 ] : [];
 let store;
 if (q.get('store') === 'memory') {
