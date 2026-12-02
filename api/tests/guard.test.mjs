@@ -102,3 +102,24 @@ test('files: media type allow-list and base64', () => {
   assert.match(fileError({ mediaType: 'image/png', data: 'not base64 !!!!!!!!!!!!!!!!!!!!' }), /base64/);
   assert.match(fileError(null), /missing/);
 });
+
+test('CORS: the deployment\'s own origins (Vercel system variables) are allowed on any domain', () => {
+  const env = { VERCEL_URL: 'app-abc123-team.vercel.app', VERCEL_BRANCH_URL: 'app-git-redesign-p1-team.vercel.app', VERCEL_PROJECT_PRODUCTION_URL: 'everyspace.example' };
+  for (const h of Object.values(env)) assert.equal(originAllowed(`https://${h}`, env), true, h);
+  assert.equal(originAllowed('http://app-abc123-team.vercel.app', env), false, 'scheme must be https');
+  assert.equal(originAllowed('https://app-abc123-team.vercel.app.evil.example', env), false);
+  assert.equal(originAllowed('https://evil.example', env), false);
+  assert.equal(originAllowed('https://app-abc123-team.vercel.app', {}), false, 'no variables, no extra origin');
+  assert.equal(originAllowed('https://x.example', { VERCEL_URL: 'https://x.example' }), false, 'a value with a scheme is not a host name and is ignored');
+  assert.equal(originAllowed('https://app-abc123-team.vercel.app', { ...env, ALLOWED_ORIGINS: 'https://a.example' }), true, 'ALLOWED_ORIGINS is an addition');
+  assert.equal(originAllowed('https://a.example', { ...env, ALLOWED_ORIGINS: 'https://a.example' }), true);
+});
+
+test('CORS: x-forwarded-host counts only when it equals one of the deployment\'s own hosts', () => {
+  const env = { VERCEL_URL: 'app-abc123-team.vercel.app' };
+  const req = (h) => ({ headers: { 'x-forwarded-host': h } });
+  assert.equal(originAllowed('https://app-abc123-team.vercel.app', env, req('app-abc123-team.vercel.app')), true);
+  assert.equal(originAllowed('https://evil.example', env, req('evil.example')), false, 'the header alone is never trusted');
+  assert.equal(originAllowed('https://evil.example', {}, req('evil.example')), false);
+  assert.equal(originAllowed('https://evil.example', env, req('app-abc123-team.vercel.app')), false, 'the origin must equal https://<that host>');
+});

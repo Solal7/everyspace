@@ -6,17 +6,35 @@ export const PDF_TYPES = Object.freeze(['application/pdf']);
 export const DEFAULT_ORIGINS = Object.freeze(['https://everyspace-redesign.vercel.app']);
 const LOCAL_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/;
 
-/** @param {Record<string, string|undefined>} env */
-export function allowedOrigins(env) {
-  const list = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
-  return list.length ? { exact: list, local: false } : { exact: [...DEFAULT_ORIGINS], local: true };
+// Vercel system variables (https://vercel.com/docs/environment-variables/system-environment-variables): each is a host name WITHOUT https://.
+export const DEPLOYMENT_HOST_VARS = Object.freeze(['VERCEL_URL', 'VERCEL_BRANCH_URL', 'VERCEL_PROJECT_PRODUCTION_URL']);
+/** The host names of this deployment, from the environment only. @param {Record<string, string|undefined>} env */
+function deploymentHosts(env) {
+  return DEPLOYMENT_HOST_VARS.map((k) => (env[k] ?? '').trim().toLowerCase()).filter((h) => /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(h));
 }
 
-/** @param {string|undefined} origin @param {Record<string, string|undefined>} env */
-export function originAllowed(origin, env) {
+/**
+ * Always allowed: this deployment's own origins (so a same-origin POST works on any domain Vercel serves it from).
+ * ALLOWED_ORIGINS adds more; when it is set the built-in alias and localhost are no longer assumed.
+ * @param {Record<string, string|undefined>} env
+ */
+export function allowedOrigins(env) {
+  const list = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
+  const own = deploymentHosts(env).map((h) => `https://${h}`);
+  return list.length ? { exact: [...list, ...own], local: false } : { exact: [...DEFAULT_ORIGINS, ...own], local: true };
+}
+
+/**
+ * @param {string|undefined} origin @param {Record<string, string|undefined>} env
+ * @param {any} [req] when given, an origin equal to https://<x-forwarded-host> also passes, but ONLY if that host is one of this deployment's own
+ *   hosts from the environment: the header alone is never trusted.
+ */
+export function originAllowed(origin, env, req) {
   if (!origin) return true; // not a browser: sign-in and the mock-only rule still apply
   const a = allowedOrigins(env);
-  return a.exact.includes(origin) || (a.local && LOCAL_ORIGIN.test(origin));
+  if (a.exact.includes(origin) || (a.local && LOCAL_ORIGIN.test(origin))) return true;
+  const fwd = String(header(req, 'x-forwarded-host') ?? '').split(',')[0].trim().toLowerCase();
+  return !!fwd && deploymentHosts(env).includes(fwd) && origin === `https://${fwd}`;
 }
 
 /** @param {any} req @param {string} name */

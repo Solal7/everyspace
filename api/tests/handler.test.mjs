@@ -258,3 +258,11 @@ test('caps: paid calls are rate limited per user, whatever the IP', async () => 
   const codes = []; for (let i = 0; i < 4; i++) codes.push((await run(h, { body: inputs.gap, headers: signed, ip: `10.0.0.${i}` })).statusCode);
   assert.deepEqual(codes, [200, 200, 429, 429]);
 });
+
+test('origin: a same-origin POST from the deployment\'s own domain is accepted; a foreign one is refused', async () => {
+  const env = { VERCEL_URL: 'app-abc123-team.vercel.app' };
+  const h = createHandler('gap-explain', gap, { env, now: NOW });
+  const ok = await run(h, { body: inputs.gap, headers: { origin: 'https://app-abc123-team.vercel.app' } });
+  assert.equal(ok.statusCode, 200); assert.equal(ok.headers['access-control-allow-origin'], 'https://app-abc123-team.vercel.app');
+  assert.equal((await run(h, { body: inputs.gap, headers: { origin: 'https://evil.example', 'x-forwarded-host': 'evil.example' } })).statusCode, 403);
+});

@@ -26,7 +26,8 @@ Envelope: `{ok: true, feature, demo, model, data}`; when `demo` is true it also 
 | `EVERYSPACE_MODEL_REASON` | `claude-opus-5-5` | recommend |
 | `EVERYSPACE_MODEL_MAX` | `claude-fable-5-2` | reserved, unused |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | none | both set: callers must send `Authorization: Bearer <Supabase access token>`; either missing: demo data only |
-| `ALLOWED_ORIGINS` | the Vercel site and localhost | comma-separated exact origins |
+| `ALLOWED_ORIGINS` | the Vercel site and localhost | comma-separated exact origins. When set it replaces that default pair but never removes the deployment's own origins below |
+| `VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_PROJECT_PRODUCTION_URL` | set by Vercel | system variables, host names without `https://` ([Vercel docs](https://vercel.com/docs/environment-variables/system-environment-variables)). `https://` plus each is always an allowed origin, so same-origin calls work on every domain Vercel serves this deployment from. Do not set them yourself |
 | `RATE_LIMIT_PER_MIN` | 20 | per caller IP, per endpoint, per instance; paid calls also per signed-in user |
 | `SUPABASE_SERVICE_ROLE_KEY` | none | server only. Needed to reserve a paid call in the daily caps; without it the paid provider never runs (mock) |
 | `AI_DAILY_CAP_PER_USER` | 30 | paid calls per signed-in user per UTC day |
@@ -40,7 +41,7 @@ With no key, no sign-in config, or a caller that is not signed in where sign-in 
 
 ## Security model
 - **No open proxy.** The paid provider runs only when `ANTHROPIC_API_KEY` is set AND Supabase sign-in is configured AND the bearer token is valid (`GET ${SUPABASE_URL}/auth/v1/user` with the anon key). Otherwise the mock runs, even if a key is set.
-- **CORS** only for `ALLOWED_ORIGINS`; a browser request from another origin gets 403. Requests with no `Origin` (curl, server) still need sign-in for the paid path.
+- **CORS** only for the deployment's own origins (from the Vercel system variables), `ALLOWED_ORIGINS` (or, when unset, the built-in Vercel alias and localhost); a browser request from another origin gets 403. An `x-forwarded-host` header counts only when it equals one of the deployment's own hosts from the environment, never on its own. Requests with no `Origin` (curl, server) still need sign-in for the paid path.
 - **Size and type**: body over 6 MB is refused; files must be base64 with media type jpeg, png, gif, webp (and pdf for receipts). Vercel's own limit is 4.5 MB per request body unless the 20 MiB beta is enabled (see Vercel doc below), so about 3.3 MB of file is the practical ceiling by default: shrink photos in the page first, as the photo labeller does.
 - **Daily caps** on paid calls, shared by all serverless instances: before a paid call the handler calls `public.reserve_ai_call` (table `public.ai_usage`, migration `20261201010000_activity_and_admin_audit.sql`) over PostgREST with the service role key. One atomic step counts the user and the global row. Over a cap, the answer is the mock with HTTP 200, `demo: true`, `capped: true` and `limit: "You have used today's AI help. It resets tomorrow."` (the panels show it). If the key is missing or the database call fails, the paid call is not made (fails closed to the mock). A call counts when reserved, even if the model then fails. Not cost-weighted.
 - **Rate limits** are per instance: per IP before sign-in, and per signed-in user on the paid path. A speed bump; the daily caps are the quota. Still set a spend limit in the Anthropic console.

@@ -26,7 +26,7 @@ export function createHandler(feature, mod, deps = {}) {
     const origin = header(req, 'origin');
     /** @type {Record<string, string>} */ const cors = {};
     if (origin) {
-      if (!originAllowed(origin, env)) return send(res, 403, errorBody('origin_not_allowed'));
+      if (!originAllowed(origin, env, req)) return send(res, 403, errorBody('origin_not_allowed'));
       Object.assign(cors, { 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Methods': 'POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' });
     }
