@@ -78,13 +78,13 @@ Status: built in `api/_lib/models.js` (commit `5c784e0`). No model has been call
 
 ## STEP 2: Vercel preview
 
-Not started (needs the fork). Known issues to handle on the preview:
+Live at https://everyspace-redesign.vercel.app since 2026-12-02. First checks: home, estimator, Host Console sign-in and `/admin` load; the AI functions answer; `/api/admin` answers 404 (no admin list or staging backend set). One open point: OpenStreetMap's Overpass service refused the request from the preview (pool and nearby transit only; nothing else depends on it). Known issues:
 
 | Issue | Plan | Who |
 |---|---|---|
 | `property-profile` edge function only allows `milessilverman.github.io` and `www.milessilverman.com` (`platform/supabase/functions/property-profile/logic.ts:6`) | Add the fixed Vercel domain to the allow-list on this branch; show a clear fallback message on the preview until the backend change is deployed | Miles deploys the function, if he wants it on production. With a staging Supabase project we deploy it ourselves there. |
 | Supabase sign-in emails return to the live site | Use a separate staging Supabase project for the preview, with the Vercel domain in its redirect list | Solal approves the staging project. Otherwise Miles adds the domain in production. |
-| LA County parcel service may only accept the GitHub Pages address | Run one LA address on the preview and on the live site and compare | to do on first deploy |
+| LA County parcel service may only accept the GitHub Pages address | Checked on 2026-12-02 with 200 N Spring St: the preview returns the same parcel (5161005906), lot size (255,412 sq ft), outlines and aerial photo as the live site. The service does accept the Vercel address. | done |
 | Census TIGERweb service | Accepts a Vercel address (checked 2026-12-01) | none |
 
 ## STEP 3: design, clarity, accessibility

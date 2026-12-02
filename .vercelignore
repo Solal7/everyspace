@@ -6,3 +6,6 @@ scripts/
 core/tests/
 # Test files under api/ would otherwise be deployed as functions.
 api/tests/
+# Project notes are for the repository, not the public site.
+REDESIGN_NOTES.md
+README.md
