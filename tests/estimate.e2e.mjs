@@ -145,7 +145,7 @@ async function search(page, address) {
 async function happy(page, rec) {
   await page.goto(URL_PAGE);
   await search(page, VENICE);
-  await page.waitForSelector('#facts');
+  await page.waitForSelector('#facts', { state: 'attached' }); // closed on a phone, so not "visible" there
   await settled(page);
 }
 const settled = (page) => page.waitForFunction(() => document.getElementById('progress').hidden && !document.querySelector('.fact[data-state="loading"]'), null, { timeout: 15000 });
@@ -245,6 +245,8 @@ await scenario('load: no request and no storage before submit; accessible shell;
   assert.ok(rec.mocked.length >= 1 && rec.mocked.every((u) => u.includes('CAMS_Locator/GeocodeServer/suggest') || u.startsWith('https://photon.komoot.io/api/?')), `typing sends only suggest requests: ${rec.mocked.join(' ')}`);
   assert.equal(await text(page, '#address-help'), 'Start typing and pick your address');
   assert.doesNotMatch(await text(page, 'main'), /Los Angeles County's public address service|Nominatim|Overpass/, 'no service names above the footer');
+  assert.equal(await page.locator('#privacy-line').isVisible(), false, 'the full list is one click away');
+  await page.click('#where-details > summary');
   assert.match(await text(page, '#privacy-line'), /Nothing you enter here is saved\. While you type an address, the text is sent to Los Angeles County's public address service/);
   assert.match(await text(page, '#attribution'), /© OpenStreetMap contributors \(ODbL\)/);
   assert.equal(await page.locator('footer a[href="../host/"]').innerText(), 'Already renting? Manage your spaces in the Host Console');
@@ -527,9 +529,10 @@ await scenario('mobile 390px: no horizontal scroll at any stage; screenshot', as
   await fits('candidates');
   await page.fill('#address', VENICE);
   await page.click('#address-submit');
-  await page.waitForSelector('#facts');
+  await page.waitForSelector('#facts', { state: 'attached' });
   await fits('loading');
   await settled(page);
+  await page.click('#found > summary'); // closed by default on a phone
   await page.click('details.sources > summary');
   await fits('results');
   await typeFact(page, 'bedrooms', 'x');
@@ -729,6 +732,8 @@ await scenario('earnings page: one button hands the property to the Host Console
 
 await scenario('already renting it out: a pasted listing link says "Listed", needs no network, and travels to the Host Console in the link only', async (page, rec) => {
   await page.goto(URL_PAGE);
+  assert.equal(await page.locator('#listing-link').isVisible(), false, 'the listing field waits behind "I already rent this out"');
+  await page.click('#rent-details > summary');
   assert.equal(await page.locator('#listing-status').isHidden(), true, 'nothing is said before anything is pasted');
   const before = rec.mocked.length;
   await page.fill('#listing-link', 'https://www.airbnb.com/rooms/123456789');
@@ -838,14 +843,14 @@ await scenario('county path: an LA address uses the county services; floors, bat
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length), 0, 'nothing stored');
 }));
 
-await scenario('county path: an estimated value carries only "≈"; typing over it marks it as edited; a refused entry gets a hint', withCounty({}, async (page) => {
+await scenario('county path: an estimated value carries only the word "estimated"; typing over it marks it as edited; a refused entry gets a hint', withCounty({}, async (page) => {
   await countyPage(page);
   assert.equal(await page.locator(row('floors')).getAttribute('data-state'), 'estimated');
   assert.equal(await page.getAttribute(`${row('floors')} .approx`, 'title'), 'Estimated — change it if you know the exact figure');
   assert.doesNotMatch(await text(page, row('floors')), /Ratio|confidence/);
   await typeFact(page, 'floors', '1');
   await edited(page, 'floors');
-  assert.equal(await page.locator(`${row('floors')} .approx[title]`).count(), 0, 'no "≈" once the owner set it');
+  assert.equal(await page.locator(`${row('floors')} .approx[title]`).count(), 0, 'no "estimated" word once the owner set it');
   await typeFact(page, 'roof_area_sqft', '1700');
   await edited(page, 'roof_area_sqft');
   assert.equal(await page.inputValue('#f-roof_area_sqft'), '1,700');
@@ -1204,7 +1209,7 @@ await scenario('remodeled year: empty by default under Year built, takes a valid
   assert.equal(await page.inputValue('#f-remodeled_year'), '');
 });
 
-await scenario('remodeled year and the optional lines: prefilled when the lookup supplies them, "≈" only when estimated; labels only when present', async (page, rec) => {
+await scenario('remodeled year and the optional lines: prefilled when the lookup supplies them, "estimated" word only when estimated; labels only when present', async (page, rec) => {
   await supplyAttrs(page, {
     remodeled_year: { value: 2012, tag: 'estimated' },
     green_area_sqft: { value: 1800, tag: 'estimated' }, paved_area_sqft: { value: 950, tag: 'measured' },
@@ -1214,17 +1219,17 @@ await scenario('remodeled year and the optional lines: prefilled when the lookup
   assert.equal(await page.inputValue('#f-remodeled_year'), '2012');
   assert.equal(await page.locator(`${row('remodeled_year')}`).getAttribute('data-state'), 'estimated');
   assert.equal(await page.getAttribute(`${row('remodeled_year')} .approx`, 'title'), 'Estimated — change it if you know the exact figure');
-  assert.match(await text(page, `${row('remodeled_year')} .approx`), /≈/);
+  assert.match(await text(page, `${row('remodeled_year')} .approx`), /estimated/);
   const labels = { green_area_sqft: 'Lawn and planting', paved_area_sqft: 'Paved area (driveway, patio)', pool_area_sqft: 'Pool size', tree_cover_sqft: 'Tree cover' };
   const keys = await page.locator('#facts .fact').evaluateAll((els) => els.map((e) => e.dataset.key));
   for (const [k, l] of Object.entries(labels)) {
     assert.equal(await text(page, `${row(k)} .flabel`), l);
     assert.equal(await page.locator(`#f-${k}`).count(), 1, `${k} is an editable input`);
-    assert.ok(keys.indexOf(k) > keys.indexOf('yard_area_sqft') && keys.indexOf(k) < keys.indexOf('building_footprint_sqft'), `${k} sits after the yard lines`);
+    assert.ok(keys.indexOf(k) > keys.indexOf('yard_area_sqft') && keys.indexOf(k) < keys.indexOf('parking_spaces'), `${k} sits after the yard lines, inside the Yard group`);
   }
   assert.equal(await page.inputValue('#f-green_area_sqft'), '1,800');
-  assert.match(await text(page, `${row('green_area_sqft')} .approx`), /≈/);
-  assert.equal((await text(page, `${row('paved_area_sqft')} .approx`)).includes('≈'), false, 'a measured value has no ≈');
+  assert.match(await text(page, `${row('green_area_sqft')} .approx`), /estimated/);
+  assert.equal((await text(page, `${row('paved_area_sqft')} .approx`)).includes('estimated'), false, 'a measured value has no "estimated" word');
   assert.equal(await page.inputValue('#f-paved_area_sqft'), '950');
   await typeFact(page, 'green_area_sqft', 2000);
   await edited(page, 'green_area_sqft');
@@ -1286,8 +1291,8 @@ await scenario('yard lines: no Side yard even when supplied; usable lines only w
   assert.equal(at('usable_yard_sqft'), at('yard_area_sqft') + 1);
   const labels = { usable_yard_sqft: 'Usable yard', usable_front_yard_sqft: 'Usable front yard', usable_back_yard_sqft: 'Usable back yard' };
   for (const [k, l] of Object.entries(labels)) { assert.equal(await text(page, `${row(k)} .flabel`), l); assert.equal(await page.locator(`#f-${k}`).count(), 1); }
-  assert.match(await text(page, `${row('usable_front_yard_sqft')} .approx`), /≈/);
-  assert.equal((await text(page, `${row('usable_back_yard_sqft')} .approx`)).includes('≈'), false);
+  assert.match(await text(page, `${row('usable_front_yard_sqft')} .approx`), /estimated/);
+  assert.equal((await text(page, `${row('usable_back_yard_sqft')} .approx`)).includes('estimated'), false);
   assert.equal(await page.locator('#yard-note').count(), 1, 'one helper line');
   assert.equal(await text(page, '#yard-note'), 'Usable yard leaves out strips too narrow to use.');
   assert.equal(keys.indexOf('usable_yard_sqft') < keys.length && await page.locator('#facts .fact + #yard-note, #facts #yard-note').count(), 1);

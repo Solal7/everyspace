@@ -176,7 +176,9 @@ await scenario('parcel picker: several matches -> pick yours; "None of these" gi
 await scenario('the list: plain lines in the owner order, values are inputs, internals hidden, address and parcel once in the heading', async (page) => {
   await happy(page);
   const keys = await page.locator('#facts .fact').evaluateAll((els) => els.map((e) => e.dataset.key));
-  const ORDER = ['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'floors', 'year_built', 'remodeled_year', 'roof_area_sqft', 'front_yard_sqft', 'back_yard_sqft', 'yard_area_sqft', 'building_footprint_sqft', 'pool_present', 'parking_spaces', 'garage_present'];
+  // grouped under plain headings: Home, Yard, Parking and roof (deliberate reorder of the earlier flat list)
+  const ORDER = ['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'floors', 'year_built', 'remodeled_year', 'building_footprint_sqft', 'units', 'front_yard_sqft', 'back_yard_sqft', 'yard_area_sqft', 'pool_present', 'roof_area_sqft', 'parking_spaces', 'garage_present'];
+  assert.deepEqual((await page.locator('#facts .fact-group').allInnerTexts()).slice(0, 3), ['Home', 'Yard', 'Parking and roof'], 'plain subheadings (any other line goes under "More")');
   assert.deepEqual(keys.slice(0, ORDER.length), ORDER, 'owner order');
   for (const k of ['address', 'location', 'parcel_boundary', 'use_code', 'use_type', 'buildings', 'parcel_id', 'jurisdiction']) assert.ok(!keys.includes(k), `${k} hidden`);
   assert.match(await text(page, '#h-profile'), /Venice/);
@@ -196,7 +198,7 @@ await scenario('the list: plain lines in the owner order, values are inputs, int
   const t = await ownerText(page);
   assert.doesNotMatch(t, FORBIDDEN);
   assert.doesNotMatch(await text(page, 'section#property'), /confidence|unknown|What we looked up|Lookup path/i);
-  // estimated values carry only "≈" with the tooltip
+  // estimated values carry the visible word "estimated" (its meaning is in the line above the list)
   const est = page.locator('.fact[data-state="estimated"] .approx').first();
   if (await est.count()) assert.equal(await est.getAttribute('title'), 'Estimated — change it if you know the exact figure');
   // where the numbers come from: one collapsed disclosure with fact, source, date
@@ -465,12 +467,14 @@ await scenario('county path: loaded screen (desktop, phone, dark) with sources d
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(URL_PAGE);
       await search(page, '4321 Example Ave, Los Angeles, CA 90099');
-      await page.waitForSelector('#facts');
+      await page.waitForSelector('#facts', { state: 'attached' });
       await settled(page);
+      assert.equal(await page.locator('#found').evaluate((d) => d.open), w >= 900, 'the list is open on wide screens and closed on a phone');
       assert.equal(await page.locator('#confirm-yes').count(), 0, 'an exact match is not asked about');
       const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
       assert.ok(m.sw <= m.cw, `scrollWidth ${m.sw} > ${m.cw} at ${w}`);
       assert.doesNotMatch(await ownerText(page), FORBIDDEN);
+      if (w < 900) await page.click('#found > summary');
       await page.click('details.sources > summary');
       assert.match(await text(page, '#sources-table'), /Building footprint .*LARIAC/, 'sources named inside the disclosure');
       await page.locator('section#property').screenshot({ path: `${SHOTS}/county-loaded-${w}-${scheme}.png` });

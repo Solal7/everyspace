@@ -497,6 +497,8 @@ function renderAll() {
     el.value = keep.value;
     if (keep.invalid) el.setAttribute('aria-invalid', keep.invalid);
   }
+  const hidingBox = el.closest('details:not([open])');
+  if (hidingBox) { hidingBox.open = true; if (hidingBox.dataset.dk) S.open.add(hidingBox.dataset.dk); }
   if (document.activeElement !== el) el.focus({ preventScroll: !explicit });
   if (keep && el instanceof HTMLInputElement) { try { el.setSelectionRange(keep.s, keep.e); } catch { /* not a text field */ } }
 }
@@ -681,7 +683,7 @@ function factRow(key) {
   const est = has && !mine && a.tag === 'estimated';
   const id = `f-${safeId(key)}`;
   const label = factLabel(key);
-  const approx = `<span class="approx"${est ? ` title="${esc(ESTIMATE_TIP)}"` : ' aria-hidden="true"'}>${est ? `<span aria-hidden="true">≈</span><span class="sr-only">Estimated:</span>` : ''}</span>`;
+  const approx = `<span class="approx"${est ? ` title="${esc(ESTIMATE_TIP)}"` : ' aria-hidden="true"'}>${est ? 'estimated' : ''}</span>`;
   const hint = S.hints[key] ? `<p class="fact-hint" id="hint-${safeId(key)}" role="alert">${esc(S.hints[key])}</p>` : '';
   const describe = S.hints[key] ? ` aria-describedby="hint-${safeId(key)}" aria-invalid="true"` : '';
   let labelHtml, ctl;
@@ -730,9 +732,29 @@ function factRowsHtml(keys) {
 /** "What do you own here?": four plain choices, the one the lookup knows pre-selected with ≈ until the owner touches it. */
 function ownHtml() {
   const { view, guessed } = viewNow();
-  const opts = OWN_CHOICES.map(([type, v, label]) => `<label class="own-opt" for="own-${v}"><input type="radio" name="own" id="own-${v}" value="${type}" data-act="own"${view === v ? ' checked' : ''}><span>${esc(label)}${view === v && guessed ? ` <span class="approx" title="${esc(ESTIMATE_TIP)}"><span aria-hidden="true">≈</span><span class="sr-only">Estimated:</span></span>` : ''}</span></label>`).join('');
+  const opts = OWN_CHOICES.map(([type, v, label]) => `<label class="own-opt" for="own-${v}"><input type="radio" name="own" id="own-${v}" value="${type}" data-act="own"${view === v ? ' checked' : ''}><span>${esc(label)}${view === v && guessed ? ` <span class="approx" title="${esc(ESTIMATE_TIP)}">estimated</span>` : ''}</span></label>`).join('');
   return `<fieldset class="own" id="own"><legend id="own-l">What do you own here?</legend><div class="own-opts">${opts}</div>${view ? '' : '<p class="small muted" id="type-hint">Choose what you own to see more ideas. We will show the lines that fit.</p>'}</fieldset>`;
 }
+
+/** Which plain heading each fact sits under on the property page. Anything not named here goes under "More". */
+const FACT_GROUPS = [
+  ['Home', ['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'floors', 'year_built', 'remodeled_year', 'building_footprint_sqft', 'unit_label', 'units', 'adu_present', 'adu_area_sqft']],
+  ['Yard', ['front_yard_sqft', 'usable_front_yard_sqft', 'back_yard_sqft', 'usable_back_yard_sqft', 'yard_area_sqft', 'usable_yard_sqft', 'green_area_sqft', 'paved_area_sqft', 'tree_cover_sqft', 'pool_present', 'pool_area_sqft']],
+  ['Parking and roof', ['parking_spaces', 'garage_present', 'garage_area_sqft', 'driveway_area_sqft', 'roof_area_sqft']],
+];
+/** The fact lines under their headings. A view whose lines are all in one group (or none) gets no headings, only the list. */
+function groupedFactsHtml(keys) {
+  if (['condo', 'building', 'land'].includes(viewNow().view)) return factRowsHtml(keys); // those views keep their own order and wording
+  const used = new Set();
+  const groups = FACT_GROUPS.map(([title, list]) => [title, keys.filter((k) => list.includes(k))]);
+  for (const [, ks] of groups) for (const k of ks) used.add(k);
+  const rest = keys.filter((k) => !used.has(k));
+  if (rest.length) groups.push([groups.some(([, ks]) => ks.length) ? 'More' : 'About this property', rest]);
+  const shown = groups.filter(([, ks]) => ks.length);
+  if (shown.length < 2) return factRowsHtml(keys);
+  return shown.map(([title, ks]) => `<h3 class="fact-group">${esc(title)}</h3>${factRowsHtml(ks)}`).join('');
+}
+const wideScreen = () => { try { return window.matchMedia('(min-width: 900px)').matches; } catch { return true; } };
 
 function profileHtml() {
   const attrs = S.profile.attributes;
@@ -742,18 +764,26 @@ function profileHtml() {
   const { view } = viewNow();
   const total = hasValue(attrs.complex_unit_count) && typeof attrs.complex_unit_count.value === 'number' ? attrs.complex_unit_count.value : (S.unitCount ?? null);
   const condoLine = view === 'condo' ? `<p class="small muted" id="condo-context">${total ? `One of ${esc(nf.format(total))} homes in this building.` : 'One of the homes in this building.'} The grounds, roof and driveway are shared, so they are not counted as yours.</p>` : '';
+  const card = Q.html();
+  if (!S.foundSeen) { S.foundSeen = true; if (wideScreen()) S.open.add('found'); } // the list is open on wide screens, closed on phones until the owner opens it
+  const anyEstimated = keys.some((k) => { const a = attrs[k]; return hasValue(a) && a.tag === 'estimated' && !(k in S.owner); });
+  const found = `<details class="found" id="found" data-dk="found"${S.open.has('found') ? ' open' : ''}>
+      <summary>What we found <span class="found-sub">${keys.length} lines, every one editable</span></summary>
+      <p class="small muted" id="facts-help">Type over any number that is not right. Everything below updates at once.${card ? '' : ` ${esc(REASSURE)}`}</p>
+      ${anyEstimated ? '<p class="small muted" id="estimated-note"><strong>Estimated</strong> means we worked it out with a rule of thumb, not from a record. Type your own number if you know it.</p>' : ''}
+      <div class="facts" id="facts" data-view="${esc(view ?? '')}">${groupedFactsHtml(keys)}</div>
+      <div class="found-sources">${sourcesHtml(keys)}</div>
+    </details>`;
   return `<section class="card" aria-labelledby="h-profile" id="property">
     <div class="prop-head"><h2 id="h-profile" tabindex="-1">${addr ? esc(addr) : 'Your property'}</h2>
       ${apn ? `<p class="small muted" id="prop-parcel">Parcel ${esc(apn)}</p>` : ''}
-      <button class="btn primary sm next-top" id="next-earn-top" type="button" data-act="next-earn">Next: see what it could earn</button></div>
+      <button class="btn sm next-top" id="next-earn-top" type="button" data-act="next-earn">Next: see what it could earn</button></div>
     ${S.notFound ? `<p class="callout" id="not-found">We couldn't find that address automatically. Add your property details below.</p>` : ''}
     ${ownHtml()}
     ${condoLine}
-    <p class="small muted" id="facts-help">Type over any number that is not right. Everything below updates at once. ${esc(REASSURE)}</p>
     <div id="lot-map-slot"></div>
-    <div class="facts" id="facts" data-view="${esc(view ?? '')}">${factRowsHtml(keys)}</div>
-    <div style="margin-top:12px">${Q.html()}</div>
-    <div style="margin-top:12px">${sourcesHtml(keys)}</div>
+    ${card ? `<div class="q-slot">${card}</div>` : ''}
+    ${found}
   </section>`;
 }
 
@@ -824,7 +854,7 @@ function inputEditor(o, key, idp, { prompt = '', showLabel = false } = {}) {
   const unit = CENTS_KEYS.has(key) ? '$' : RATE_KEYS.has(key) ? '%' : '';
   const promptAttrs = prompt ? ` placeholder="Add" aria-describedby="${esc(prompt)}"` : '';
   return `<div class="edit-inline"><label class="${showLabel ? 'f earn-field-label' : 'sr-only'}" for="${id}">${esc(INPUT_LABEL(key, o.unit))}</label>${unit === '$' ? '<span aria-hidden="true">$</span>' : ''}<input id="${id}" type="number" min="0" step="any" inputmode="decimal"${promptAttrs} data-input-edit="${esc(o.id)}|${key}">${unit === '%' ? '<span aria-hidden="true">%</span>' : ''}
-    <button class="btn sm primary" id="${idp}-save-${safeId(o.id)}-${key}" type="button" data-act="save-input" data-oid="${esc(o.id)}" data-key="${key}" data-field="${id}">Apply</button>
+    <button class="btn sm" id="${idp}-save-${safeId(o.id)}-${key}" type="button" data-act="save-input" data-oid="${esc(o.id)}" data-key="${key}" data-field="${id}">Apply</button>
     ${idp === 'ei' ? `<button class="btn sm" id="ei-cancel-${safeId(o.id)}-${key}" type="button" data-act="cancel-input">Cancel</button>` : ''}</div>`;
 }
 
@@ -836,7 +866,7 @@ function seasonalityEditor(o, values) {
     <div class="earn-months">${values.map((value, month) => `<label class="f">${months[month]}
       <input id="${month === 0 ? id : `${id}-${month}`}" type="number" min="0" step="any" inputmode="decimal" value="${esc(value)}" required></label>`).join('')}</div>
     <p class="inline-err" role="alert"></p>
-    <div class="row"><button type="submit" class="btn sm primary" id="${id}-apply">Apply</button>
+    <div class="row"><button type="submit" class="btn sm" id="${id}-apply">Apply</button>
       <button type="button" class="btn sm" id="ei-cancel-${safeId(o.id)}-seasonality" data-act="cancel-input">Cancel</button></div>
   </form>`;
 }
@@ -922,6 +952,8 @@ function earnCard(o, e, { suffix = '', reason = '' } = {}) {
   const notes = o.notes.length ? `<ul class="plain small muted">${o.notes.map((n) => `<li>${esc(humanKeys(n))}</li>`).join('')}</ul>` : '';
   const basis = esc(BASIS_WORDS[o.basis] ?? o.basis);
   const range = e.available ? `<p class="range" data-range="${esc(o.id)}">About <strong>${money(e.scenarios.conservative.noiCentsPerYear)} to ${money(e.scenarios.optimistic.noiCentsPerYear)}</strong> a year${suffix}</p>` : '';
+  const ruleShort = { feasible: 'local rules on file allow it', restricted: 'allowed with conditions', prohibited: 'not allowed under the rules on file', unknown: 'local rules not checked' }[o.feasibility.status] ?? 'local rules not checked';
+  const needs = `<p class="small muted earn-needs">${basis}. ${cap(ruleShort)}.</p>`;
   const inner = `<div class="earn-details-body">
     <div class="chips"><span class="chip">${basis}</span> ${ruleHtml(o)}</div>
     ${e.available ? `${scenarioTable(o, e)}<p class="why small" data-confidence="${esc(e.confidenceLabel)}">${esc(whyConfidence(o, e))}</p>` : ''}
@@ -933,7 +965,7 @@ function earnCard(o, e, { suffix = '', reason = '' } = {}) {
       <h3 id="oh-${safeId(o.id)}">${esc(o.label)}</h3>
       ${q > 1 ? `<p class="qty" data-qty="${esc(o.id)}">${esc(quantityWords(o))}</p>` : ''}
       ${range}${perUnit}${hoaCheck}
-      ${suffix ? `<p class="small muted">${basis}</p>` : ''}
+      ${needs}
       ${reason ? `<p class="small muted reason" data-rejected="${esc(o.id)}">${esc(reason)}</p>` : ''}
     </div>
     ${e.available ? '' : needHtml(o, e)}
@@ -991,9 +1023,12 @@ function earnHeadline(view, hasNextSteps) {
     const lo = summarize(estimates, opt.selected, 'conservative').noiCentsPerYear;
     const hi = summarize(estimates, opt.selected, 'optimistic').noiCentsPerYear;
     if (hi > 0) {
-      return `<p class="earn-goal">Best combination · ${esc(GOAL_LABELS[S.goal] ?? S.goal)}</p>
-        <p class="headline" id="earn-headline" data-low-cents="${lo}" data-high-cents="${hi}"><strong>${money(lo)} to ${money(hi)}</strong> a year</p>
-        <p class="small muted">After the costs we could count.</p>`;
+      const conf = summarize(estimates, opt.selected, 'baseline').confidenceLabel;
+      const goalWords = (GOAL_LABELS[S.goal] ?? S.goal).toLowerCase();
+      const sure = conf === 'low' ? 'Prices are planning defaults, not market prices, so we are not very sure: confidence is low.' : `Confidence is ${conf}, because some numbers are your own.`;
+      const first = opt.selected[0];
+      return `<p class="headline" id="earn-headline" data-low-cents="${lo}" data-high-cents="${hi}"><strong>${money(lo)} to ${money(hi)}</strong> a year</p>
+        <p class="small earn-what" id="earn-what">Net income a year after the costs we could count, for the best mix of ideas for ${esc(goalWords)}. ${sure} ${first ? `<button type="button" class="linkbtn" id="goto-inputs" data-act="goto-inputs" data-oid="${esc(first)}">Enter your own prices to firm it up</button>` : ''}</p>`;
     }
   }
   if (hoaBlocked) {
@@ -1002,8 +1037,10 @@ function earnHeadline(view, hasNextSteps) {
   }
   const message = hasNextSteps ? 'Answer a question below or add more property details.'
     : opps.length ? 'Review what matters to you below or add more property details.'
-      : 'Add a few details on your property page to check for ideas.';
-  return `<p class="headline none" id="earn-headline" data-empty="true">No estimate yet</p><p class="small muted">${message}</p>`;
+      : (viewNow().view ? 'Add a few details on your property page to check for ideas.' : 'Tell us what you own here, and we will check for ideas.');
+  const own = !viewNow().view;
+  return `<p class="headline none" id="earn-headline" data-empty="true">No estimate yet</p><p class="small muted">${message}</p>
+    <p class="earn-fix"><button type="button" class="btn primary" id="back-own" data-act="back-own">${own ? 'Tell us what you own here' : 'Add property details'}</button></p>`;
 }
 
 function earnHtml(view) {
@@ -1012,7 +1049,7 @@ function earnHtml(view) {
   S.error = '';
   const caution = S.onlyKnownRules ? 'Confirm the rules for any use with your city before you start.'
     : 'Local rules were not checked for the uses listed here. Confirm each one with your city before you start.';
-  const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> Prices and bookings are Everyspace planning defaults unless you enter your own.</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
+  const notice = `<div class="notice-calm" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> Prices and bookings are Everyspace planning defaults unless you enter your own.</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
   const includedIds = new Set(opt.selected), investmentIds = new Set(opt.investments);
   const otherIdeas = opps.filter((o) => !includedIds.has(o.id) && !investmentIds.has(o.id));
   const waiting = otherIdeas.filter((o) => !estimates[o.id].available);
@@ -1035,7 +1072,7 @@ function earnHtml(view) {
   </section>` : '';
   const permits = opt.investments.length ? `<section class="card earn-group earn-permits" aria-labelledby="h-inv" id="combo-investments">
     <h2 id="h-inv">Needs a permit or building work</h2>
-    <p class="small muted">Outside this total</p>
+    <p class="small muted">These are not counted in the total above. Each needs a permit or building work first.</p>
     ${opt.investments.map((id) => earnCard(byId[id], estimates[id], { suffix: ' before start-up costs' })).join('')}
   </section>` : '';
   const address = S.profile.attributes.address;
@@ -1056,7 +1093,7 @@ function earnHtml(view) {
       <section class="card earn-group" id="worth-adding" aria-labelledby="h-worth" hidden></section>
       ${controlsHtml()}
     </div>
-    ${hostHandoffHtml(view)}
+    ${hostHandoffHtml(view, view.opt.selected.length > 0 && summarize(view.estimates, view.opt.selected, 'optimistic').noiCentsPerYear > 0)}
   </div>`;
 }
 
@@ -1065,7 +1102,7 @@ function earnHtml(view) {
  * in the link's fragment (the part after #, which browsers do not send to a server). It is only a link: nothing is added
  * until the owner confirms on that page.
  */
-function hostHandoffHtml(view) {
+function hostHandoffHtml(view, primary = true) {
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   if (!address) return '';
@@ -1082,7 +1119,7 @@ function hostHandoffHtml(view) {
     <div><h2 id="h-handoff">Ready to rent some of this out?</h2>
       <p class="small" id="listing-line" data-state="${esc(status.state)}"><strong>${esc(status.headline)}.</strong> <span class="muted">${esc(status.detail)}</span></p>
       <p class="small muted">Add this property to your Host Console to keep track of what you rent here and the sites it is listed on. It needs an account. Nothing is added until you confirm it there.</p></div>
-    <a class="btn primary" id="add-to-host" href="${esc(href)}">Add this property to my Host Console</a>
+    <a class="btn${primary ? ' primary' : ''}" id="add-to-host" href="${esc(href)}">Add this property to my Host Console</a>
   </section>`;
 }
 
@@ -1325,6 +1362,8 @@ document.addEventListener('click', (ev) => {
   if (act === 'unit-whole') { chooseWhole(); return; }
   if (act === 'own') { chooseOwn(b.value, b.id); return; }
   if (act === 'back-units') { ev.preventDefault(); S.afterBack = 'f-units_available_to_rent'; if (history.state && history.state.v === 'earn') history.back(); else showProperty(true); return; }
+  if (act === 'back-own') { S.afterBack = viewNow().view ? null : 'own-house'; if (history.state && history.state.v === 'earn') history.back(); else showProperty(true); return; }
+  if (act === 'goto-inputs') { const id = b.dataset.oid; S.open.add(`det-${id}`); S.open.add(`as-${id}`); S.focusId = `ei-edit-${safeId(id)}-priceCents`; renderAll(); return; }
   if (act === 'fact-choice') { chooseFact(b.dataset.key, b.dataset.v, b.id); return; }
   if (act === 'cand-none') {
     S.phase = 'results'; S.notFound = false; S.base = S.result?.profile ?? createProfile(); S.extra = {}; recompute();

@@ -129,7 +129,7 @@ async function timedLookup(page, address, { shots = null } = {}) {
     form.addEventListener('submit', () => { window.__t0 = performance.now(); }, { capture: true, once: true });
   });
   await page.click('#address-submit');
-  await page.locator('#facts .fact').first().waitFor({ state: 'visible' });
+  await page.locator('#facts .fact').first().waitFor({ state: 'attached' });
   const main = await page.evaluate(() => performance.now() - window.__t0);
   if (shots) await page.screenshot({ path: `${SHOTS}/${shots}-partial.png`, fullPage: true });
   return { main };

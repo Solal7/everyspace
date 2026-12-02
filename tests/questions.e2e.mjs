@@ -192,7 +192,7 @@ await scenario('one question at a time, in the order the core gives; a reassuran
   assert.equal(await page.locator('#q-body > .q-answers, #q-body > .q-number').count(), 1);
   assert.equal(await text(page, '#qh'), want.ask[0].question);
   assert.equal(await text(page, '#q-reassure'), REASSURE);
-  assert.match(await text(page, '#facts-help'), /This is only for your estimate/);
+  assert.match(await text(page, '#q-reassure'), /This is only for your estimate/);
   assert.equal(await text(page, '#q-progress'), `1 of ${want.ask.length}`);
   assert.equal(await page.locator('#qcard .q-dot').count(), want.ask.length);
   assert.equal(await page.locator('details[data-dk="questions"]').count(), 0, 'the collapsed list is gone');
@@ -236,7 +236,7 @@ await scenario('the page scrolls only when the card is not fully on screen, and 
   // answered from the summary while the card is off screen: gently scrolled into view
   await answer(page, 'yes');
   await page.waitForFunction(() => document.getElementById('qs-pool_present-no'));
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); // the card now sits near the top, so "off screen" is the bottom of the page
   assert.equal(await inView(page, '#q-body'), false, 'the card is off screen');
   await page.evaluate(() => document.getElementById('qs-pool_present-no').click());
   await page.waitForFunction(() => document.activeElement.id === 'qh');
@@ -456,7 +456,7 @@ await scenario('the property list lines advance too: answering an empty yes/no l
   await page.waitForFunction(() => document.activeElement.id.startsWith('f-') && !document.activeElement.id.startsWith('f-pool_present'));
   const next = await page.evaluate(() => document.activeElement.id);
   assert.equal(next, 'f-garage_present-yes', 'the next empty yes/no line');
-  assert.equal(await inView(page, `.fact[data-key="garage_present"]`), true, 'scrolled into view');
+  await page.waitForFunction(() => { const r = document.querySelector('.fact[data-key="garage_present"]').getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }, null, { timeout: 4000 }); // scrolled into view (smoothly, so it takes a moment)
   await page.click('#f-garage_present-no');
   await page.waitForFunction(() => document.activeElement.id === 'qh' || (document.activeElement.id.startsWith('f-') && !document.activeElement.id.startsWith('f-garage')));
   // changing a line that already has an answer keeps focus where it is

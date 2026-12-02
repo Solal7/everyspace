@@ -34,7 +34,7 @@
   <div id="view-property">
   <section class="card" aria-labelledby="h-address">
     <div class="section-title"><h1 id="h-address" tabindex="-1">Your property</h1></div>
-    <p class="muted">Type your address to see what is on your property and the ways it could earn. Free, no sign-up. Nothing you enter here is saved.</p>
+    <p class="muted" id="address-lede">Type your address. We show what we found, then a range of what it could earn. Nothing you enter here is saved.</p>
     <form id="address-form" class="stack" novalidate>
       <div>
         <label class="f" for="address">Property address</label>
@@ -43,12 +43,13 @@
         </div>
         <p id="address-help" class="tiny muted">Start typing and pick your address</p>
       </div>
-      <div>
-        <label class="f" for="listing-link">Already renting it out? <span class="muted">(optional)</span></label>
+      <details class="rent-details" id="rent-details">
+        <summary>I already rent this out</summary>
+        <label class="f" for="listing-link">Your listing link <span class="muted">(optional)</span></label>
         <input id="listing-link" name="listing" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="600" placeholder="Paste your Airbnb, Vrbo or other listing link" aria-describedby="listing-help listing-status">
         <p id="listing-help" class="tiny muted">Searching the web cannot tell if an address is listed, because sites hide it. A link can. It is read in your browser only: Everyspace does not open it.</p>
         <p id="listing-status" class="tiny" role="status" aria-live="polite" data-state="none" hidden></p>
-      </div>
+      </details>
       <div class="row">
         <button class="btn primary" id="address-submit" type="submit">Find my property</button>
         <button class="btn ghost" id="manual-start" type="button">Skip and enter details myself</button>
@@ -75,7 +76,11 @@
 
 <footer>
   <div class="wrap">
-    <p id="privacy-line">Nothing you enter here is saved. While you type an address, the text is sent to Los Angeles County's public address service to suggest matches. When you press "Find my property", the address is sent to Los Angeles County's public map services to look up the property; addresses they cannot find are sent to OpenStreetMap's public search, and the property's map location is sent to OpenStreetMap to check for a pool and nearby transit. The map location may also be sent to US government map services to identify the county, and building outlines may be read from Overture Maps' public files. For addresses outside Los Angeles County, the text you type is also sent to Photon (an OpenStreetMap address search) to suggest matches, and the county's own public parcel service may be asked for the lot. To show your lot from above, the map box around the lot (a rectangle of coordinates, not the address) is sent to the US Geological Survey's public aerial photo service.</p>
+    <p id="privacy-short">Nothing you enter here is saved. The address you type goes only to public address and map services.</p>
+    <details class="where" id="where-details">
+      <summary>Where your address goes</summary>
+      <p id="privacy-line">Nothing you enter here is saved. While you type an address, the text is sent to Los Angeles County's public address service to suggest matches. When you press "Find my property", the address is sent to Los Angeles County's public map services to look up the property; addresses they cannot find are sent to OpenStreetMap's public search, and the property's map location is sent to OpenStreetMap to check for a pool and nearby transit. The map location may also be sent to US government map services to identify the county, and building outlines may be read from Overture Maps' public files. For addresses outside Los Angeles County, the text you type is also sent to Photon (an OpenStreetMap address search) to suggest matches, and the county's own public parcel service may be asked for the lot. To show your lot from above, the map box around the lot (a rectangle of coordinates, not the address) is sent to the US Geological Survey's public aerial photo service.</p>
+    </details>
     <p id="attribution">Property data: Los Angeles County public GIS services (address locator, assessor parcels, LARIAC building outlines). Some building outlines: Overture Maps Foundation. Map data © OpenStreetMap contributors (ODbL). Address suggestions © OpenStreetMap contributors (via Photon).</p>
     <p><a href="../host/">Already renting? Manage your spaces in the Host Console</a></p>
   </div>

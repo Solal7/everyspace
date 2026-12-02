@@ -142,6 +142,8 @@ const ownerText = (page) => page.evaluate(() => {
 const entry = (address, place) => `${URL_PAGE}#address=${encodeURIComponent(address)}&lat=${place.lat}&lng=${place.lng}&precision=rooftop&source=Photon`;
 const calls = (page) => page.evaluate(() => window.__mfCalls ?? []);
 const settled = (page) => page.waitForFunction(() => document.getElementById('progress').hidden && !document.querySelector('.fact[data-state="loading"]'), null, { timeout: 15000 });
+/** The list of facts is closed by default on a phone: open it (a real tap on its heading) when it is closed. */
+const openFound = async (page) => { if (!(await page.locator('#found').evaluate((d) => d.open))) await page.click('#found > summary'); };
 const keysOf = (page) => page.locator('#facts .fact').evaluateAll((els) => els.map((e) => e.dataset.key));
 async function toEarn(page) { if (!(await page.locator('#view-earn').isVisible())) await page.click('#next-earn'); await page.waitForSelector('#earn-headline'); }
 async function toProperty(page) { if (await page.locator('#view-earn').isVisible()) await page.click('#back-property'); await page.waitForSelector('#facts'); }
@@ -296,14 +298,14 @@ await scenario('"I own the whole building" switches to the building view and ask
 
 // ---- 2. what do you own here? ------------------------------------------------------------------------------------------------------------------------------
 
-await scenario('"What do you own here?": four plain choices, pre-selected with ≈ from what the lookup knows until the owner touches it; changing it re-runs the lookup', async (page) => {
+await scenario('"What do you own here?": four plain choices, pre-selected with the word "estimated" from what the lookup knows until the owner touches it; changing it re-runs the lookup', async (page) => {
   await openUnit(page);
   assert.equal(await text(page, '#own-l'), 'What do you own here?');
   const labels = await page.locator('.own-opt').evaluateAll((els) => els.map((e) => e.querySelector('span').childNodes[0].textContent.trim()));
   assert.deepEqual(labels, ['A house', 'A condo or one unit in a building', 'A whole apartment building', 'Land only']);
   assert.equal(await page.isChecked('#own-condo'), true, 'pre-selected from what the lookup knows');
-  assert.equal(await page.locator('.own-opt .approx').count(), 1, '≈ on the pre-selected one');
-  assert.match(await page.locator('.own-opt:has(#own-condo) .approx').innerText(), /≈/);
+  assert.equal(await page.locator('.own-opt .approx').count(), 1, '"estimated" on the pre-selected one');
+  assert.match(await page.locator('.own-opt:has(#own-condo) .approx').innerText(), /estimated/);
   assert.equal(await page.locator('#facts .fact[data-key="property_type"]').count(), 0, 'it replaces the Property type line');
   const n = (await calls(page)).length;
   await page.click('#own-condo'); // touching the one that is already chosen
@@ -336,7 +338,7 @@ await scenario('outside Los Angeles County the type may be unknown: nothing is c
   await page.waitForFunction(() => !document.getElementById('type-hint'));
   await waitCall(page, (q) => q.ownerPropertyType === 'single_family');
   assert.equal((await calls(page)).at(-1).ownerPropertyType, 'single_family');
-  assert.equal(await page.locator('.own-opt .approx').count(), 0, 'chosen by the owner: no ≈');
+  assert.equal(await page.locator('.own-opt .approx').count(), 0, 'chosen by the owner: no "estimated" word');
   await toEarn(page);
   assert.ok(await page.locator('[data-opp-card]').count() > 0, 'ideas follow the choice');
 });
@@ -494,7 +496,7 @@ await scenario('building view: the roof type asks for a roof size; "Not sure" le
   assert.equal(await page.getAttribute('#f-roof_type-flat', 'aria-pressed'), 'true');
   const flat = Number((await page.inputValue('#f-roof_area_sqft')).replace(/,/g, ''));
   assert.ok(flat > 9000 && flat < 9500, `flat roof ${flat}`);
-  assert.equal(await page.locator('.fact[data-key="roof_area_sqft"] .approx').innerText().then((t) => t.includes('≈')), true, 'the roof figure is an estimate (≈)');
+  assert.equal(await page.locator('.fact[data-key="roof_area_sqft"] .approx').innerText().then((t) => t.includes('estimated')), true, 'the roof figure is an estimate (word "estimated")');
   await page.click('#f-roof_type-gable');
   await waitCall(page, (q) => q.roofType === 'gable');
   await page.waitForFunction((was) => { const v = Number((document.getElementById('f-roof_area_sqft')?.value ?? '').replace(/,/g, '')); return v > was; }, flat);
@@ -570,7 +572,7 @@ await scenario('a house flow is unchanged: the same lines, no unit step, no quan
   await settled(page);
   assert.equal(await page.locator('#unit-filter').count(), 0);
   const keys = await keysOf(page);
-  assert.deepEqual(keys.slice(0, 15), ['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'floors', 'year_built', 'remodeled_year', 'roof_area_sqft', 'front_yard_sqft', 'back_yard_sqft', 'yard_area_sqft', 'building_footprint_sqft', 'pool_present', 'parking_spaces', 'garage_present']);
+  assert.deepEqual(keys.slice(0, 15), ['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'floors', 'year_built', 'remodeled_year', 'building_footprint_sqft', 'front_yard_sqft', 'back_yard_sqft', 'yard_area_sqft', 'pool_present', 'roof_area_sqft', 'parking_spaces', 'garage_present']); // grouped under Home, Yard, Parking and roof
   assert.ok(!keys.includes('unit_label') && !keys.includes('hoa_allows_rentals') && !keys.includes('units_available_to_rent'));
   assert.equal(await page.isChecked('#own-house'), true);
   assert.equal(await page.locator('#condo-context').count(), 0);
@@ -615,6 +617,7 @@ await scenario('390 px phone: the condo view and its earnings page fit', async (
 
 await scenario('390 px phone: the building view and its earnings page fit', async (page) => {
   await openBuilding(page);
+  await openFound(page);
   assert.equal(await noHorizontalScroll(page), true, 'building list');
   const yn = await page.locator('.fact[data-key="roof_type"] .yn').boundingBox();
   assert.ok(yn.x + yn.width <= 390, 'the four roof choices fit');
