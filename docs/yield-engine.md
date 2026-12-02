@@ -39,3 +39,14 @@ What calls what:
 - `api.fetch` and `api.headers` can be passed to send the Supabase bearer token the functions ask for.
 
 What is demo: every `/api/*` answer with `demo: true` (no key, or no sign-in) gets a visible "Demo data" badge, and so does the mock feature provider (`features.allowMock`). Calls happen only on a button press. The e2e mounts the real handlers in demo mode; no model was called. Not done: no page of the console mounts the panel yet (the console file was not touched), and the empty state only raises a `yp:connect` event for the console to handle.
+
+## Receipts panel (`host/receipts-panel.js`, `host/receipts-panel.css`)
+How to mount: `import { mountReceipts, localStore } from './receipts-panel.js'` and link `receipts-panel.css` after `ui.css`. `mountReceipts(el, { properties, store, api, today })` returns `{ reload(), destroy() }`. `properties` is `[{id, name}]`, `store` is `{list(), save(receipt), remove(id)}` (sync or async; default `localStore()`), `api` is `{receiptExtract, fetch?, headers?}` (default URL `/api/receipt-extract`; `null` means reading is off and the host adds receipts by hand), `today` is `YYYY-MM-DD`. Test page: `tests/support/receipts-panel.html`; e2e: `tests/host-receipts.e2e.mjs`.
+
+What calls what:
+- A chosen or dropped file is checked in the page (JPEG, PNG, WebP, GIF or PDF; 3 MB at most, because the function accepts 4.5 MB a request and base64 adds a third), then POSTed to `api.receiptExtract` as `{file: {mediaType, data}, propertyId, today}`. The answer's fields open in an editable row ("Check this one" when `needsReview`). Nothing is saved until the host presses Save; saving clears the flag because the host has looked at every field.
+- `core/receipts.js` does the rest: `normalizeReceipt` on save, `totals` for the year (by category and by property), `toCsv` for the download (property names, not ids; formula-looking text is defused by `csvField`), `exportSummary` for the print page. The print page is a hidden block that only shows under `@media print` while the Print button has set a class on `<html>`.
+- `localStore(key)` keeps the confirmed fields in localStorage (never the file) and falls back to memory if storage is off. The screen says "Kept on this device for now". It is not a backup and does not sync between devices.
+- Remove asks in an in-page `<dialog>`, then shows "removed" with Undo in the status line. Undo only works until the next removal or a reload.
+
+What is demo: with no key or sign-in the function answers with a sample receipt that does not read the file (vendor "Demo Hardware Store (sample)", low confidence), and every row made from it carries a "Demo data" badge, kept after saving. Not done: no console page mounts the panel yet; a Supabase-backed store is not written (the `store` interface is the seam for it); the CSV is plain UTF-8 without a byte-order mark, so a spreadsheet may need "import as UTF-8".

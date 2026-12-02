@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Receipts panel: test page</title>
+<link rel="icon" href="data:,">
+<!-- For tests/host-receipts.e2e.mjs only. Mounts host/receipts-panel.js with fake data; reading a receipt calls /api/receipt-extract, which the test answers.
+     ?seed=none|some   start with no receipts, or a few saved ones
+     &store=local|memory   the default localStorage store, or an in-memory store the test can inspect
+     &keep=1          do not reset localStorage (to check that receipts survive a reload)
+     &api=on|none     none: no api option (reading is not available, add by hand)
+     &theme=dark|light -->
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--background); color: var(--foreground); font: 1rem/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+.wrap { width: calc(100% - 32px); max-width: 52rem; margin: 24px auto 64px; display: grid; gap: 1.25rem; }
+.wrap h1 { margin: 0; font-size: 1rem; color: var(--muted-foreground); font-weight: 600; }
+</style>
+<link rel="stylesheet" href="../../ui.css">
+<link rel="stylesheet" href="../../host/receipts-panel.css">
+</head>
+<body>
+<main class="wrap">
+<h1>Host Console</h1>
+<div id="mount"></div>
+</main>
+<script type="module">
+import { mountReceipts, localStore } from '../../host/receipts-panel.js';
+const q = new URLSearchParams(location.search);
+if (q.get('theme')) document.documentElement.setAttribute('data-theme', q.get('theme'));
+const properties = [{ id: 'prop-1', name: 'Maple Street' }, { id: 'prop-2', name: 'Lake Cabin' }];
+const saved = q.get('seed') === 'some' ? [
+  { id: 'a1', date: '2026-03-14', vendor: 'Hardware Hank', description: 'Faucet and washers', amountCents: 8450, currency: 'USD', category: 'repairs_maintenance', tags: ['faucet'], propertyId: 'prop-1', source: 'manual', confidence: 1, needsReview: false, reasons: [] },
+  { id: 'a2', date: '2026-05-02', vendor: '=HYPERLINK("http://evil.example","pay")', description: '', amountCents: 12000, currency: 'USD', category: 'cleaning', tags: [], propertyId: 'prop-2', source: 'manual', confidence: 1, needsReview: false, reasons: [] },
+  { id: 'a3', date: '2026-07-20', vendor: 'Sunny Linens, Inc.', description: 'Sheets', amountCents: 15075, currency: 'USD', category: 'furnishings_equipment', tags: [], propertyId: 'prop-1', source: 'extracted', confidence: 0.9, needsReview: false, reasons: [], demo: true },
+  { id: 'a4', date: '2025-11-30', vendor: 'City Water', description: '', amountCents: 6000, currency: 'USD', category: 'utilities', tags: [], propertyId: 'prop-1', source: 'manual', confidence: 1, needsReview: false, reasons: [] },
+] : [];
+let store;
+if (q.get('store') === 'memory') {
+  let all = [...saved]; window.__saves = [];
+  store = { list: () => all.map((r) => ({ ...r })), save: (r) => { window.__saves.push(r); all = [...all.filter((x) => x.id !== r.id), r]; }, remove: (id) => { all = all.filter((x) => x.id !== id); } };
+  window.__all = () => all;
+} else {
+  if (!q.get('keep')) try { localStorage.removeItem('everyspace.receipts'); if (saved.length) localStorage.setItem('everyspace.receipts', JSON.stringify(saved)); } catch {}
+  store = localStore();
+}
+const opts = { properties, store, today: '2026-12-02' };
+if (q.get('api') === 'none') opts.api = null;
+window.__panel = mountReceipts(document.getElementById('mount'), opts);
+await new Promise((r) => setTimeout(r, 50));
+window.__ready = true;
+</script>
+</body>
+</html>
