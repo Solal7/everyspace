@@ -104,6 +104,7 @@ export function mountYield(root, first = {}) {
 
   // ------------------------------------------------------------------ pieces
   const badge = () => h('span', { class: 'yp-badge', 'data-yp': 'demo' }, 'Demo data');
+  const limitNote = (json) => (json?.capped === true && typeof json.limit === 'string' ? h('p', { class: 'yp-note', 'data-yp': 'limit' }, json.limit) : null);
   const skeleton = (lines = 3) => h('div', { class: 'yp-skel', 'aria-hidden': 'true' }, Array.from({ length: lines }, (_, i) => h('span', { class: `yp-skel-line${i === lines - 1 ? ' yp-short' : ''}` })));
   let liveEl = null;
   const say = (msg) => { if (liveEl) liveEl.textContent = msg; };
@@ -222,7 +223,7 @@ export function mountYield(root, first = {}) {
         const json = await post('gapExplain', body);
         if (destroyed) return;
         for (const e of json.data.explanations ?? []) if (Number.isInteger(e?.index) && nodes[e.index] && typeof e.text === 'string' && e.text.trim()) nodes[e.index].exp.textContent = e.text;
-        if (json.demo === true) status.replaceChildren(badge()); else status.replaceChildren();
+        if (json.demo === true) status.replaceChildren(badge(), ...(limitNote(json) ? [' ', limitNote(json)] : [])); else status.replaceChildren();
       } catch { status.replaceChildren(); /* the built-in explanation is already in place: say nothing about it */ }
       if (destroyed) return;
       fetched = true; busy = false; eb.disabled = false; eb.removeAttribute('aria-busy');
@@ -316,6 +317,7 @@ export function mountYield(root, first = {}) {
     const status = h('p', { class: 'yp-note', role: 'status', 'aria-live': 'polite' });
     out.replaceChildren();
     if (json.demo === true) out.append(h('p', null, badge()));
+    if (limitNote(json)) out.append(limitNote(json));
     for (const p of json.data.platforms ?? []) {
       const blk = h('div', { class: 'yp-platform', 'data-yp': 'platform' }, h('h5', { class: 'yp-h5' }, p.name ?? p.channel));
       blk.append(scoreLine('Photos', p.photos), scoreLine('Title and description', p.text));
@@ -331,6 +333,7 @@ export function mountYield(root, first = {}) {
   function renderCompare(out, json) {
     out.replaceChildren();
     if (json.demo === true) out.append(h('p', null, badge()));
+    if (limitNote(json)) out.append(limitNote(json));
     out.append(h('p', { class: 'yp-strong', 'data-yp': 'basis' }, json.data.basis));
     out.append(h('ol', { class: 'yp-advice', 'data-yp': 'advice' }, (json.data.advice ?? []).map((a) => h('li', null,
       h('p', { class: 'yp-strong' }, TOPICS[a.topic] ?? a.topic), h('p', null, a.advice),

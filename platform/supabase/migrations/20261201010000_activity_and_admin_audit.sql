@@ -40,3 +40,43 @@ create policy "Users read their own activity" on public.activity_events for sele
 revoke all on public.activity_events from anon;
 revoke update, delete, truncate on public.activity_events from authenticated;
 revoke all on public.admin_audit from anon, authenticated;
+
+-- ---------------------------------------------------------------- daily caps on paid model calls
+-- ai_usage: one row per user per UTC day, plus one global row per day under the all-zero uuid. Written only through
+-- reserve_ai_call by api/_lib/handler.js with the service role. RLS is on and no policy exists.
+create table public.ai_usage (
+  day date not null,
+  user_id uuid not null, -- the all-zero uuid is the global row, so no foreign key
+  calls int not null default 0 check (calls >= 0),
+  primary key (day, user_id)
+);
+alter table public.ai_usage enable row level security;
+revoke all on public.ai_usage from anon, authenticated;
+
+-- Atomic: the user row and the global row are each ONE upsert-with-where, in one block. If the global cap is the one that is
+-- reached, the block rolls back and the user's count does not move. True while both stay within their caps; a cap of 0 or
+-- less (or null) is always false.
+create function public.reserve_ai_call(p_user uuid, p_user_cap int, p_global_cap int) returns boolean
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_user int; v_global int; v_day date := (now() at time zone 'utc')::date;
+begin
+  perform public.assert_service_caller();
+  if p_user is null or p_user = '00000000-0000-0000-0000-000000000000'::uuid then return false; end if;
+  if p_user_cap is null or p_user_cap <= 0 or p_global_cap is null or p_global_cap <= 0 then return false; end if;
+  begin
+    insert into public.ai_usage as u (day, user_id, calls) values (v_day, p_user, 1)
+    on conflict (day, user_id) do update set calls = u.calls + 1 where u.calls < p_user_cap
+    returning u.calls into v_user;
+    if v_user is null then return false; end if;
+    insert into public.ai_usage as u (day, user_id, calls) values (v_day, '00000000-0000-0000-0000-000000000000'::uuid, 1)
+    on conflict (day, user_id) do update set calls = u.calls + 1 where u.calls < p_global_cap
+    returning u.calls into v_global;
+    if v_global is null then raise exception 'global cap reached' using errcode = 'AI001'; end if;
+  exception when sqlstate 'AI001' then
+    return false; -- the sub-transaction is rolled back: the user's increment is undone
+  end;
+  return true;
+end $$;
+
+revoke execute on function public.reserve_ai_call(uuid, int, int) from public, anon, authenticated;
+grant execute on function public.reserve_ai_call(uuid, int, int) to service_role;

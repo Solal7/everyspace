@@ -322,7 +322,7 @@ export function mountReceipts(root, deps = {}) {
       const rec = normalizeReceipt({ ...d.receipt, category: guess, propertyId, source: 'extracted', id: newId() });
       rec.tags = d.category?.tags ?? rec.tags; if (json.demo === true) rec.demo = true;
       addDraft(rec, { heading: 'Check what was read', opener: manual, replace: row });
-      say(`Read ${file.name}. Check the details, then save.`);
+      say(json.capped === true && typeof json.limit === 'string' ? `${json.limit} This is sample data, not your receipt. Fill in the details yourself.` : `Read ${file.name}. Check the details, then save.`);
     } catch { if (!destroyed) fail(); } finally { controllers.delete(ctl); }
   }
   async function handleFiles(files) { for (const f of [...files]) await readOne(f); }

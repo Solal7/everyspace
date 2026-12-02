@@ -150,6 +150,16 @@ await scenario('Explain this: demo answer with a "Demo data" badge', async (page
   assert.equal(await gap.locator('[data-yp=explanation]:visible').count(), 0, 'toggles closed');
 });
 
+await scenario('Explain this: a reached daily cap shows the plain limit note beside the demo label', async (page, rec, ctx) => {
+  await ctx.route('**/api/gap-explain', async (r) => { const res = await r.fetch(); const j = await res.json(); r.fulfill({ response: res, json: { ...j, capped: true, limit: "You have used today's AI help. It resets tomorrow." } }); });
+  await open(page);
+  const gap = page.locator('[data-yp=gap]').first();
+  await gap.locator('[data-yp=explain]').click();
+  await gap.locator('[data-yp=limit]').waitFor();
+  assert.equal(await gap.locator('[data-yp=limit]').innerText(), "You have used today's AI help. It resets tomorrow.");
+  assert.equal(await gap.locator('[data-yp=demo]').innerText(), 'Demo data');
+});
+
 for (const mode of ['down', 'none']) {
   await scenario(`Explain this falls back to the built-in text without a word of trouble (${mode})`, async (page, rec, ctx) => {
     if (mode === 'down') await ctx.route('**/api/gap-explain', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false}' }));

@@ -1,6 +1,7 @@
 // One handler for every endpoint. The endpoint files in api/ are thin wrappers around createHandler(feature, module).
 import { originAllowed, header, readJson, rateLimit, clientKey, authenticate, errorBody } from './guard.js';
 import { getProvider } from './provider.js';
+import { reserveAiCall, LIMIT_NOTE } from './usage.js';
 
 const SECURITY = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 
@@ -45,11 +46,21 @@ export function createHandler(feature, mod, deps = {}) {
     const norm = mod.normalize(body.value, { today });
     if (!norm.ok) return send(res, 400, errorBody('bad_input', norm.errors), cors);
 
-    const provider = getProvider(env, { fetchImpl, mockOnly: auth.mockOnly });
+    // A paid call needs a key and a signed-in user. Before it: a per-user rate limit and the daily caps (in the database, shared by all
+    // instances). If the caps cannot be checked the call is NOT made: the mock answers instead.
+    const paid = !auth.mockOnly && !!(env.ANTHROPIC_API_KEY ?? '').trim();
+    let mockOnly = auth.mockOnly; let capped = false;
+    if (paid) {
+      if (!rateLimit(`${feature}|u:${auth.userId}`, { max: perMin })) return send(res, 429, errorBody('too_many_requests'), { ...cors, 'Retry-After': '60' });
+      const r = await reserveAiCall(env, fetchImpl, auth.userId);
+      if (r !== 'ok') { mockOnly = true; capped = r === 'capped'; }
+    }
+    const provider = getProvider(env, { fetchImpl, mockOnly });
     const result = await provider.run({ feature, mod, input: norm.value });
     if (!result.ok) return send(res, result.status, errorBody(result.code, result.details), cors);
     return send(res, 200, {
       ok: true, feature, demo: result.demo, model: result.model,
+      ...(capped ? { capped: true, limit: LIMIT_NOTE } : {}),
       ...(result.demo ? { label: 'Demo data', notice: 'Demo data: made from your request with no AI model. It is a sample, not advice.' } : {}),
       data: result.data,
     }, cors);

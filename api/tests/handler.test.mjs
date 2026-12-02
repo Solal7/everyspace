@@ -67,8 +67,9 @@ test('rate limit: 429 after the limit', async () => {
   assert.equal((await run(h, { body: inputs.gap, ip: '9.9.9.9' })).statusCode, 200);
 });
 
-const AUTH_ENV = { SUPABASE_URL: 'https://p.supabase.co', SUPABASE_ANON_KEY: 'anon', ANTHROPIC_API_KEY: 'sk-ant-secret' };
-const authAnd = (anthropic) => fakeFetch((url, init) => {
+const AUTH_ENV = { SUPABASE_URL: 'https://p.supabase.co', SUPABASE_ANON_KEY: 'anon', ANTHROPIC_API_KEY: 'sk-ant-secret', SUPABASE_SERVICE_ROLE_KEY: 'service-key-xyz' };
+const authAnd = (anthropic, rpc = () => ({ status: 200, body: true })) => fakeFetch((url, init) => {
+  if (url.endsWith('/rest/v1/rpc/reserve_ai_call')) return rpc(init);
   if (url.startsWith('https://p.supabase.co/auth/v1/user')) return init.headers.Authorization === 'Bearer good.jwt.token' ? { status: 200, body: { id: 'u1' } } : { status: 401, body: {} };
   return anthropic(url, init);
 });
@@ -196,4 +197,64 @@ test('the endpoint files export a function and the paid model is only reachable 
     const m = await import(`../${n}.js`);
     assert.equal(typeof m.default, 'function');
   }
+});
+
+// ---------------------------------------------------------------- daily caps on paid calls
+const okReply = () => claudeReply({ explanations: [{ index: 0, text: 'The gap is 3 nights. It could bring in about $120 to $310.50.' }, { index: 1, text: 'There is no price yet. Add your own.' }] });
+const paidCalls = (f) => f.calls.filter((c) => c.url === 'https://api.anthropic.com/v1/messages').length;
+const rpcCalls = (f) => f.calls.filter((c) => c.url.endsWith('/rest/v1/rpc/reserve_ai_call'));
+
+test('caps: under the cap the paid call runs; the database is asked with the service key, the user and the caps', async () => {
+  const f = authAnd(okReply);
+  const r = await run(createHandler('gap-explain', gap, { env: { ...AUTH_ENV, AI_DAILY_CAP_PER_USER: '7', AI_DAILY_CAP_GLOBAL: '99' }, fetch: f, now: NOW }), { body: inputs.gap, headers: signed });
+  assert.equal(r.json.demo, false); assert.equal(r.json.capped, undefined); assert.equal(paidCalls(f), 1);
+  const [c] = rpcCalls(f); assert.equal(rpcCalls(f).length, 1);
+  assert.equal(c.init.headers.apikey, 'service-key-xyz'); assert.equal(c.init.headers.Authorization, 'Bearer service-key-xyz');
+  assert.deepEqual(JSON.parse(c.init.body), { p_user: 'u1', p_user_cap: 7, p_global_cap: 99 });
+});
+
+test('caps: defaults are 30 per user and 500 global', async () => {
+  const f = authAnd(okReply);
+  await run(createHandler('gap-explain', gap, { env: AUTH_ENV, fetch: f, now: NOW }), { body: inputs.gap, headers: signed });
+  assert.deepEqual(JSON.parse(rpcCalls(f)[0].init.body), { p_user: 'u1', p_user_cap: 30, p_global_cap: 500 });
+});
+
+test('caps: a cap reached (user or global) answers with the mock, HTTP 200, capped and a plain note, and no paid call', async () => {
+  for (const which of ['user cap', 'global cap']) {
+    const f = authAnd(() => { throw new Error('no paid call'); }, () => ({ status: 200, body: false }));
+    const r = await run(createHandler('gap-explain', gap, { env: { ...AUTH_ENV, AI_DAILY_CAP_PER_USER: which === 'user cap' ? '1' : '30' }, fetch: f, now: NOW }), { body: inputs.gap, headers: signed });
+    assert.equal(r.statusCode, 200, which); assert.equal(r.json.demo, true); assert.equal(r.json.capped, true); assert.equal(r.json.model, 'mock');
+    assert.equal(r.json.limit, "You have used today's AI help. It resets tomorrow."); assert.equal(paidCalls(f), 0);
+  }
+});
+
+test('caps: the database failing (HTTP error, thrown, odd answer) fails closed to the mock, not to a paid call', async () => {
+  for (const rpc of [() => ({ status: 500, body: {} }), () => { throw new Error('down'); }, () => ({ status: 200, body: { x: 1 } })]) {
+    const f = authAnd(() => { throw new Error('no paid call'); }, rpc);
+    const r = await run(createHandler('gap-explain', gap, { env: AUTH_ENV, fetch: f, now: NOW }), { body: inputs.gap, headers: signed });
+    assert.equal(r.statusCode, 200); assert.equal(r.json.demo, true); assert.equal(r.json.capped, undefined); assert.equal(paidCalls(f), 0);
+    assert.doesNotMatch(r.body, /service-key-xyz|sk-ant/);
+  }
+});
+
+test('caps: no service role key fails closed to the mock', async () => {
+  const { SUPABASE_SERVICE_ROLE_KEY, ...env } = AUTH_ENV;
+  const f = authAnd(() => { throw new Error('no paid call'); });
+  const r = await run(createHandler('gap-explain', gap, { env, fetch: f, now: NOW }), { body: inputs.gap, headers: signed });
+  assert.equal(r.statusCode, 200); assert.equal(r.json.demo, true); assert.equal(paidCalls(f), 0); assert.equal(rpcCalls(f).length, 0);
+});
+
+test('caps: bad input does not use up a call; the mock path (no Anthropic key) never asks the database', async () => {
+  const f = authAnd(okReply);
+  assert.equal((await run(createHandler('gap-explain', gap, { env: AUTH_ENV, fetch: f, now: NOW }), { body: { nope: 1 }, headers: signed })).statusCode, 400);
+  assert.equal(rpcCalls(f).length, 0);
+  const g = authAnd(okReply); const { ANTHROPIC_API_KEY, ...noKey } = AUTH_ENV;
+  assert.equal((await run(createHandler('gap-explain', gap, { env: noKey, fetch: g, now: NOW }), { body: inputs.gap, headers: signed })).json.demo, true);
+  assert.equal(rpcCalls(g).length, 0);
+});
+
+test('caps: paid calls are rate limited per user, whatever the IP', async () => {
+  const f = authAnd(okReply); const h = createHandler('gap-explain', gap, { env: { ...AUTH_ENV, RATE_LIMIT_PER_MIN: '2' }, fetch: f, now: NOW });
+  const codes = []; for (let i = 0; i < 4; i++) codes.push((await run(h, { body: inputs.gap, headers: signed, ip: `10.0.0.${i}` })).statusCode);
+  assert.deepEqual(codes, [200, 200, 429, 429]);
 });
