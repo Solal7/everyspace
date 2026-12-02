@@ -176,8 +176,8 @@ input:focus, select:focus, .btn:focus-visible, .tabs button:focus-visible, a:foc
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-weight: 600; font-size: 14px; box-shadow: var(--shadow); z-index: 50; max-width: calc(100% - 32px); }
 .toast.bad { background: var(--bad); color: #fff; }
 .empty { text-align: center; padding: 26px 16px; color: var(--muted); }
-details.more > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 14px; list-style: none; display: flex; align-items: center; min-height: 44px; }
-details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary, details.how > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 14px; list-style: none; display: flex; align-items: center; min-height: 44px; }
+details.more > summary::-webkit-details-marker, details.how > summary::-webkit-details-marker { display: none; }
 .calendar-help { margin: 0 0 8px; padding-inline-start: 1.25rem; }
 .calendar-help li + li { margin-top: 2px; }
 .calendar-note { margin: 8px 0 0; }
@@ -391,10 +391,12 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 .epart { min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
 .epart > h3 { margin-bottom: 4px; }
 .epart > h3 + p { margin: 0 0 12px; }
+.editor .epart + .epart { margin-top: 14px; }
 .ferr { margin: 4px 0 0; font-size: 14px; font-weight: 600; color: var(--bad); }
 .fields > div { min-width: 0; }
 dialog .df.sticky { position: sticky; bottom: 0; background: var(--surface); padding-top: 12px; border-top: 1px solid var(--line); align-items: center; }
 dialog.ask { width: min(440px, calc(100% - 32px)); }
+.toast .btn { min-height: 44px; margin-left: 8px; color: var(--ink); }
 .btn.destructive { background: var(--destructive); border-color: var(--destructive); color: #fff; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.destructive { color: #1b1d17; } }
 :root[data-theme="dark"] .btn.destructive { color: #1b1d17; }
@@ -542,12 +544,16 @@ const ago = (iso) => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
 let toastTimer;
-function toast(msg, bad = false, done = false) { // done: the host just finished a step, so the note draws a small check
+function toast(msg, bad = false, done = false, undo = null) { // done: the host just finished a step, so the note draws a small check. undo: a function; the note then has an Undo button
   document.querySelector('.toast')?.remove();
   const t = document.createElement('div'); t.className = `toast${bad ? ' bad' : done ? ' done' : ''}`; t.setAttribute('role', 'status'); t.textContent = msg;
   if (done && !bad) t.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9.5" opacity=".45"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>');
-  (document.querySelector('dialog[open]') ?? document.body).append(t); // inside an open dialog, or it would sit behind it
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), bad ? 7000 : 3500);
+  if (undo) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm'; b.dataset.toastUndo = ''; b.textContent = 'Undo';
+    b.addEventListener('click', () => { t.remove(); clearTimeout(toastTimer); undo(); }); t.append(' ', b);
+  }
+  (document.querySelector('dialog[open]:not(.ask)') ?? document.body).append(t); // inside an open dialog, or it would sit behind it
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), undo ? 10000 : bad ? 7000 : 3500);
 }
 const SESSION_ENDED = 'Your session ended. Please sign in again.';
 const OFFLINE = "Couldn't reach Everyspace. Check your connection and try again.";
@@ -839,7 +845,8 @@ const TABS = [['today', 'Today'], ['calendar', 'Calendar'], ['places', 'Listings
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
 const PLUS = '<svg class="plus" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>';
 // The one way in to adding anything. `from` says where the button sits, so the keyboard focus can be put back on the same one.
-const addButton = (from, cls = 'btn primary') => `<button class="${cls}" data-act="addlisting" data-from="${from}">${PLUS}Add listing</button>`;
+const addLabel = () => (S.properties.length ? 'Add space' : 'Add property');
+const addButton = (from, cls = 'btn primary') => `<button class="${cls}" data-act="addlisting" data-from="${from}">${PLUS}${addLabel()}</button>`;
 const TAB_ICONS = {
   today: 'M3 18h18M7 18a5 5 0 0 1 10 0M12 6v3M5.3 9.3l2 2M18.7 9.3l-2 2',
   calendar: 'M5 6h14v14H5zM5 10.5h14M9 4v4M15 4v4M9 14.5h2M13 14.5h2',
@@ -885,7 +892,7 @@ function render() {
   const header = `<div class="wrap">
       ${brand}
       <nav class="tabs" aria-label="Sections">${TABS.map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${icon(TAB_ICONS[k])}<span>${label}</span>${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
-      <button class="btn primary addbtn" data-act="addlisting" data-from="top" aria-label="Add listing"><i aria-hidden="true">${PLUS}</i><span class="long">Add listing</span><span class="short">Add</span></button>
+      <button class="btn addbtn" data-act="addlisting" data-from="top" aria-label="${addLabel()}"><i aria-hidden="true">${PLUS}</i><span class="long">${addLabel()}</span><span class="short">Add</span></button>
       <div class="who">${ESTIMATE_LINK}<span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-act="signout">Sign out</button></div>
     </div>`;
   const keepPanel = S.tab === 'places' && wantsInline() && ADD.inline?.root.isConnected && ADD.inline.key === (S.pending?.address ?? '');
@@ -927,7 +934,7 @@ function authView() {
     </div></div>`;
   }
   const up = S.authMode === 'signup';
-  const waiting = S.pending ? `<div class="callout ok small pending-note" data-pending>${up ? 'Create your account' : 'Sign in'} to add <strong>${esc(S.pending.address)}</strong> to your places. Nothing is saved until you press “Add property”. <a href="#" data-act="droppending">Not now</a></div>` : '';
+  const waiting = S.pending ? `<div class="callout ok small pending-note" data-pending>${up ? 'Create your account' : 'Sign in'} to add <strong>${esc(S.pending.address)}</strong> to your properties. Nothing is saved until you press “Add property”. <a href="#" data-act="droppending">Not now</a></div>` : '';
   return `${authHeader}<div class="wrap auth auth-layout">
     <div class="card">
       ${waiting}<h1>${up ? 'Create your host account' : 'Sign in'}</h1>
@@ -951,7 +958,7 @@ function authView() {
 
 // Every setup check that applies to this account, done or not. The same checks as before: only the ones not done are listed.
 function setupSteps() {
-  const steps = [{ done: S.properties.length > 0, msg: 'Add your first place to get started.', go: 'places', add: true }];
+  const steps = [{ done: S.properties.length > 0, msg: 'Add your first property to get started.', go: 'places', add: true }];
   for (const sp of S.spaces) {
     const ls = S.listings.filter((l) => l.space_id === sp.id && liveListing(l));
     steps.push({ done: ls.length > 0, msg: `“${sp.title}”: add the sites it's listed on.`, go: 'places', space: sp.id });
@@ -1009,6 +1016,11 @@ function reservationsHtml() {
     <div class="res-body" id="reservations" data-shown="${chosen}">${body}</div>`;
 }
 
+// Today reads top to bottom: what needs an answer now (double bookings, requests waiting, setup still to do), then open nights, then the rest.
+function waitingHtml() {
+  const n = S.holds.filter((h) => h.status === 'holding' && Date.parse(h.expires_at) > Date.now()).length;
+  return n ? `<div class="callout warn" data-waiting style="margin-top:12px"><div class="row between"><div><div class="big">${n === 1 ? '1 request is waiting' : `${n} requests are waiting`}</div><div class="small">Check ${n === 1 ? 'it' : 'each one'} before you accept on the site.</div></div><button class="btn sm" data-tab="requests">Open requests</button></div></div>` : '';
+}
 function todayView() {
   const tzDefault = validTz(S.properties[0]?.timezone ?? 'America/Los_Angeles');
   const steps = setupSteps(); const gaps = steps.filter((x) => !x.done); const done = steps.length - gaps.length;
@@ -1024,14 +1036,17 @@ function todayView() {
     <div class="stack" style="margin-top:12px">${syncBanners()}</div>
     <div style="margin-top:12px">${cutNote('Today')}</div>
 
-    ${reservationsHtml()}
+    ${waitingHtml()}
+
+    ${gaps.length ? `<div class="section-title"><h2>Finish setting up</h2><span class="small muted" data-setup-progress>${done} of ${steps.length} done</span></div>
+      <div class="progress" role="progressbar" aria-label="Setup steps done" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${done}"><i style="width:${Math.round((done / steps.length) * 100)}%"></i></div>
+      <div class="list">${gaps.slice(0, 8).map((g) => `<div class="item"><span class="chip ${g.bad ? 'bad' : 'warn'}">${g.bad ? 'Fix' : 'To do'}</span><div class="grow small">${esc(g.msg)}</div>${g.add ? addButton('setup', 'btn sm') : `<button class="btn sm" data-tab="places" ${g.space ? `data-space="${g.space}"` : ''}>Open</button>`}</div>`).join('')}</div>` : ''}
 
     ${yieldSlot()}
 
+    ${reservationsHtml()}
+
     ${assistantHtml()}
-    ${gaps.length ? `<div class="section-title"><h2>Finish setting up</h2><span class="small muted" data-setup-progress>${done} of ${steps.length} done</span></div>
-      <div class="progress" role="progressbar" aria-label="Setup steps done" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${done}"><i style="width:${Math.round((done / steps.length) * 100)}%"></i></div>
-      <div class="list">${gaps.slice(0, 8).map((g) => `<div class="item"><span class="chip ${g.bad ? 'bad' : 'warn'}">${g.bad ? 'Fix' : 'To do'}</span><div class="grow small">${esc(g.msg)}</div>${g.add ? addButton('setup', 'btn sm primary') : `<button class="btn sm" data-tab="places" ${g.space ? `data-space="${g.space}"` : ''}>Open</button>`}</div>`).join('')}</div>` : ''}
     <p class="tiny muted" style="margin-top:22px">Times shown in ${esc(tzDefault.replace('_', ' '))} time.</p>`;
 }
 
@@ -1043,13 +1058,13 @@ function assistantHtml() {
   try { items = MODS.advisor.advise({ now: new Date().toISOString(), properties: S.properties, spaces: S.spaces, listings: S.listings, imports: S.imports, feeds: S.feeds, reservations: S.reservations, ideas: ideasNow(), siteNames: SITES }, { maxItems: 20 }).filter((x) => !SETUP_KINDS.has(x.kind)).slice(0, 5); } catch { items = []; }
   S.advice = items;
   const turns = S.chat.turns.map((t) => `<p class="${t.role === 'user' ? 'me' : ''}">${esc(t.content)}</p>`).join('');
-  return `<div class="section-title"><h2>Assistant</h2><span class="small muted">From your own places and calendar</span></div>
+  return `<div class="section-title"><h2>Assistant</h2><span class="small muted">From your own properties and calendar</span></div>
     ${items.length ? `<div class="list advice" id="assistant">${items.map((x, i) => `<div class="item" data-advice="${esc(x.kind)}"><div class="grow small"><b>${esc(x.title)}</b>${esc(x.detail)}</div>${x.action?.type && x.action.type !== 'none' ? `<button class="btn sm" data-act="advice" data-i="${i}">${esc(x.action.label)}</button>` : ''}</div>`).join('')}</div>`
       : '<div class="card flat small muted" id="assistant">Nothing to suggest right now. Once a space is listed and its calendar is connected, this shows its open weekends and how booked it is.</div>'}
     ${ASSISTANT_CHAT && S.suggest.on && S.spaces.length ? suggestHtml() : ''}
     ${ASSISTANT_CHAT && S.chat.on ? `<div class="card ask" id="ask"><div class="ask-turns" aria-live="polite">${turns}</div>
-      <form data-form="ask"><input type="text" name="question" maxlength="600" required placeholder="Ask about your spaces and dates" aria-label="Ask the assistant" ${S.chat.busy ? 'disabled' : ''}><button class="btn primary" type="submit" ${S.chat.busy ? 'disabled' : ''}>${S.chat.busy ? 'Thinking…' : 'Ask'}</button></form>
-      <p class="tiny muted" style="margin:8px 0 0">It reads your places, sites and booked dates (never guest names or calendar links) and answers from those. It has no market prices and cannot change anything on other sites.</p></div>` : ''}`;
+      <form data-form="ask"><input type="text" name="question" maxlength="600" required placeholder="Ask about your spaces and dates" aria-label="Ask the assistant" ${S.chat.busy ? 'disabled' : ''}><button class="btn" type="submit" ${S.chat.busy ? 'disabled' : ''}>${S.chat.busy ? 'Thinking…' : 'Ask'}</button></form>
+      <p class="tiny muted" style="margin:8px 0 0">It reads your properties, spaces, sites and booked dates (never guest names or calendar links) and answers from those. It has no market prices and cannot change anything on other sites.</p></div>` : ''}`;
 }
 
 // "Suggest next steps": the optimizer function looks at the host's places, sites and calendar links and proposes steps. Each one is
@@ -1066,11 +1081,11 @@ function proposalFigures(n) {
 function suggestHtml() {
   const g = S.suggest;
   const rows = (g.list ?? []).map((x, i) => `<div class="item" data-proposal="${esc(x.kind)}"><div class="grow small"><b>${esc(x.title)}</b>${esc(x.why)}${proposalFigures(x.numbers)}</div>
-      ${PROPOSAL_DO[x.kind] ? `<button class="btn sm primary" data-act="proposaldo" data-i="${i}">${esc(PROPOSAL_DO[x.kind])}</button>` : ''}<button class="btn sm ghost" data-act="proposaldismiss" data-i="${i}">${PROPOSAL_DO[x.kind] ? 'Not now' : 'Got it'}</button></div>`).join('');
+      ${PROPOSAL_DO[x.kind] ? `<button class="btn sm" data-act="proposaldo" data-i="${i}">${esc(PROPOSAL_DO[x.kind])}</button>` : ''}<button class="btn sm ghost" data-act="proposaldismiss" data-i="${i}">${PROPOSAL_DO[x.kind] ? 'Not now' : 'Got it'}</button></div>`).join('');
   return `<div class="card suggest" id="suggest"><div class="head"><div class="small"><b>Not sure what to do next?</b></div>
-      <button class="btn sm primary" data-act="suggest" ${g.busy ? 'disabled' : ''}>${g.busy ? 'Thinking…' : g.list ? 'Suggest again' : 'Suggest next steps'}</button></div>
-    <p class="tiny muted" style="margin:8px 0 0">The assistant reads your places, sites and calendar links (never guest names or calendar links themselves) and proposes steps. It changes nothing: you do each step yourself.</p>
-    <div aria-live="polite">${g.busy ? '<p class="small muted" style="margin:10px 0 0">Looking at your places. This can take up to a minute.</p>' : ''}${g.note ? `<p class="small" style="margin:10px 0 0" data-suggest-note>${esc(g.note)}</p>` : ''}</div>
+      <button class="btn sm" data-act="suggest" ${g.busy ? 'disabled' : ''}>${g.busy ? 'Thinking…' : g.list ? 'Suggest again' : 'Suggest next steps'}</button></div>
+    <p class="tiny muted" style="margin:8px 0 0">The assistant reads your properties, spaces, sites and calendar links (never guest names or calendar links themselves) and proposes steps. It changes nothing: you do each step yourself.</p>
+    <div aria-live="polite">${g.busy ? '<p class="small muted" style="margin:10px 0 0">Looking at your properties. This can take up to a minute.</p>' : ''}${g.note ? `<p class="small" style="margin:10px 0 0" data-suggest-note>${esc(g.note)}</p>` : ''}</div>
     ${rows ? `<div class="list">${rows}</div>` : ''}</div>`;
 }
 // What the page knows about each place for the optimizer: the kind and size the address lookup found (a guest house as a small
@@ -1156,7 +1171,7 @@ function requestsView() {
   const open = S.holds.filter((h) => ['holding', 'safe'].includes(h.status) && Date.parse(h.expires_at) > Date.now());
   const past = S.holds.filter((h) => !open.includes(h));
   return `
-    <div class="section-title"><div><h1>Requests</h1><p class="muted small" style="margin:4px 0 0">Got a request on a request-to-book site? Add it here before accepting. Everyspace holds the dates and tells you when it's safe.</p></div><button class="btn primary" data-act="newreq">New request</button></div>
+    <div class="section-title"><div><h1>Requests</h1><p class="muted small" style="margin:4px 0 0">Got a request on a request-to-book site? Add it here before you accept it.</p><details class="how" style="margin-top:8px"><summary>How this works</summary><p class="small muted" style="margin:8px 0 0">Everyspace holds the dates and tells you when it's safe to accept.</p></details></div><button class="btn primary" data-act="newreq">New request</button></div>
     ${verdictCard(S.verdict)}
     <div class="section-title"><h2>Open</h2></div>
     ${open.length ? `<div class="list">${open.map(holdRow).join('')}</div>` : '<div class="card flat empty">No open requests.</div>'}
@@ -1252,7 +1267,7 @@ function monthView() {
 
 function calendarView() {
   const N = window.innerWidth < 760 ? 14 : 28;
-  if (!S.spaces.length) return `<div class="section-title"><h1>Calendar</h1></div><div class="blank">${ART.reservations}<p>Add a place and its spaces first.</p><div class="row" style="margin-top:8px;justify-content:center">${addButton('calendar')}<button class="btn" data-tab="places">Go to Listings</button></div></div>`;
+  if (!S.spaces.length) return `<div class="section-title"><h1>Calendar</h1></div><div class="blank">${ART.reservations}<p>Add a property and its spaces first.</p><div class="row" style="margin-top:8px;justify-content:center">${addButton('calendar')}<button class="btn" data-tab="places">Go to Listings</button></div></div>`;
   const now = Date.now();
   const byProp = S.properties.map((p) => {
     const tz = validTz(p.timezone); const today = localDay(now, tz);
@@ -1261,12 +1276,14 @@ function calendarView() {
     const hdr = days.map((d, i) => { const n = new Date(`${d}T12:00:00Z`).getUTCDate(); return `<div class="hdr">${i === 0 || n === 1 ? `<b>${mon(d)}</b><br>` : '<br>'}${n}</div>`; }).join('');
     const rows = S.spaces.filter((s) => s.property_id === p.id).map((s) => {
       const fam = related(s.id);
+      const said = []; // what a screen reader hears for the row: the days that are not simply open (the cells are drawn, not read one by one)
       const cells = days.map((d) => {
         const { book, block, held, full, part, clash, label } = dayInfo(s, fam, d, tz, now);
         const cls = ['d', full.length ? 'b' : part ? 'p' : block ? 'k' : '', held ? 'h' : '', clash ? 'x' : '', d === today ? 't' : ''].join(' ');
-        return `<div class="${cls}" style="${book[0] ? siteVar((full[0] ?? book[0]).channel) : ''}" title="${esc(label)}" aria-label="${esc(label)}"></div>`;
+        if (!/: open$/.test(label)) said.push(label);
+        return `<div class="${cls}" style="${book[0] ? siteVar((full[0] ?? book[0]).channel) : ''}" title="${esc(label)}"></div>`;
       }).join('');
-      return `<div class="label">${esc(s.title)}</div><div class="days" style="--n:${N}">${cells}</div>`;
+      return `<div class="label">${esc(s.title)}</div><div class="days" role="img" aria-label="${esc(`${s.title}, next ${N} days: ${said.length ? said.join('; ') : 'open every day'}`)}" style="--n:${N}">${cells}</div>`;
     }).join('');
     return `<div class="card" style="margin-bottom:14px"><h2 style="margin-bottom:12px">${esc(p.title)}</h2><div class="cal"><div></div><div class="days" style="--n:${N}">${hdr}</div>${rows}</div></div>`;
   }).join('');
@@ -1289,16 +1306,16 @@ function calendarView() {
 
 function placesView() {
   if (!S.properties.length) return `<div class="section-title"><h1>Listings</h1></div>
-    <div class="card"><div class="row" style="gap:16px;flex-wrap:nowrap;align-items:center">${ART.listings}<div><h2>Add your first place</h2><p class="muted small" style="margin:6px 0 0">${ADD.failed
-      ? "A place is an address. Tick what you rent there (the whole home, rooms, the pool, parking); next you'll add the sites each one is listed on."
-      : 'A place is an address. Start with the address, then tick what you rent there (the whole home, rooms, the pool, parking) and add the sites it is listed on.'}</p></div></div>
+    <div class="card"><div class="row" style="gap:16px;flex-wrap:nowrap;align-items:center">${ART.listings}<div><h2>Add your first property</h2><p class="muted small" style="margin:6px 0 0">${ADD.failed
+      ? "A property is an address. Tick the spaces you rent there (the whole home, rooms, the pool, parking); next you'll add the sites each one is listed on."
+      : 'A property is an address. Start with the address, then tick the spaces you rent there (the whole home, rooms, the pool, parking) and add the sites each is listed on.'}</p></div></div>
       ${ADD.failed ? placeForm(S.pending ?? {}) : '<div class="add-slot" data-add-slot><p class="muted small" role="status" style="margin:0">Loading…</p></div>'}</div>`;
-  return `<div class="section-title"><div><h1>Listings</h1><p class="muted small" style="margin:4px 0 0">Connect each site's calendar both ways, and choose the one site that books instantly.</p></div><div class="row">${addButton('listings')}<button class="btn" data-act="addplace">Add a place</button></div></div>
+  return `<div class="section-title"><div><h1>Listings</h1><p class="muted small" style="margin:4px 0 0">Your properties, their spaces, and the sites each space is listed on.</p><details class="how" style="margin-top:8px"><summary>How this works</summary><p class="small muted" style="margin:8px 0 0">Connect each site's calendar both ways: Everyspace reads the site's calendar link, and the site reads Everyspace's link. Then choose the one site that books instantly for each space.</p></details></div><div class="row">${addButton('listings')}<button class="btn" data-act="addplace">Add a property</button></div></div>
     ${guideSection() || whereHtml()}
     ${S.properties.map((p) => `<section class="place" id="place-${p.id}">
       <div class="place-head"><div><h2>${esc(p.title)}</h2><div class="small muted" data-place-address>${esc(fullAddress(p) || 'No address yet')}</div></div>
         <div class="place-actions"><button class="btn sm" data-act="addspace" data-id="${p.id}">Add a space</button><button class="btn sm" data-act="editplace" data-id="${p.id}">Edit</button>${p.address ? `<a class="btn sm" data-earn href="../estimate/#address=${encodeURIComponent(fullAddress(p))}">See what it could earn</a>` : ''}<button class="btn sm ghost danger" data-act="delplace" data-id="${p.id}">Remove</button></div></div>
-      ${S.spaces.filter((s) => s.property_id === p.id).map(spaceCard).join('') || `<div class="card" style="margin-top:12px"><p class="muted small" style="margin:0">What do you rent here? Tap to add it.</p>
+      ${S.spaces.filter((s) => s.property_id === p.id).map(spaceCard).join('') || `<div class="card" style="margin-top:12px"><p class="muted small" style="margin:0">What do you rent here? Tap to add a space.</p>
         <div class="quick">${QUICK_TYPES.map((k) => `<button class="btn sm" data-act="quickspace" data-id="${p.id}" data-type="${k}">${esc(SPACE_TYPES[k])}</button>`).join('')}</div></div>`}
     </section>`).join('')}`;
 }
@@ -1361,10 +1378,11 @@ function siteRow(s, l, openSpace) {
         <button data-act="mode" data-id="${l.id}" data-mode="instant" aria-pressed="${l.booking_mode === 'instant'}">Instant Book</button>
         <button data-act="mode" data-id="${l.id}" data-mode="request" aria-pressed="${l.booking_mode === 'request'}">Request to book</button></div></div>
     <details class="more" style="margin-top:8px" ${openSpace || !imp || !feed?.last_fetched_at ? 'open' : ''} data-key="${esc(key)}"><summary>Calendar connection</summary>
-      ${help?.notes.length ? `<p class="calendar-note tiny muted">${esc(help.notes.join(' '))}</p>` : ''}
+      <p class="small" style="margin:8px 0 0">Paste ${esc(siteName(l.channel))}'s calendar link below, then give ${esc(siteName(l.channel))} the Everyspace link.</p>
+      ${help?.notes.length ? `<details class="how" style="margin-top:6px"><summary>How this works</summary><p class="calendar-note tiny muted" style="margin:8px 0 0">${esc(help.notes.join(' '))}</p></details>` : ''}
       <div class="steps" style="margin-top:10px">
         <div class="step"><h4>${siteName(l.channel)} → Everyspace</h4>${calendarHelpSteps(help?.exportSteps, fallback.out)}
-          <form class="copy" data-form="import" data-space="${s.id}" data-channel="${l.channel}"><input type="url" name="url" placeholder="https://… (${esc(siteName(l.channel))} calendar link)" value="${esc(imp?.url ?? '')}" required aria-label="${esc(siteName(l.channel))} calendar link"><button class="btn sm primary" type="submit">${imp ? 'Save & sync' : 'Connect'}</button></form>
+          <form class="copy" data-form="import" data-space="${s.id}" data-channel="${l.channel}"><input type="url" name="url" placeholder="https://… (${esc(siteName(l.channel))} calendar link)" value="${esc(imp?.url ?? '')}" required aria-label="${esc(siteName(l.channel))} calendar link"><button class="btn sm" type="submit">${imp ? 'Save & sync' : 'Connect'}</button></form>
           ${imp?.last_status === 'error' ? `<div class="small" style="color:var(--bad);margin-top:6px">${esc(syncWords(imp.last_error))}</div>` : imp?.last_synced_at ? `<div class="tiny muted" style="margin-top:6px">Read ${imp.event_count ?? 0} dates · ${ago(imp.last_synced_at)}</div>` : ''}</div>
         <div class="step"><h4>Everyspace → ${siteName(l.channel)}</h4>${calendarHelpSteps(help?.importSteps, fallback.in)}
           <p class="small muted" style="margin:0 0 8px">This link shows everything booked on your other sites as “Not available”, never guest names or prices.</p>
@@ -1382,7 +1400,8 @@ function earningsView() {
   const fmtMonth = (p) => new Date(`${p}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   return `<div class="section-title"><div><h1>Earnings</h1><p class="muted small" style="margin:4px 0 0">Finished stays are added once a day.</p></div></div>
     <div class="callout"><div class="big">How Everyspace gets paid</div>
-      <div class="small">Only on money Everyspace brings you: spaces or sites it added for you, and bookings through Everyspace. Never on Airbnb bookings you already had. Each month it's 10% until the fee reaches $30, then 3% on the rest. For example, $1,000 of extra bookings in a month comes to $51. No monthly fee.</div></div>
+      <div class="small">Everyspace takes 10% of the extra money it brings you, until the fee reaches $30 in a month, then 3% of the rest. No monthly fee.</div>
+      <details class="how" style="margin-top:8px"><summary>How this works</summary><p class="small muted" style="margin:8px 0 0">Only on money Everyspace brings you: spaces or sites it added for you, and bookings through Everyspace. Never on Airbnb bookings you already had. For example, $1,000 of extra bookings in a month comes to $51.</p></details></div>
     ${months.size ? [...months].map(([p, m]) => `<div class="section-title"><h2>${fmtMonth(p)}</h2><span class="small muted">Everyspace fee ${money(m.fee)}</span></div>
       <div class="grid2"><div class="card flat"><div class="small muted">Total from finished stays</div><div class="kpi">${money(m.gross)}</div></div>
         <div class="card flat"><div class="small muted">Extra, brought in by Everyspace</div><div class="kpi">${money(m.attributed)}</div></div>
@@ -1414,10 +1433,10 @@ function placeForm(pre = {}, place = null) {
       <div class="picks">${offered.map((x) => `<label class="pick"><input type="checkbox" name="space" data-type="${x.type}" data-title="${esc(x.title)}" ${x.on ? 'checked' : ''}> ${esc(x.title)}</label>`).join('')}</div>
       <p class="tiny muted" style="margin:8px 0 0">A room is set inside the whole home when you tick both, so a booking of one blocks the other.</p></fieldset>`}
     <p class="small" data-place-msg role="alert" style="margin:0;color:var(--bad)"></p>
-    <div class="row">${place || S.properties.length || pre.address ? '<button class="btn" type="button" data-act="close">Cancel</button>' : ''}<button class="btn primary" type="submit">${place ? 'Save' : 'Add place'}</button></div></form>`;
+    <div class="row">${place || S.properties.length || pre.address ? '<button class="btn" type="button" data-act="close">Cancel</button>' : ''}<button class="btn primary" type="submit">${place ? 'Save' : 'Add property'}</button></div></form>`;
 }
 function placeDialog(pre = {}, place = null) {
-  openDialog(`<div class="dh"><h2>${place ? 'Edit this place' : 'Add a place'}</h2>${!place && pre.address ? '<p class="small muted" style="margin:4px 0 0" data-from-estimate>From your estimate. Check it, then press “Add place”.</p>' : ''}</div><div class="db" style="padding-top:0">${placeForm(pre, place)}</div>`);
+  openDialog(`<div class="dh"><h2>${place ? 'Edit this property' : 'Add a property'}</h2>${!place && pre.address ? '<p class="small muted" style="margin:4px 0 0" data-from-estimate>From your estimate. Check it, then press “Add property”.</p>' : ''}</div><div class="db" style="padding-top:0">${placeForm(pre, place)}</div>`);
   enhanceAddress();
 }
 // A place handed over from the estimator: once the host's data has loaded, show the add panel with its address (once).
@@ -1463,7 +1482,7 @@ function addDialog(pending = null) {
   const plain = () => { dlg().classList.remove('wide'); placeDialog(pending ?? {}); if (pending) dlg().dataset.pending = '1'; };
   if (ADD.failed) return plain();
   dlg().classList.add('wide');
-  openDialog(`<div class="dh"><h2>Add a place</h2>${pending ? '<p class="small muted" style="margin:4px 0 0" data-from-estimate>From your estimate. Nothing is saved until you press “Add property”.</p>' : ''}</div>
+  openDialog(`<div class="dh"><h2>Add a property</h2>${pending ? '<p class="small muted" style="margin:4px 0 0" data-from-estimate>From your estimate. Nothing is saved until you press “Add property”.</p>' : ''}</div>
     <div class="db"><div data-add-panel><p class="muted small" role="status" style="margin:0">Loading…</p></div></div>`);
   if (pending) dlg().dataset.pending = '1'; // closing this dialog drops the handed-over place
   const root = dlg().querySelector('[data-add-panel]');
@@ -1507,7 +1526,7 @@ async function saveProperty(result, pending = null) {
   // a. the place
   const pl = result?.place ?? {};
   const street = clean(pl.address, 200), st = clean(pl.state, 2).toUpperCase(), state = /^[A-Z]{2}$/.test(st) ? st : null;
-  const row = { host_id: S.user.id, title: clean(pl.title, 120) || street.slice(0, 120) || 'My place', address: street || null, city: clean(pl.city, 80) || null, ...(state ? { state } : {}), postal_code: clean(pl.zip, 10) || null, timezone: zoneForState(state) };
+  const row = { host_id: S.user.id, title: clean(pl.title, 120) || street.slice(0, 120) || 'My property', address: street || null, city: clean(pl.city, 80) || null, ...(state ? { state } : {}), postal_code: clean(pl.zip, 10) || null, timezone: zoneForState(state) };
   let place;
   try { place = must(await sb.from('properties').insert(row).select('id').single()); }
   catch (e) { if (isAuthError(e)) await sessionOver(); throw e; } // the panel shows the message and its button works again
@@ -1899,7 +1918,7 @@ function kitChanged() {
       ${x.priceLine ? `<p class="small" style="margin:8px 0 0"><b>${esc(x.priceLine)}</b></p>` : ''}
       <ol>${x.steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
       ${listed.has(x.channel) ? `<p class="small muted" style="margin:8px 0 0">Next: connect its calendar under “Listings”.</p>` : `<p class="small muted" style="margin:8px 0 0">${esc(x.afterPosting)}</p>
-        <div class="listed"><input type="url" data-listing-url="${esc(x.channel)}" placeholder="https://… (the listing's web address, optional)" aria-label="${esc(SITES[x.channel] ?? x.name)} listing web address"><button class="btn sm primary" type="button" data-act="marklisted" data-channel="${esc(x.channel)}" data-space="${s.id}">I posted it</button></div>`}
+        <div class="listed"><input type="url" data-listing-url="${esc(x.channel)}" placeholder="https://… (the listing's web address, optional)" aria-label="${esc(SITES[x.channel] ?? x.name)} listing web address"><button class="btn sm" type="button" data-act="marklisted" data-channel="${esc(x.channel)}" data-space="${s.id}">I posted it</button></div>`}
     </div>`).join('') : '<p class="small muted">Tick a site to see its version.</p>'}`;
   // Redraw only when something changed: leaving a field fires a change, and redrawing then would swallow a press on a Copy button.
   if (out._html !== html) { const urls = Object.fromEntries([...out.querySelectorAll('[data-listing-url]')].map((i) => [i.dataset.listingUrl, i.value])); out.innerHTML = html; out._html = html; for (const i of out.querySelectorAll('[data-listing-url]')) if (urls[i.dataset.listingUrl]) i.value = urls[i.dataset.listingUrl]; }
@@ -1977,15 +1996,15 @@ function newRequestDialog() {
   dlg().dataset.kind = 'nights';
   dlg()._siteOpts = siteOpts;
 }
-// ---- "Add listing": the one way in. With no place yet it goes straight to the add-a-property panel; otherwise it asks which of the two.
+// ---- "Add space": the one way in. With no property yet it goes straight to the add-a-property panel; otherwise it asks which of the two.
 function addListing() {
   if (!S.properties.length) return firstPlace();
   const many = S.properties.length > 1;
-  const pick = (p, big) => `<button class="choice" type="button" data-act="addlisting-space" data-id="${p.id}">${big ? `<span class="thumb" aria-hidden="true">${icon(KIND_ICONS.private_room)}</span>` : ''}<span><b>${big ? 'A listing at a place you have' : esc(p.title)}</b><span class="small muted">${big ? `At ${esc(p.title)}: a room, the pool, parking or anything else you rent there` : esc(fullAddress(p) || 'No address yet')}</span></span></button>`;
+  const pick = (p, big) => `<button class="choice" type="button" data-act="addlisting-space" data-id="${p.id}">${big ? `<span class="thumb" aria-hidden="true">${icon(KIND_ICONS.private_room)}</span>` : ''}<span><b>${big ? 'A space at a property you have' : esc(p.title)}</b><span class="small muted">${big ? `At ${esc(p.title)}: a room, the pool, parking or anything else you rent there` : esc(fullAddress(p) || 'No address yet')}</span></span></button>`;
   openDialog(`<div class="dh"><h2>What are you adding?</h2></div>
     <div class="db choices">
       <button class="choice" type="button" data-act="addlisting-property"><span class="thumb" aria-hidden="true">${icon(KIND_ICONS.entire_home)}</span><span><b>A new property</b><span class="small muted">Type the address and Everyspace finds what's there</span></span></button>
-      ${many ? `<div class="choice-group" role="group" aria-labelledby="add-at-h"><div class="choice-head"><span class="thumb" aria-hidden="true">${icon(KIND_ICONS.private_room)}</span><span><b id="add-at-h" style="display:block">A listing at a place you have</b><span class="small muted">A room, the pool, parking or anything else you rent there. Pick the place.</span></span></div>
+      ${many ? `<div class="choice-group" role="group" aria-labelledby="add-at-h"><div class="choice-head"><span class="thumb" aria-hidden="true">${icon(KIND_ICONS.private_room)}</span><span><b id="add-at-h" style="display:block">A space at a property you have</b><span class="small muted">A room, the pool, parking or anything else you rent there. Pick the property.</span></span></div>
         ${S.properties.map((p) => pick(p, false)).join('')}</div>` : pick(S.properties[0], true)}
     </div>
     <div class="df"><button class="btn" type="button" data-act="close">Cancel</button></div>`);
@@ -2004,7 +2023,7 @@ function addSpaceDialog(propertyId) {
   const first = S.spaces.some((x) => x.property_id === propertyId && x.category === 'entire_home') ? 'private_room' : 'entire_home';
   const inside = first === 'private_room' && homes.length > 0;
   openDialog(`<form method="dialog" data-form="space" data-property="${p.id}">
-    <div class="dh"><h2>Add a listing</h2><p class="small muted" style="margin:4px 0 0">At ${esc(p.title)}. Anything you rent out there.</p></div>
+    <div class="dh"><h2>Add a space</h2><p class="small muted" style="margin:4px 0 0">At ${esc(p.title)}. Anything you rent out there.</p></div>
     <div class="db stack">
       <fieldset class="picks-set"><legend>What is it?</legend>
         <div class="kinds">${Object.entries(SPACE_TYPES).map(([k, v]) => `<label class="kind"><input type="radio" name="category" value="${k}" ${k === first ? 'checked' : ''}>${icon(KIND_ICONS[k] ?? KIND_ICONS.other)}<span>${v}</span></label>`).join('')}</div></fieldset>
@@ -2013,7 +2032,7 @@ function addSpaceDialog(propertyId) {
         <span class="tiny muted" style="display:block;margin-top:5px;font-weight:400">If it's inside, a booking of the whole home blocks it, and a booking of it blocks the whole home.</span></label>
       <label class="f">How many are there? <span class="muted" style="font-weight:400">(1 for a home; more for identical kayaks or parking spots)</span><input type="number" name="quantity" min="1" max="500" value="1"></label>
     </div>
-    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add listing</button></div></form>`);
+    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add space</button></div></form>`);
   dlg().querySelector('input[name="category"]:checked')?.focus();
 }
 // ---- "Set up <place>": the guided steps after a property is added (connect existing sites first, then photos, then more sites).
@@ -2080,7 +2099,7 @@ function whereHtml() {
     <p class="small muted">Everyspace prepares the listing for each site. You publish it there.</p>
     ${rows.map(({ space, sites }) => `<div class="where-item" data-where="${space.id}"><b>${esc(space.title)}</b> <span class="small muted">${esc(SPACE_TYPES[space.category] ?? '')}</span>
       <ul class="where-sites" aria-label="Sites that suit it">${sites.map((c) => `<li data-site="${c}"><span class="site" style="${siteVar(c)}">${esc(SITES[c])}</span>${calTag(c) ? `<span class="note">${esc(calTag(c))}</span>` : ''}</li>`).join('')}</ul>
-      <div class="row"><button class="btn sm primary" data-act="whereprep" data-id="${space.id}">Prepare the listing</button><button class="btn sm" data-act="whereadd" data-id="${space.id}">Already on one of these</button></div></div>`).join('')}
+      <div class="row"><button class="btn sm" data-act="whereprep" data-id="${space.id}">Prepare the listing</button><button class="btn sm" data-act="whereadd" data-id="${space.id}">Already on one of these</button></div></div>`).join('')}
   </section>`;
 }
 const capSentence = (channel) => { try { return MODS.caps?.connectSentence?.(channel) ?? ''; } catch { return ''; } };
@@ -2186,7 +2205,7 @@ document.addEventListener('click', async (e) => {
   else if (a === 'syncall') { await busy(t, () => syncSpace(null)); }
   else if (a === 'check') { await busy(t, () => check(t.dataset.id)); }
   else if (a === 'release') {
-    if (!confirm('Mark this request as declined? The held dates are freed for other requests.')) return;
+    if (!await ask({ title: 'Decline this request?', body: 'The held dates are freed for other requests.', ok: 'Decline request' })) return;
     await busy(t, async () => { const r = await callFn('booking-guard', { action: 'release', hold_id: t.dataset.id }); if (r.expired) { await endSession(); return; } if (r.error) throw new Error(r.error); S.verdict = null; await loadAll(); render(); toast('Request released.'); });
   }
   else if (a === 'addplace') { addDialog(); }
@@ -2248,15 +2267,32 @@ document.addEventListener('click', async (e) => {
   }
   else if (a === 'makefeed') { await busy(t, async () => { must(await sb.from('calendar_feeds').insert({ space_id: t.dataset.space, for_channel: t.dataset.channel })); await loadAll(); render(); }); }
   else if (a === 'delsite' || a === 'delspace' || a === 'delplace') {
-    const what = { delsite: 'this site from the space', delspace: 'this space, its sites and its bookings', delplace: 'this place and everything in it' }[a];
-    if (!confirm(`Remove ${what}? This can't be undone.`)) return;
+    const l0 = a === 'delsite' ? S.listings.find((x) => x.id === t.dataset.id) : null;
+    const sp0 = a === 'delspace' ? S.spaces.find((x) => x.id === t.dataset.id) : null; const pr0 = a === 'delplace' ? S.properties.find((x) => x.id === t.dataset.id) : null;
+    const words = {
+      delsite: { title: `Remove ${siteName(l0?.channel)} from “${spaceTitle(l0?.space_id)}”?`, body: 'Its calendar connection is removed too. You can undo this for a few seconds.', ok: 'Remove site' },
+      delspace: { title: `Remove “${sp0?.title ?? 'this space'}”?`, body: "Its sites, calendar links and bookings are removed with it. This can't be undone.", ok: 'Remove space' },
+      delplace: { title: `Remove “${pr0?.title ?? 'this property'}”?`, body: "Everything in it is removed: its spaces, sites and bookings. This can't be undone.", ok: 'Remove property' } }[a];
+    if (!await ask(words)) return;
     const table = { delsite: 'channel_listings', delspace: 'spaces', delplace: 'properties' }[a];
     await busy(t, async () => {
-      if (a === 'delsite') { const l = S.listings.find((x) => x.id === t.dataset.id); if (l) { must(await sb.from('calendar_imports').delete().eq('space_id', l.space_id).eq('channel', l.channel)); must(await sb.from('calendar_feeds').delete().eq('space_id', l.space_id).eq('for_channel', l.channel)); } }
+      let again = null;
+      if (a === 'delsite' && l0) {
+        const imp = S.imports.find((x) => x.space_id === l0.space_id && x.channel === l0.channel); const feed = S.feeds.find((x) => x.space_id === l0.space_id && x.for_channel === l0.channel);
+        again = async () => { // puts back the site, its calendar link and its Everyspace link (same token, so nothing has to be pasted again on the other site)
+          await busy(null, async () => {
+            must(await sb.from('channel_listings').insert({ id: l0.id, space_id: l0.space_id, channel: l0.channel, status: l0.status, booking_mode: l0.booking_mode, url: l0.url }));
+            if (imp?.url) must(await sb.from('calendar_imports').insert({ space_id: l0.space_id, channel: l0.channel, url: imp.url }));
+            if (feed?.token) must(await sb.from('calendar_feeds').insert({ space_id: l0.space_id, for_channel: l0.channel, token: feed.token }));
+            await loadAll(); render(); refreshEditorSites(true); toast('Restored.', false, true);
+          });
+        };
+        must(await sb.from('calendar_imports').delete().eq('space_id', l0.space_id).eq('channel', l0.channel)); must(await sb.from('calendar_feeds').delete().eq('space_id', l0.space_id).eq('for_channel', l0.channel));
+      }
       must(await sb.from(table).delete().eq('id', t.dataset.id));
       if (a === 'delplace') saveIdeas(t.dataset.id, null);
       if (a === 'delspace') { try { localStorage.removeItem(draftKey(t.dataset.id)); } catch { /* nothing kept */ } }
-      await loadAll(); render(); refreshEditorSites(true); toast('Removed.');
+      await loadAll(); render(); refreshEditorSites(true); toast('Removed.', false, false, again);
     });
   }
 });
@@ -2363,8 +2399,8 @@ document.addEventListener('submit', async (e) => {
       delete dlg().dataset.pending; clearPending();
       if (dlg().open) closeDialog();
       S.tab = 'places'; await loadAll(); render(); $(`#place-${place.id}`)?.scrollIntoView({ block: 'start' });
-      if (missed.length) toast(`Place added, but ${missed.join(', ')} couldn't be added. Use “Add a space”.`, true);
-      else toast(added ? `Place added with ${added} space${added > 1 ? 's' : ''}. Now add the sites each one is listed on.` : 'Place added. Now add what you rent there.', false, true);
+      if (missed.length) toast(`Property added, but ${missed.join(', ')} couldn't be added. Use “Add a space”.`, true);
+      else toast(added ? `Property added with ${added} space${added > 1 ? 's' : ''}. Now add the sites each one is listed on.` : 'Property added. Now add the spaces you rent there.', false, true);
     } else if (kind === 'editor') {
       await saveEditor(f);
     } else if (kind === 'space') {

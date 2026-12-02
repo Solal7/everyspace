@@ -258,7 +258,7 @@ try {
     check(mods().length === 0 && asked.some((p) => p.endsWith('/host/add-property.css')), `on load the panel's styles are linked and none of its scripts is asked for (${mods()})`);
     await goPlaces(page); await page.waitForSelector('[data-add-slot] .ap input[name=address]');
     check(mods().length === 3, `opening Listings on an empty account loads the panel, the lookup and the suggestions, each once (${mods()})`);
-    check(/Add your first place/.test(await view(page)) && await page.locator('form[data-form=place]').count() === 0, 'empty account: the add panel is on the page, in place of the old form');
+    check(/Add your first property/.test(await view(page)) && await page.locator('form[data-form=place]').count() === 0, 'empty account: the add panel is on the page, in place of the old form');
     check(await page.locator('.ap [data-ap=cancel]').count() === 0 && await page.locator('[data-act=estimatefirst]').count() === 0, 'the first-place panel has no Cancel (there is nothing to go back to), and no “See what it could earn first”');
     check(seen.county.length === 0 && seen.other.length === 0 && (await scans(page)).length === 0, 'nothing is looked up before the host types');
     const addr = page.locator('[data-add-slot] input[name=address]');
@@ -432,7 +432,7 @@ try {
     await noToast(page);
     // Cancel closes the dialog without saving, whatever was ticked or pasted
     await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] .ap input[name=address]');
-    check(await page.locator('dialog input[name=address]').inputValue() === '', 'each “Add a place” starts with an empty panel');
+    check(await page.locator('dialog input[name=address]').inputValue() === '', 'each “Add a property” starts with an empty panel');
     await page.fill('dialog input[name=address]', '12 Elm St, Pasadena, CA 91101'); await page.click('dialog [data-ap=scan]'); await found(page, 'dialog');
     await page.locator('dialog [data-idea=pool]').check(); await page.locator('dialog [data-idea=parking_spot]').check(); await page.locator('dialog [data-ap=paste]').fill('https://swimply.com/pooldetails/777\nhttps://www.airbnb.com/rooms/12345');
     const box = await page.locator('dialog[open]').boundingBox();
@@ -516,7 +516,7 @@ try {
     await page.keyboard.press('Escape'); await closed(page);
     check(await page.evaluate(() => sessionStorage.length) === 0 && b.count('POST', '/rest/v1/properties') === 0, `closing the panel drops the handed-over address and saves nothing (${await page.evaluate(() => JSON.stringify(Object.entries(sessionStorage)))}, ${b.count('POST', '/rest/v1/properties')})`);
     await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] .ap input[name=address]');
-    check(await page.locator('dialog input[name=address]').inputValue() === '' && await page.locator('dialog [data-from-estimate]').count() === 0, 'the next “Add a place” starts empty');
+    check(await page.locator('dialog input[name=address]').inputValue() === '' && await page.locator('dialog [data-from-estimate]').count() === 0, 'the next “Add a property” starts empty');
     await context.close();
   }
 
@@ -525,7 +525,7 @@ try {
     const b = new Backend(empty()); const { context, page } = await open(b, { signedIn: false, viewport: { width: 390, height: 844 } });
     await page.goto(PAGE + HANDOFF); await page.waitForSelector('#authForm');
     const note = await page.locator('[data-pending]').innerText();
-    check(/^Sign in to add 1829 South Cochran Avenue, Los Angeles, CA 90019 to your places\. Nothing is saved until you press “Add property”\./.test(note), `the sign-in screen says what is waiting (${note})`);
+    check(/^Sign in to add 1829 South Cochran Avenue, Los Angeles, CA 90019 to your properties\. Nothing is saved until you press “Add property”\./.test(note), `the sign-in screen says what is waiting (${note})`);
     check(await hscroll(page) <= 0, 'phone: the sign-in screen with the note does not scroll sideways');
     await shot(page, 'signin-note-390');
     await page.reload(); await page.waitForSelector('#authForm [name=email]'); // the address is no longer in the link: it and the ticked ideas come back from this tab's storage
@@ -600,15 +600,15 @@ try {
     await page.route('**/host/add-property.js', (r) => r.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' }));
     await page.goto(PAGE); await page.waitForSelector('.tabs'); await goPlaces(page);
     await page.waitForSelector('form[data-form=place] #place-address');
-    check(/Add your first place/.test(await view(page)) && await page.locator('.ap').count() === 0 && await page.locator('.pick input[type=checkbox]').count() === 9 && await page.locator('[data-act=estimatefirst]').count() === 0, 'without the panel, an empty account gets the plain add-a-place form (and no “See what it could earn first”)');
+    check(/Add your first property/.test(await view(page)) && await page.locator('.ap').count() === 0 && await page.locator('.pick input[type=checkbox]').count() === 9 && await page.locator('[data-act=estimatefirst]').count() === 0, 'without the panel, an empty account gets the plain add-a-place form (and no “See what it could earn first”)');
     await page.fill('#place-address', '12 Elm St, Pasadena, CA 91101'); await page.locator('.pick', { hasText: 'Whole home' }).click(); await page.locator('.pick', { hasText: /^\s*Room\s*$/ }).click();
     await page.click('form[data-form=place] button[type=submit]');
-    check(/Place added with 2 spaces\. Now add the sites each one is listed on\./.test(await toastText(page)), 'the plain form adds the place and what was ticked');
+    check(/Property added with 2 spaces\. Now add the sites each one is listed on\./.test(await toastText(page)), 'the plain form adds the property and what was ticked');
     const place = posts(b, 'properties')[0]; const sp = posts(b, 'spaces');
     check(place.title === '12 Elm St' && place.address === '12 Elm St' && place.city === 'Pasadena' && place.state === 'CA' && place.postal_code === '91101' && sp.length === 2 && sp[0].category === 'entire_home' && sp[1].parent_space_id === b.db.spaces[0].id, `with the same values as before (${JSON.stringify(place)})`);
     await noToast(page);
     await page.click('[data-act=addplace]'); await page.waitForSelector('dialog[open] form[data-form=place] #place-address');
-    check(await page.locator('dialog .ap').count() === 0 && !(await page.locator('dialog').evaluate((d) => d.classList.contains('wide'))), '“Add a place” opens the plain form in its dialog');
+    check(await page.locator('dialog .ap').count() === 0 && !(await page.locator('dialog').evaluate((d) => d.classList.contains('wide'))), '“Add a property” opens the plain form in its dialog');
     await page.fill('dialog [name=title]', 'North field'); await page.click('dialog [type=submit]'); await closed(page);
     check(posts(b, 'properties')[1].title === 'North field' && posts(b, 'properties')[1].address === null, 'and that form still adds a place by name alone');
     check((await scans(page)).length === 0, 'nothing was looked up');
@@ -774,7 +774,7 @@ try {
     const titles = await page.locator('#assistant .item b').allInnerTexts();
     check(JSON.stringify(titles.filter((t) => t.startsWith('Add “'))) === JSON.stringify(['Add “Driveway parking” at 1829 South Cochran Avenue']), `only the idea that was not added is suggested (${JSON.stringify(titles)})`);
     // removing the place forgets its ideas
-    await goPlaces(page); page.once('dialog', (d) => d.accept()); await page.click(`#place-${placeId} [data-act=delplace]`); await page.waitForFunction((id) => !document.getElementById(`place-${id}`), placeId);
+    await goPlaces(page); await page.click(`#place-${placeId} [data-act=delplace]`); await page.click('dialog.ask [data-ask=ok]'); await page.waitForFunction((id) => !document.getElementById(`place-${id}`), placeId);
     check(JSON.stringify(await page.evaluate(() => JSON.parse(localStorage.getItem('everyspace.ideas')))) === '{}', 'removing a place forgets its ideas');
     await context.close();
     // when the lookup finds nothing here, the ideas that came with the estimate are the ones kept

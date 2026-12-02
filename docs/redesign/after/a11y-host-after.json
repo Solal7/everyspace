@@ -1,0 +1,108 @@
+{
+ "repo": "/Users/solalchasques/everyspace-redesign/wt-engine",
+ "measuredAt": "2026-12-02T09:02:56.838Z",
+ "clock": "2026-06-11T03:30:00.000Z",
+ "axe": "4.12.1",
+ "results": [
+  {
+   "screen": "host-today",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 31,
+   "interactive": 59,
+   "under44": 0,
+   "under24": 0,
+   "under44Examples": [],
+   "textChars": 8651,
+   "textUnder16Pct": 22,
+   "smallSizes": {
+    "13": 23,
+    "14": 1541,
+    "15": 359
+   },
+   "bodyFontPx": 16
+  },
+  {
+   "screen": "host-calendar",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 24,
+   "interactive": 14,
+   "under44": 0,
+   "under24": 0,
+   "under44Examples": [],
+   "textChars": 1339,
+   "textUnder16Pct": 79,
+   "smallSizes": {
+    "12": 110,
+    "13": 215,
+    "14": 733
+   },
+   "bodyFontPx": 16
+  },
+  {
+   "screen": "host-places",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 26,
+   "interactive": 92,
+   "under44": 0,
+   "under24": 0,
+   "under44Examples": [],
+   "textChars": 7462,
+   "textUnder16Pct": 98,
+   "smallSizes": {
+    "13": 336,
+    "14": 6998
+   },
+   "bodyFontPx": 16
+  },
+  {
+   "screen": "host-requests",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 19,
+   "interactive": 14,
+   "under44": 0,
+   "under24": 0,
+   "under44Examples": [],
+   "textChars": 913,
+   "textUnder16Pct": 96,
+   "smallSizes": {
+    "13": 10,
+    "14": 862
+   },
+   "bodyFontPx": 16
+  },
+  {
+   "screen": "host-earnings",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 27,
+   "interactive": 16,
+   "under44": 1,
+   "under24": 1,
+   "under44Examples": [
+    "input \"\" 1x1"
+   ],
+   "textChars": 1493,
+   "textUnder16Pct": 72,
+   "smallSizes": {
+    "13": 27,
+    "14": 760,
+    "15": 281
+   },
+   "bodyFontPx": 16
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 // Host Console: adding a listing, editing it, and "Where to list it" e2e with a fully mocked backend. Never touches a real Supabase
 // project: every request to *.supabase.co is answered by the in-test Backend below, and anything unknown is aborted and fails the run.
-// Covers: the one "Add listing" button (header on wide screens, raised middle button of the bottom bar on phones, on every tab), the
+// Covers: the one "Add space" button (header on wide screens, raised middle button of the bottom bar on phones, on every tab), the
 // "What are you adding?" chooser (none with no places), the add-a-listing form, the three-part listing editor (basics to the account,
 // details kept in this browser, each site's web address by id), the paste helper and its price rule, the "Where to list it" card after
 // adding a property or a listing, focus returning to the control that opened a dialog, 320 px, dark, and what happens without the helper modules.
@@ -261,13 +261,13 @@ try {
       await goTab(page, k);
       const a = await page.evaluate(() => { const all = [...document.querySelectorAll('header [data-act=addlisting]')]; const e = all[0]; const r = e.getBoundingClientRect(); const h = document.querySelector('header.top').getBoundingClientRect(); const cs = getComputedStyle(e);
         return { n: all.length, text: e.innerText.trim(), name: e.getAttribute('aria-label'), w: Math.round(r.width), h: Math.round(r.height), inHeader: r.top >= h.top && r.bottom <= h.bottom + 1 && r.left >= 0 && r.right <= innerWidth, position: cs.position, bg: cs.backgroundColor, icon: Boolean(e.querySelector('svg')) }; });
-      check(a.n === 1 && a.text === 'Add listing' && a.name === 'Add listing' && a.inHeader && a.position !== 'fixed' && a.h >= 44 && a.w >= 44 && a.icon && a.bg === 'rgb(233, 169, 25)', `1280 px ${k}: “Add listing” is in the header, a primary button at least 44 px tall (${JSON.stringify([a.w, a.h, a.text])})`);
+      check(a.n === 1 && a.text === 'Add space' && a.name === 'Add space' && a.inHeader && a.position !== 'fixed' && a.h >= 44 && a.w >= 44 && a.icon && a.bg !== 'rgb(233, 169, 25)', `1280 px ${k}: “Add space” is in the header, a plain (not amber: each view has one main button of its own) button at least 44 px tall (${JSON.stringify([a.w, a.h, a.text])})`);
     }
     check(same(await page.locator('.tabs button').evaluateAll((els) => els.map((x) => x.dataset.tab)), TAB_KEYS) && await hscroll(page) <= 0, '1280 px: the five tabs are as they were, and nothing scrolls sideways');
     await goTab(page, 'today'); await shot(page, 'add-button-today');
     await goTab(page, 'places');
     const main = await page.evaluate(() => { const e = document.querySelector('main .section-title [data-act=addlisting]'); return { text: e?.innerText.trim(), primary: e?.classList.contains('primary'), first: e?.parentElement.firstElementChild === e, addplace: document.querySelectorAll('[data-act=addplace]').length, placeIsPrimary: document.querySelector('[data-act=addplace]').classList.contains('primary') }; });
-    check(main.text === 'Add listing' && main.primary && main.first && main.addplace === 1 && !main.placeIsPrimary, `Listings: “Add listing” is the main button; “Add a place” is still there, beside it (${JSON.stringify(main)})`);
+    check(main.text === 'Add space' && main.primary && main.first && main.addplace === 1 && !main.placeIsPrimary, `Listings: “Add space” is the main button; “Add a property” is still there, beside it (${JSON.stringify(main)})`);
     check(await page.locator('#wherelist').count() === 0, 'an account that has just been opened shows no “Where to list it” card, even with a space on no site');
     // keyboard: the button can be reached and pressed without a mouse
     await page.locator('header [data-act=addlisting]').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('dialog[open] [data-act=addlisting-property]');
@@ -287,7 +287,7 @@ try {
             tabsW: Math.round(Math.min(...tabs.map((t) => t.width))), tabsH: Math.round(Math.min(...tabs.map((t) => t.height))) }; });
         check(a.n === 1 && a.position === 'fixed' && a.bottomIn && !a.overlap && a.left === 3 && a.right === 2 && Math.abs(a.cx - a.vw / 2) <= a.vw / 6 && a.raised > 0,
           `${width} px ${k}: “Add” is in the bottom bar's row, in its middle third with tabs on both sides, and stands ${a.raised} px above the bar (centre ${a.cx} of ${a.vw})`);
-        check(a.w >= 44 && a.h >= 44 && a.circle[0] >= 44 && a.icon && same(a.label, ['Add']) && a.name === 'Add listing' && a.tabsW >= 44 && a.tabsH >= 44, `${width} px ${k}: it is at least 44 px, a plus over the label “Add”, and the five tabs keep their size (${JSON.stringify([a.w, a.h, a.tabsW, a.tabsH])})`);
+        check(a.w >= 44 && a.h >= 44 && a.circle[0] >= 44 && a.icon && same(a.label, ['Add']) && a.name === 'Add space' && a.tabsW >= 44 && a.tabsH >= 44, `${width} px ${k}: it is at least 44 px, a plus over the label “Add”, and the five tabs keep their size (${JSON.stringify([a.w, a.h, a.tabsW, a.tabsH])})`);
         check(await hscroll(p) <= 0, `${width} px ${k}: no horizontal scroll`);
       }
       check(same(await p.locator('.tabs button').evaluateAll((els) => els.map((x) => x.innerText.trim())), ['Today', 'Calendar', 'Listings', 'Requests', 'Earnings']), `${width} px: the five tabs stay, in the same order`);
@@ -310,7 +310,7 @@ try {
   {
     const b = new Backend(empty()); const { context, page } = await open(b);
     const t = await page.evaluate(() => ({ empty: document.querySelector('[data-res-empty] [data-act=addlisting]')?.innerText.trim(), primary: document.querySelector('[data-res-empty] [data-act=addlisting]')?.classList.contains('primary'), setup: [...document.querySelectorAll('.progress + .list .item')].map((r) => [r.querySelector('.grow').textContent, r.querySelector('button').dataset.act, r.querySelector('button').innerText.trim()]) }));
-    check(t.empty === 'Add listing' && t.primary && same(t.setup, [['Add your first place to get started.', 'addlisting', 'Add listing']]), `empty account: Today's empty state and its “Finish setting up” row both lead to “Add listing” (${JSON.stringify(t)})`);
+    check(t.empty === 'Add property' && t.primary && same(t.setup, [['Add your first property to get started.', 'addlisting', 'Add property']]), `empty account: Today's empty state and its “Finish setting up” row both lead to “Add property” (${JSON.stringify(t)})`);
     await page.click('[data-res-empty] [data-act=addlisting]');
     await page.waitForFunction(() => document.activeElement?.name === 'address' && Boolean(document.activeElement.closest('[data-add-slot] .ap')));
     check(await page.locator('dialog[open]').count() === 0 && await page.locator('button[data-tab=places][aria-current=page]').count() === 1 && (await page.locator('main h1').innerText()) === 'Listings', 'with no places “Add listing” skips the chooser: it opens Listings with the caret in the add-a-property panel');
@@ -366,7 +366,7 @@ try {
     const ch = await page.evaluate(() => { const d = document.querySelector('dialog[open]'); return { heading: d.querySelector('h2').textContent, first: d.querySelector('[data-act=addlisting-property]').innerText.replace(/\s*\n\s*/g, ' | '), group: d.querySelector('.choice-group b').textContent,
       picks: [...d.querySelectorAll('[data-act=addlisting-space]')].map((x) => [x.dataset.id, x.innerText.replace(/\s*\n\s*/g, ' | ')]), h: Math.round(d.querySelector('[data-act=addlisting-property]').getBoundingClientRect().height), text: d.innerText }; });
     check(ch.heading === 'What are you adding?' && ch.first === "A new property | Type the address and Everyspace finds what's there" && ch.h >= 64, `the chooser asks “What are you adding?”; its first large choice is a new property, with its one line (${ch.first})`);
-    check(ch.group === 'A listing at a place you have' && same(ch.picks, [['p1', `Maple House | ${MAPLE}`], ['p2', 'North field | No address yet']]) && !BANNED.test(ch.text), `the second is a listing at a place you have, with each place to pick from (${JSON.stringify(ch.picks)})`);
+    check(ch.group === 'A space at a property you have' && same(ch.picks, [['p1', `Maple House | ${MAPLE}`], ['p2', 'North field | No address yet']]) && !BANNED.test(ch.text), `the second is a space at a property you have, with each property to pick from (${JSON.stringify(ch.picks)})`);
     await shot(page, 'chooser');
     // a new property -> the existing add-a-property panel
     await page.click('dialog [data-act=addlisting-property]'); await page.waitForSelector('dialog[open] .ap input[name=address]');
@@ -392,7 +392,7 @@ try {
     const sp = posts(b, 'spaces')[0]; const newId = b.db.spaces.at(-1).id;
     check(posts(b, 'spaces').length === 1 && same(sp, { property_id: 'p2', title: 'Gravel pad by the gate', category: 'storage', parent_space_id: null, quantity: 1 }), `the listing is saved to the place that was picked, with the kind and name that were chosen (${JSON.stringify(sp)})`);
     check(await page.locator('button[data-tab=places][aria-current=page]').count() === 1 && await page.locator(`#place-p2 #space-${newId} h3`).innerText() === 'Gravel pad by the gate' && /^Space added\./.test(await page.locator('.toast').innerText()), 'it lands on Listings, where the new card is under its place');
-    check(same(await focusIs(page), ['addlisting', 'top']), 'and the focus is back on “Add listing”');
+    check(same(await focusIs(page), ['addlisting', 'top']), 'and the focus is back on “Add space”');
     // ---- 3b. "Where to list it" after adding a listing
     const w = await page.evaluate(() => [...document.querySelectorAll('#wherelist [data-where]')].map((r) => [r.dataset.where, r.querySelector('b').textContent, [...r.querySelectorAll('.where-sites li')].map((li) => li.dataset.site), [...r.querySelectorAll('button')].map((x) => x.dataset.act)]));
     check(same(w, [[newId, 'Gravel pad by the gate', ['neighbor', 'craigslist', 'facebook'], ['whereprep', 'whereadd']]]), `after adding a listing the card shows that space only (not the pool that was already on no site), with three sites and both buttons (${JSON.stringify(w)})`);
@@ -409,7 +409,7 @@ try {
     const one = await open(new Backend(onePlace()));
     await one.page.click('header [data-act=addlisting]'); await one.page.waitForSelector('dialog[open] [data-act=addlisting-space]');
     const c1 = await one.page.locator('dialog [data-act=addlisting-space]').evaluateAll((els) => els.map((x) => [x.dataset.id, x.innerText.replace(/\s*\n\s*/g, ' | '), Math.round(x.getBoundingClientRect().height)]));
-    check(c1.length === 1 && c1[0][0] === 'p1' && /^A listing at a place you have \| At Maple House:/.test(c1[0][1]) && c1[0][2] >= 64, `with one place the second choice is one large button for that place (${c1[0]?.[1]})`);
+    check(c1.length === 1 && c1[0][0] === 'p1' && /^A space at a property you have \| At Maple House:/.test(c1[0][1]) && c1[0][2] >= 64, `with one property the second choice is one large button for that property (${c1[0]?.[1]})`);
     await one.page.click('dialog [data-act=addlisting-space]'); await one.page.waitForSelector('dialog[open] form[data-form=space][data-property=p1]');
     check(true, 'and it opens the add form for it');
     await one.context.close();
@@ -470,7 +470,8 @@ try {
     check(lp.length === 2 && lp[1].query === '?id=eq.l3' && same(lp[1].body, { url: null }), 'an empty box clears the address');
     check((await page.locator('dialog [name=headline]').inputValue()) === 'Bright bungalow near the park' && await page.locator('dialog[open] [data-editor=s1]').count() === 1, 'saving an address leaves the rest of the editor as it was');
     // remove a site from the editor
-    page.once('dialog', (d) => d.accept()); await page.click('dialog .esite[data-esite=l3] [data-act=delsite]'); await page.waitForFunction(() => document.querySelectorAll('dialog .esite').length === 2);
+    await page.click('dialog .esite[data-esite=l3] [data-act=delsite]'); await page.waitForSelector('dialog.ask[open]');
+    check(await page.locator('dialog.ask h2').innerText() === 'Remove Booking.com from “Maple bungalow”?' && await page.evaluate(() => document.activeElement.textContent.trim()) === 'Cancel', 'removing a site asks in the page first, with Cancel focused'); await page.click('dialog.ask [data-ask=ok]'); await page.waitForFunction(() => document.querySelectorAll('dialog .esite').length === 2);
     check(!b.db.channel_listings.some((l) => l.id === 'l3') && await page.locator('dialog[open] [data-editor=s1]').count() === 1 && /Listed on Airbnb and Vrbo/.test(await page.locator('#space-s1 .lstatus').textContent()), 'Remove takes the site off the listing, and the editor stays open without it');
     await noToast(page);
     // "Prepare it for more sites": the kit, with the details (even ones not saved yet) already in it
@@ -571,7 +572,7 @@ try {
     const dark = await open(new Backend(places()), { scheme: 'dark' }); const d = dark.page;
     await d.evaluate(() => { S.justAdded = ['s3']; }); await goTab(d, 'places'); await d.waitForSelector('#wherelist');
     const dk = await d.evaluate(() => { const c = (s, p = 'backgroundColor') => getComputedStyle(document.querySelector(s))[p]; return { add: c('header [data-act=addlisting]'), ink: c('header [data-act=addlisting]', 'color'), where: c('#wherelist'), chip: c('#wherelist .where-sites li'), note: c('#wherelist .note', 'color') }; });
-    check(dk.add === 'rgb(240, 185, 58)' && dk.ink === 'rgb(27, 29, 23)' && dk.where === 'rgb(32, 35, 29)' && dk.chip === 'rgb(32, 35, 29)' && dk.note === 'rgb(163, 164, 147)', `dark: the Add button and the “Where to list it” card use the dark theme (${JSON.stringify(dk)})`);
+    check(dk.add === 'rgb(32, 35, 29)' && dk.ink === 'rgb(236, 234, 223)' && dk.where === 'rgb(32, 35, 29)' && dk.chip === 'rgb(32, 35, 29)' && dk.note === 'rgb(163, 164, 147)', `dark: the Add button (plain now, not amber) and the “Where to list it” card use the dark theme (${JSON.stringify(dk)})`);
     await openEditor(d, 's1');
     const de = await d.evaluate(() => { const c = (s, p = 'backgroundColor') => getComputedStyle(document.querySelector(s))[p]; return { dialog: c('dialog'), ink: c('dialog h2', 'color'), field: c('dialog [name=headline]'), paste: c('dialog .pastebox'), line: c('dialog .epart', 'borderTopColor') }; });
     check(de.dialog === 'rgb(32, 35, 29)' && de.ink === 'rgb(236, 234, 223)' && de.field === 'rgb(32, 35, 29)' && de.paste === 'rgb(42, 46, 38)' && de.line === 'rgb(58, 63, 52)', `dark: the editor uses the dark surfaces and inks (${JSON.stringify(de)})`);

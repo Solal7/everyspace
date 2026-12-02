@@ -162,7 +162,7 @@ export function createPhotoStore(deps) {
       const current = generation;
       /** @type {Array<{id: string, file: Blob, prepared?: Awaited<ReturnType<typeof shrink>>}>} */ const batch = [];
       for (const file of files) {
-        if (items.length >= MAX_PHOTOS) { refused.push(`${file.name}: a place holds up to ${MAX_PHOTOS} photos`); continue; }
+        if (items.length >= MAX_PHOTOS) { refused.push(`${file.name}: a property holds up to ${MAX_PHOTOS} photos`); continue; }
         if (!TYPES.includes(file.type)) { refused.push(formatRefusal(file)); continue; }
         if (file.size > MAX_FILE_BYTES) { refused.push(`${file.name}: larger than 20 MB`); continue; }
         let prepared;
@@ -171,7 +171,7 @@ export function createPhotoStore(deps) {
           try { prepared = await shrink(file); } catch { refused.push(formatRefusal(file)); }
           if (current !== generation) return { added: 0, refused };
           if (!prepared) continue;
-          if (items.length >= MAX_PHOTOS) { refused.push(`${file.name}: a place holds up to ${MAX_PHOTOS} photos`); continue; }
+          if (items.length >= MAX_PHOTOS) { refused.push(`${file.name}: a property holds up to ${MAX_PHOTOS} photos`); continue; }
         }
         const id = `ph${++seq}`;
         items = [...items, { id, name: String(file.name ?? 'photo').slice(0, 80), src: makeUrl(file), space_id: null, ai_label: null, ai_confidence: null, owner_label: null, caption: '', status: 'reading', features: [], issues: [], hash: null, pageIssues: [] }];

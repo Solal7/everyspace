@@ -16,9 +16,9 @@ try {
     const { context, page } = await open(b); await page.goto(PAGE); await page.waitForSelector('[data-yield] .yp h2');
     check(await page.locator('.tabs button').count() === 5, 'still five tabs');
     const order = await page.evaluate(() => { const q = (s) => document.querySelector(s); const pos = (e) => e ? e.getBoundingClientRect().top + scrollY : Infinity;
-      const res = [...document.querySelectorAll('h2')].find((h) => /Your reservations/.test(h.textContent)); const ass = [...document.querySelectorAll('h2')].find((h) => /Assistant/.test(h.textContent));
-      return { res: pos(res), yp: pos(q('[data-yield]')), ass: pos(ass) }; });
-    check(order.res < order.yp && order.yp < order.ass, `Open nights sits after the reservations and before the assistant (${JSON.stringify(order)})`);
+      const res = [...document.querySelectorAll('h2')].find((h) => /Your reservations/.test(h.textContent)); const setup = [...document.querySelectorAll('h2')].find((h) => /Finish setting up/.test(h.textContent)); const ass = [...document.querySelectorAll('h2')].find((h) => /Assistant/.test(h.textContent));
+      return { setup: pos(setup), yp: pos(q('[data-yield]')), res: pos(res), ass: pos(ass) }; });
+    check(order.yp < order.res && order.res < order.ass, `Open nights sits before the reservations and the assistant (${JSON.stringify(order)})`);
     check(/Open nights/.test(await openNights(page).innerText()), 'the Open nights panel shows on Today');
     check(await page.locator('[data-yield-property]').count() === 0, 'one property: no property picker');
     check(!/\bnull\b|undefined|NaN/.test(await openNights(page).innerText()), 'the panel shows no "null", "undefined" or "NaN" text (it once appended a missing section as the word null)');

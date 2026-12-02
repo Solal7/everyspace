@@ -237,7 +237,7 @@ try {
     await goTab(page, 'calendar');
     check(await page.locator('.cal .d.x').count() === 0, `[${tag}] 2 bookings of a 3-unit space are not shown as a double booking`);
     // dialogs fit the screen
-    for (const [btn, name] of [['[data-act=newreq]', 'New request'], ['[data-act=addplace]', 'Add a place'], ['[data-act=addspace]', 'Add a space'], ['[data-act=addsite]', 'Add a site']]) {
+    for (const [btn, name] of [['[data-act=newreq]', 'New request'], ['[data-act=addplace]', 'Add a property'], ['[data-act=addspace]', 'Add a space'], ['[data-act=addsite]', 'Add a site']]) {
       await goTab(page, btn.includes('newreq') ? 'requests' : 'places');
       await page.locator(btn).first().click(); await page.waitForSelector('dialog[open]');
       const r = await page.locator('dialog[open]').boundingBox();
@@ -252,15 +252,15 @@ try {
   for (const [label, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
     const b = new Backend(empty()); const { context, page } = await open(b, { viewport });
     await page.goto(PAGE); await page.waitForSelector('.tabs');
-    check(/add your first place to get started/i.test(await view(page)) && await page.locator('main .list [data-act=addlisting]', { hasText: 'Add listing' }).count() === 1, `[${label}] empty account: Today says to add a first place, and its button is “Add listing” (it was “Open”)`);
+    check(/add your first property to get started/i.test(await view(page)) && await page.locator('main .list [data-act=addlisting]', { hasText: 'Add property' }).count() === 1, `[${label}] empty account: Today says to add a first place, and its button is “Add listing” (it was “Open”)`);
     await goTab(page, 'requests'); check(/No open requests/.test(await view(page)), `[${label}] empty account: Requests is empty but readable`);
-    await goTab(page, 'calendar'); check(/Add a place and its spaces first/.test(await view(page)) && await page.locator('main [data-tab=places]').count() === 1, `[${label}] empty account: Calendar explains and links to Places`);
+    await goTab(page, 'calendar'); check(/Add a property and its spaces first/.test(await view(page)) && await page.locator('main [data-tab=places]').count() === 1, `[${label}] empty account: Calendar explains and links to Places`);
     await goTab(page, 'earnings'); check(/No payouts yet\./.test(await view(page)), `[${label}] empty account: Earnings is empty but readable`);
     // Adding a place is now the "Add a property" panel (host/add-property.js). Its lookup is replaced by a stand-in that finds nothing
     // (the page's test seam), so this walkthrough still asks no outside service; the panel has no name box, so the place is named by its street.
     await page.evaluate(() => { window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), scanProperty: async (address) => ({ ok: false, needsUnit: null, address, parts: {}, type: null, facts: [], ideas: [] }) }; });
     await goTab(page, 'places'); await page.waitForSelector('[data-add-slot] .ap input[name=address]');
-    check(await page.locator('[data-add-slot] .ap').count() === 1 && /Add your first place/.test(await view(page)), `[${label}] empty account: Places offers the add-a-place panel`);
+    check(await page.locator('[data-add-slot] .ap').count() === 1 && /Add your first property/.test(await view(page)), `[${label}] empty account: Places offers the add-a-place panel`);
     check(await hscroll(page) <= 0, `[${label}] empty account: no horizontal scroll`);
     await shot(page, `${label}-empty-places`);
     // first-run walkthrough: place -> space -> site
@@ -389,12 +389,12 @@ try {
     await page.waitForSelector('.toast.bad'); check(/only one site can take instant bookings/i.test(await page.locator('.toast').innerText()), 'the one-instant-site rule is explained when the database refuses');
     await page.evaluate(() => document.querySelector('.toast')?.remove());
     // remove a site: errors from the link deletes are reported, and the site stays
-    await goTab(page, 'places'); await page.evaluate(() => document.querySelectorAll('details.more').forEach((d) => { d.open = true; })); page.once('dialog', (x) => x.accept());
+    await goTab(page, 'places'); await page.evaluate(() => document.querySelectorAll('details.more').forEach((d) => { d.open = true; }));
     b.fail['DELETE calendar_feeds'] = { status: 403, message: 'permission denied' };
-    await page.locator('[data-act=delsite]').first().click(); await page.waitForSelector('.toast.bad');
+    await page.locator('[data-act=delsite]').first().click(); await page.click('dialog.ask [data-ask=ok]'); await page.waitForSelector('.toast.bad');
     check(/permission denied/.test(await page.locator('.toast').innerText()) && b.db.channel_listings.some((l) => l.id === 'l1'), 'a failed delete of a site link is reported and the site is kept');
-    delete b.fail['DELETE calendar_feeds']; page.once('dialog', (x) => x.accept());
-    await page.locator('[data-act=delsite]').first().click(); await page.waitForFunction(() => /^Removed\./.test(document.querySelector('.toast')?.textContent ?? ''));
+    delete b.fail['DELETE calendar_feeds'];
+    await page.locator('[data-act=delsite]').first().click(); await page.click('dialog.ask [data-ask=ok]'); await page.waitForFunction(() => /^Removed\./.test(document.querySelector('.toast')?.textContent ?? ''));
     check(!b.db.channel_listings.some((l) => l.id === 'l1') && !b.db.calendar_imports.some((i) => i.id === 'i1') && !b.db.calendar_feeds.some((f) => f.id === 'f1'), 'removing a site removes its listing, calendar link and Everyspace link');
     // sync result mapping
     b.fn['calendar-sync'] = async () => ({ body: { synced: 2, skipped: 0, results: [{ ok: false, error: 'blocked_url' }, { ok: true }] } });
@@ -416,7 +416,7 @@ try {
     check(/Check-out has to be after check-in/.test(await page.locator('#holdMsg').innerText()), 'a request that ends before it starts is refused with a message');
     await page.fill('dialog input[name=end]', new Date(now + 5 * DAY).toISOString().slice(0, 10)); await page.click('dialog button[type=submit]');
     await page.waitForSelector('#verdict'); check(/Safe to accept/.test(await page.locator('#verdict').innerText()), 'a held request shows the verdict');
-    await page.evaluate(() => document.querySelector('.toast')?.remove()); page.once('dialog', (x) => x.accept()); await page.locator('[data-act=release]').first().click(); await page.waitForSelector('.toast.bad');
+    await page.evaluate(() => document.querySelector('.toast')?.remove()); await page.locator('[data-act=release]').first().click(); await page.click('dialog.ask [data-ask=ok]'); await page.waitForSelector('.toast.bad');
     const rel = await page.locator('.toast').innerText();
     check(/request not found/i.test(rel), 'a failed release shows the error from the service');
     // the minute refresh does not wipe a half-typed form
