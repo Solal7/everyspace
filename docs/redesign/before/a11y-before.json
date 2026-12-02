@@ -1,0 +1,403 @@
+{
+ "base": "https://milessilverman.github.io/everyspace/",
+ "measuredAt": "2026-12-02T04:15:59.459Z",
+ "axe": "4.12.1",
+ "results": [
+  {
+   "screen": "home",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 27,
+   "interactive": 6,
+   "under44": 4,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Everyspace\" 143x30",
+    "a \"Estimate\" 86x36",
+    "a \"Host Console\" 117x36",
+    "a \"Manage your spaces\" 159x24"
+   ],
+   "textChars": 1621,
+   "textUnder16Pct": 45,
+   "smallSizes": {
+    "13": 616,
+    "14": 93,
+    "15": 16
+   },
+   "bodyFontPx": 16
+  },
+  {
+   "screen": "estimate-start",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 25,
+   "interactive": 8,
+   "under44": 8,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Skip to the address box\" 185x39",
+    "a \"Everyspace Income estimator\" 261x30",
+    "a \"Start over\" 94x36",
+    "a \"Host Console\" 117x36",
+    "input \"123 Main St, Los Angeles, CA 9\" 910x43",
+    "input \"Paste your Airbnb, Vrbo or oth\" 910x43"
+   ],
+   "textChars": 1786,
+   "textUnder16Pct": 99,
+   "smallSizes": {
+    "12": 185,
+    "13": 1344,
+    "14": 83,
+    "15": 151
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "estimate-property",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 30,
+   "interactive": 64,
+   "under44": 59,
+   "under24": 25,
+   "under44Examples": [
+    "a \"Skip to the address box\" 185x39",
+    "a \"Everyspace Income estimator\" 261x30",
+    "a \"Start over\" 94x36",
+    "a \"Host Console\" 117x36",
+    "input \"\" 18x18",
+    "input \"\" 18x18"
+   ],
+   "textChars": 3839,
+   "textUnder16Pct": 96,
+   "smallSizes": {
+    "12": 252,
+    "13": 2951,
+    "14": 386,
+    "15": 94
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "estimate-earnings",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 23,
+   "interactive": 73,
+   "under44": 71,
+   "under24": 3,
+   "under44Examples": [
+    "a \"Skip to the address box\" 185x39",
+    "a \"Everyspace Income estimator\" 261x30",
+    "a \"Start over\" 94x36",
+    "a \"Host Console\" 117x36",
+    "a \"← Back to my property\" 153x29",
+    "summary \"Details\" 52x32"
+   ],
+   "textChars": 19761,
+   "textUnder16Pct": 98,
+   "smallSizes": {
+    "12": 2558,
+    "13": 4164,
+    "14": 6159,
+    "15": 6563
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "host-signin",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 27,
+   "interactive": 5,
+   "under44": 2,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Everyspace Host\" 177x30",
+    "a \"Estimate a property\" 147x32"
+   ],
+   "textChars": 444,
+   "textUnder16Pct": 96,
+   "smallSizes": {
+    "13": 153,
+    "14": 274
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "home",
+   "view": "mobile",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 27,
+   "interactive": 6,
+   "under44": 4,
+   "under24": 1,
+   "under44Examples": [
+    "a \"Everyspace\" 106x22",
+    "a \"Estimate\" 74x32",
+    "a \"Host Console\" 103x32",
+    "a \"Manage your spaces\" 159x24"
+   ],
+   "textChars": 1621,
+   "textUnder16Pct": 45,
+   "smallSizes": {
+    "13": 636,
+    "14": 73,
+    "15": 26
+   },
+   "bodyFontPx": 16
+  },
+  {
+   "screen": "estimate-start",
+   "view": "mobile",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 25,
+   "interactive": 8,
+   "under44": 8,
+   "under24": 1,
+   "under44Examples": [
+    "a \"Skip to the address box\" 185x39",
+    "a \"Everyspace Income estimator\" 106x22",
+    "a \"Start over\" 81x32",
+    "a \"Host Console\" 103x32",
+    "input \"123 Main St, Los Angeles, CA 9\" 328x43",
+    "input \"Paste your Airbnb, Vrbo or oth\" 328x43"
+   ],
+   "textChars": 1770,
+   "textUnder16Pct": 99,
+   "smallSizes": {
+    "12": 185,
+    "13": 1366,
+    "14": 45,
+    "15": 161
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "estimate-property",
+   "view": "mobile",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 27,
+   "interactive": 60,
+   "under44": 55,
+   "under24": 26,
+   "under44Examples": [
+    "a \"Skip to the address box\" 185x39",
+    "a \"Everyspace Income estimator\" 106x22",
+    "a \"Start over\" 81x32",
+    "a \"Host Console\" 103x32",
+    "button \"Next: see what it could earn\" 328x32",
+    "input \"\" 18x18"
+   ],
+   "textChars": 3494,
+   "textUnder16Pct": 96,
+   "smallSizes": {
+    "11": 105,
+    "12": 147,
+    "13": 2687,
+    "14": 367,
+    "15": 61
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "estimate-earnings",
+   "view": "mobile",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 23,
+   "interactive": 73,
+   "under44": 71,
+   "under24": 4,
+   "under44Examples": [
+    "a \"Skip to the address box\" 185x39",
+    "a \"Everyspace Income estimator\" 106x22",
+    "a \"Start over\" 81x32",
+    "a \"Host Console\" 103x32",
+    "a \"← Back to my property\" 153x29",
+    "summary \"Details\" 52x32"
+   ],
+   "textChars": 19545,
+   "textUnder16Pct": 99,
+   "smallSizes": {
+    "10": 334,
+    "12": 2024,
+    "13": 5861,
+    "14": 4446,
+    "15": 6658
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "host-signin",
+   "view": "mobile",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 27,
+   "interactive": 5,
+   "under44": 2,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Everyspace Host\" 149x24",
+    "a \"Estimate a property\" 147x32"
+   ],
+   "textChars": 444,
+   "textUnder16Pct": 96,
+   "smallSizes": {
+    "12": 4,
+    "13": 153,
+    "14": 270
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "home",
+   "view": "desktop",
+   "scheme": "dark",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 27,
+   "interactive": 6,
+   "under44": 4,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Everyspace\" 143x30",
+    "a \"Estimate\" 86x36",
+    "a \"Host Console\" 117x36",
+    "a \"Manage your spaces\" 159x24"
+   ],
+   "textChars": 1621,
+   "textUnder16Pct": 45,
+   "smallSizes": {
+    "13": 616,
+    "14": 93,
+    "15": 16
+   },
+   "bodyFontPx": 16
+  },
+  {
+   "screen": "estimate-start",
+   "view": "desktop",
+   "scheme": "dark",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 25,
+   "interactive": 8,
+   "under44": 8,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Skip to the address box\" 185x39",
+    "a \"Everyspace Income estimator\" 261x30",
+    "a \"Start over\" 94x36",
+    "a \"Host Console\" 117x36",
+    "input \"123 Main St, Los Angeles, CA 9\" 910x43",
+    "input \"Paste your Airbnb, Vrbo or oth\" 910x43"
+   ],
+   "textChars": 1786,
+   "textUnder16Pct": 99,
+   "smallSizes": {
+    "12": 185,
+    "13": 1344,
+    "14": 83,
+    "15": 151
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "estimate-property",
+   "view": "desktop",
+   "scheme": "dark",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 30,
+   "interactive": 64,
+   "under44": 59,
+   "under24": 25,
+   "under44Examples": [
+    "a \"Skip to the address box\" 185x39",
+    "a \"Everyspace Income estimator\" 261x30",
+    "a \"Start over\" 94x36",
+    "a \"Host Console\" 117x36",
+    "input \"\" 18x18",
+    "input \"\" 18x18"
+   ],
+   "textChars": 3839,
+   "textUnder16Pct": 96,
+   "smallSizes": {
+    "12": 252,
+    "13": 2951,
+    "14": 386,
+    "15": 94
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "estimate-earnings",
+   "view": "desktop",
+   "scheme": "dark",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 23,
+   "interactive": 73,
+   "under44": 71,
+   "under24": 3,
+   "under44Examples": [
+    "a \"Skip to the address box\" 185x39",
+    "a \"Everyspace Income estimator\" 261x30",
+    "a \"Start over\" 94x36",
+    "a \"Host Console\" 117x36",
+    "a \"← Back to my property\" 153x29",
+    "summary \"Details\" 52x32"
+   ],
+   "textChars": 19761,
+   "textUnder16Pct": 98,
+   "smallSizes": {
+    "12": 2558,
+    "13": 4164,
+    "14": 6159,
+    "15": 6563
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "host-signin",
+   "view": "desktop",
+   "scheme": "dark",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 27,
+   "interactive": 5,
+   "under44": 2,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Everyspace Host\" 177x30",
+    "a \"Estimate a property\" 147x32"
+   ],
+   "textChars": 444,
+   "textUnder16Pct": 96,
+   "smallSizes": {
+    "13": 153,
+    "14": 274
+   },
+   "bodyFontPx": 15
+  }
+ ]
+}
