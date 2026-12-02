@@ -1,0 +1,8 @@
+# Not needed by the pages or the functions at runtime (checked: no page imports from these).
+platform/
+docs/
+tests/
+scripts/
+core/tests/
+# Test files under api/ would otherwise be deployed as functions.
+api/tests/
