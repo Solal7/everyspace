@@ -240,6 +240,10 @@ Logic lives in `core/` (pure functions, no network, tested), server calls in `ap
 
 Final check of version one (2026-12-02, quiet machine): core tests 854 pass, server-function tests 78 pass, all 25 browser test files pass. Accessibility after: 0 axe violations on the 12 public screens (6 screens, desktop and phone) and on the five signed-in Host Console tabs (was 2 rules, 146 nodes); one control under 44px remains on Earnings.
 
+Independent review (2026-12-02, a separate Opus reviewer that wrote none of the code) found six defects, all fixed in `fce500a`, `a3e083b`, `7378e2d`, `5147a50`, `0cc2dd3`, `8db494e`: no default admin any more; daily caps per user and overall on paid model calls; all-day bookings read in the property's time zone (they were a day early east of UTC); the AI functions accept the deployment's own address; AI calls are recorded on the server and admin counts are aggregated in the database; undoing a removed site restores all of it or nothing. After the fixes (tag `p1-v1.1`): core 858 pass, server functions 96 pass, all 25 browser files pass (lot-map re-run alone, because other apps were loading the machine).
+
+Not yet executed anywhere: the SQL in `20261201010000_activity_and_admin_audit.sql` (activity quota, `reserve_ai_call`, `admin_activity_counts`). It must be applied and tested on the staging project first.
+
 Known weak points to fix: the default booking volume makes a $60-an-hour pool show only about $16 to $45 for a day; the scoring counts Sunday as a weekday night while the label says Monday to Thursday; the new panels are not yet mounted in the Host Console (in progress).
 
 ## STEP 5: admin page
