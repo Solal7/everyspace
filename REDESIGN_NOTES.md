@@ -13,7 +13,7 @@ Last updated: 2026-12-02 (PROMPT 1, version one committed locally, tag `p1-v1`).
 | Upstream repo (Miles's, never pushed to) | https://github.com/milessilverman/everyspace | `main` at `7fca891` when checked on 2026-12-01 |
 | Local working copy | `~/everyspace-redesign/everyspace-repo` | branch `redesign/p1` |
 | Fork | https://github.com/Solal7/everyspace | created by Solal on 2026-12-02; `redesign/p1` and tags `p1-v1`, `p1-v1.1` pushed |
-| Vercel preview | `everyspace-redesign.vercel.app` (planned) | **not created yet**: needs the fork first |
+| Vercel preview | https://everyspace-redesign.vercel.app | project `everyspace-redesign`, Vercel team Agental (free Hobby plan), production branch `redesign/p1`; every push to it redeploys |
 | Admin page | `/admin` on the preview (planned, STEP 5) | not built yet |
 
 ## How the copy is set up
@@ -29,7 +29,7 @@ Last updated: 2026-12-02 (PROMPT 1, version one committed locally, tag `p1-v1`).
 | Service | Account | Used for | Status |
 |---|---|---|---|
 | GitHub | `Solal7` (owner of the fork), `contactagental` (collaborator, the login this machine pushes with) | the fork | in use |
-| Vercel | not chosen yet | the preview | waiting for permission |
+| Vercel | team Agental (the account Solal's GitHub sign-in opens), Hobby plan | the preview | in use; its GitHub app was given access to `Solal7/everyspace` on 2026-12-02 |
 | Supabase (staging, separate project) | not chosen yet | preview sign-in and `/admin` | waiting for permission |
 | Supabase production `hnzcwfvxpfsyjpbebevp` | Miles's | nothing | never touched |
 | Git author on this branch | the repo owner's GitHub noreply address (`Solal7@users.noreply.github.com`) | commits | placeholder address so no private email lands in a public repo; change before the first push if you prefer another |
