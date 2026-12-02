@@ -9,7 +9,8 @@
 //  - Stays (not hourly): a stay [start, end) occupies the nights from the start date to the day before the end date.
 //    Booking Monday to Wednesday occupies Monday night and Tuesday night; Wednesday night is free (back-to-back stays
 //    leave no gap). An `allDay` reservation carries floating calendar dates, as iCal DATE values do: the date is the
-//    UTC date of the instant (or the string itself when it is "YYYY-MM-DD"), never shifted by the time zone. Any other
+//    property's local date of the instant (the platform stores an all-day date as local midnight in UTC), or the string itself
+//    when it is "YYYY-MM-DD". Any other
 //    reservation is converted to the property's local time first.
 //  - Hourly (not allDay, starts and ends on the same local day, or ends at local midnight): it occupies no night. It
 //    is listed in `busyHours` for the day(s) it falls on and the day state stays 'free' unless a stay or block covers it.
@@ -113,10 +114,15 @@ function toMs(v, label) {
   return ms;
 }
 
-/** Calendar date of an all-day value: the date itself, never shifted by the zone. @param {string|number|Date} v @param {string} label */
-function floatingDate(v, label) {
+/**
+ * Calendar date of an all-day value. A plain 'YYYY-MM-DD' is the date itself. An instant is read in the property's time zone,
+ * because the platform stores an all-day date as that zone's local midnight converted to UTC (utcToLocalDay in
+ * platform/supabase/functions/_shared/sync.ts): reading its UTC date would be a day early east of UTC.
+ * @param {string|number|Date} v @param {string} label @param {string} tz
+ */
+function floatingDate(v, label, tz) {
   if (typeof v === 'string' && DATE_RE.test(v)) return checkDate(v, label);
-  return new Date(toMs(v, label)).toISOString().slice(0, 10);
+  return localDate(toMs(v, label), tz);
 }
 
 /** @param {number} minute @returns {string} 'HH:MM', 1440 -> '24:00' */
@@ -164,7 +170,7 @@ export function mergeCalendars({ spaces, reservations = [], timeZone, from, to, 
     const touched = [];
     let sMs, eMs;
     if (r.allDay) {
-      const sd = floatingDate(r.startsAt, 'startsAt'), ed = floatingDate(r.endsAt, 'endsAt');
+      const sd = floatingDate(r.startsAt, 'startsAt', timeZone), ed = floatingDate(r.endsAt, 'endsAt', timeZone);
       if (daysBetween(sd, ed) <= 0) throw new RangeError('The end has to be after the start.');
       sMs = startOfLocalDay(sd, timeZone); eMs = startOfLocalDay(ed, timeZone);
       for (let d = sd; d < ed; d = addDays(d, 1)) touched.push({ date: d, nights: true });

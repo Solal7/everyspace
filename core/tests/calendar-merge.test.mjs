@@ -95,11 +95,29 @@ test('time zone across the March 2026 DST change: a stay in instants maps to loc
   assert.deepEqual(cal.days.map((d) => d.spaces.house.state === 'booked' ? d.date : null).filter(Boolean), ['2026-03-07', '2026-03-08']);
 });
 
-test('time zone: all-day dates are floating, never shifted by the zone', () => {
+test('time zone: an all-day instant is the property\'s local midnight; a plain date stays as it is', () => {
+  // LA, PDT from Mar 8: Mar 9 starts at 07:00Z, Mar 11 at 07:00Z. Unchanged by the fix (west of UTC).
   const cal = mergeCalendars({ spaces, timeZone: LA, from: '2026-03-05', to: '2026-03-12',
-    reservations: [stay('r1', 'house', '2026-03-09T00:00:00Z', '2026-03-11T00:00:00Z'), stay('r2', 'room2', '2026-03-06', '2026-03-07')] });
+    reservations: [stay('r1', 'house', '2026-03-09T07:00:00Z', '2026-03-11T07:00:00Z'), stay('r2', 'room2', '2026-03-06', '2026-03-07')] });
   assert.deepEqual(cal.days.filter((d) => d.spaces.house.state === 'booked').map((d) => d.date), ['2026-03-06', '2026-03-09', '2026-03-10']);
 });
+
+const booked = (cal, id = 'house') => cal.days.filter((d) => d.spaces[id].state === 'booked').map((d) => d.date);
+for (const [tz, from, to, a, b, nights] of [
+  ['Europe/Paris', '2026-12-01', '2026-12-15', '2026-12-06T23:00:00Z', '2026-12-08T23:00:00Z', ['2026-12-07', '2026-12-08']], // Dec 7 to Dec 9, stored as the day before at 23:00Z
+  ['Asia/Tokyo', '2026-12-01', '2026-12-15', '2026-12-06T15:00:00Z', '2026-12-08T15:00:00Z', ['2026-12-07', '2026-12-08']],
+  ['Pacific/Auckland', '2026-09-20', '2026-10-05', '2026-09-24T12:00:00Z', '2026-09-28T11:00:00Z', ['2026-09-25', '2026-09-26', '2026-09-27', '2026-09-28']], // NZ DST starts Sep 27: +12 then +13
+  ['America/Los_Angeles', '2026-12-01', '2026-12-15', '2026-12-07T08:00:00Z', '2026-12-09T08:00:00Z', ['2026-12-07', '2026-12-08']],
+]) {
+  test(`time zone: an all-day stay keeps its local dates in ${tz}`, () => {
+    const cal = mergeCalendars({ spaces, timeZone: tz, from, to, reservations: [stay('r1', 'house', a, b)] });
+    assert.deepEqual(booked(cal), nights);
+    assert.equal(cal.reservations[0].startsAt, startOfLocalDay(nights[0], tz)); // the stored instant is that zone's local midnight
+    assert.equal(cal.days.find((d) => d.date === addDays(nights.at(-1), 1)).spaces.house.state, 'free', 'the end day is free');
+    // the same dates as plain strings give the same result
+    assert.deepEqual(booked(mergeCalendars({ spaces, timeZone: tz, from, to, reservations: [stay('r1', 'house', nights[0], addDays(nights.at(-1), 1))] })), nights);
+  });
+}
 
 test('startOfLocalDay handles the DST change: the day of March 8 is 23 hours long', () => {
   const a = startOfLocalDay('2026-03-08', LA), b = startOfLocalDay('2026-03-09', LA);
