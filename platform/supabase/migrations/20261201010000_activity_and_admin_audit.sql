@@ -1,5 +1,6 @@
 -- STEP 5: per-account activity (gaps found, listing drafts, receipts, AI calls) and the audit trail of the owner's admin page.
--- activity_events: written by the signed-in user's own session (the app records what they did); nobody edits or deletes a row.
+-- activity_events: the signed-in user's own session may record only gap_detected, listing_draft and receipt_uploaded (at most 200 a day);
+-- ai_call rows are written by the server (api/_lib/handler.js, service role) after each answer. Nobody edits or deletes a row.
 -- admin_audit: written and read ONLY with the service role by api/admin.js. RLS is on and no policy exists, so anon and
 -- authenticated get nothing. Privacy: meta holds counts and ids, never receipt text, listing text or addresses.
 
@@ -31,8 +32,19 @@ create index on public.admin_audit (admin_user_id, at desc);
 alter table public.activity_events enable row level security;
 alter table public.admin_audit enable row level security; -- no policies: the service role bypasses RLS, nobody else gets in
 
+-- At most 200 client-written rows per user per UTC day (ai_call rows, written by the server, do not count). Under concurrency the
+-- cap can be overshot by a few rows; it exists to stop a flood, not to be exact. meta is already limited to a JSON object under 4 kB above.
+create function public.activity_quota_ok() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select count(*) < 200 from public.activity_events
+  where user_id = auth.uid() and kind <> 'ai_call' and created_at >= ((now() at time zone 'utc')::date)::timestamp at time zone 'utc'
+$$;
+revoke execute on function public.activity_quota_ok() from public, anon;
+grant execute on function public.activity_quota_ok() to authenticated;
+
 create policy "Users insert their own activity" on public.activity_events for insert to authenticated
-  with check (user_id = (select auth.uid()) and (property_id is null or public.has_property_permission(property_id, 'property.read')));
+  with check (user_id = (select auth.uid()) and kind in ('gap_detected', 'listing_draft', 'receipt_uploaded') and (select public.activity_quota_ok())
+    and (property_id is null or public.has_property_permission(property_id, 'property.read')));
 create policy "Users read their own activity" on public.activity_events for select to authenticated
   using (user_id = (select auth.uid()));
 -- No update or delete policy: an event, once written, stays as written.
@@ -80,3 +92,14 @@ end $$;
 
 revoke execute on function public.reserve_ai_call(uuid, int, int) from public, anon, authenticated;
 grant execute on function public.reserve_ai_call(uuid, int, int) to service_role;
+
+-- ---------------------------------------------------------------- admin page: counts added up in the database
+-- The admin page used to page raw rows (ordered by id, 20 pages of 1000), so one account with many rows could push everyone else's out.
+create function public.admin_activity_counts() returns table (user_id uuid, kind text, feature text, n bigint)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform public.assert_service_caller();
+  return query select e.user_id, e.kind, e.feature, count(*) from public.activity_events e group by e.user_id, e.kind, e.feature;
+end $$;
+revoke execute on function public.admin_activity_counts() from public, anon, authenticated;
+grant execute on function public.admin_activity_counts() to service_role;

@@ -70,6 +70,7 @@ test('rate limit: 429 after the limit', async () => {
 const AUTH_ENV = { SUPABASE_URL: 'https://p.supabase.co', SUPABASE_ANON_KEY: 'anon', ANTHROPIC_API_KEY: 'sk-ant-secret', SUPABASE_SERVICE_ROLE_KEY: 'service-key-xyz' };
 const authAnd = (anthropic, rpc = () => ({ status: 200, body: true })) => fakeFetch((url, init) => {
   if (url.endsWith('/rest/v1/rpc/reserve_ai_call')) return rpc(init);
+  if (url.endsWith('/rest/v1/activity_events')) return { status: 201, body: {} };
   if (url.startsWith('https://p.supabase.co/auth/v1/user')) return init.headers.Authorization === 'Bearer good.jwt.token' ? { status: 200, body: { id: 'u1' } } : { status: 401, body: {} };
   return anthropic(url, init);
 });
@@ -265,4 +266,47 @@ test('origin: a same-origin POST from the deployment\'s own domain is accepted; 
   const ok = await run(h, { body: inputs.gap, headers: { origin: 'https://app-abc123-team.vercel.app' } });
   assert.equal(ok.statusCode, 200); assert.equal(ok.headers['access-control-allow-origin'], 'https://app-abc123-team.vercel.app');
   assert.equal((await run(h, { body: inputs.gap, headers: { origin: 'https://evil.example', 'x-forwarded-host': 'evil.example' } })).statusCode, 403);
+});
+
+// ---------------------------------------------------------------- ai_call is recorded on the server
+const activityPosts = (f) => f.calls.filter((c) => c.url.endsWith('/rest/v1/activity_events'));
+
+test('activity: a real answer is recorded as an ai_call with the service role, for that user, after the answer', async () => {
+  const f = authAnd(okReply);
+  const r = await run(createHandler('gap-explain', gap, { env: AUTH_ENV, fetch: f, now: NOW }), { body: inputs.gap, headers: signed });
+  assert.equal(r.statusCode, 200);
+  const [p] = activityPosts(f); assert.equal(activityPosts(f).length, 1);
+  assert.equal(p.init.headers.Authorization, 'Bearer service-key-xyz');
+  assert.deepEqual(JSON.parse(p.init.body), { user_id: 'u1', kind: 'ai_call', feature: 'gap-explain', meta: { demo: false } });
+});
+
+test('activity: a mock answer (cap reached) is recorded too, as demo; no service key or no sign-in records nothing', async () => {
+  const f = authAnd(okReply, () => ({ status: 200, body: false }));
+  await run(createHandler('gap-explain', gap, { env: AUTH_ENV, fetch: f, now: NOW }), { body: inputs.gap, headers: signed });
+  assert.equal(JSON.parse(activityPosts(f)[0].init.body).meta.demo, true);
+  const { SUPABASE_SERVICE_ROLE_KEY, ...noKey } = AUTH_ENV; const g = authAnd(okReply);
+  await run(createHandler('gap-explain', gap, { env: noKey, fetch: g, now: NOW }), { body: inputs.gap, headers: signed });
+  assert.equal(activityPosts(g).length, 0);
+  const h = fakeFetch(() => { throw new Error('no network'); });
+  await run(createHandler('gap-explain', gap, { env: {}, fetch: h, now: NOW }), { body: inputs.gap });
+  assert.equal(h.calls.length, 0);
+});
+
+test('activity: a failing record never fails the request', async () => {
+  for (const bad of [() => ({ status: 500, body: {} }), () => { throw new Error('down'); }]) {
+    const f = fakeFetch((url, init) => {
+      if (url.includes('/auth/v1/user')) return { status: 200, body: { id: 'u1' } };
+      if (url.endsWith('/rpc/reserve_ai_call')) return { status: 200, body: true };
+      if (url.endsWith('/rest/v1/activity_events')) return bad();
+      return okReply();
+    });
+    const r = await run(createHandler('gap-explain', gap, { env: AUTH_ENV, fetch: f, now: NOW }), { body: inputs.gap, headers: signed });
+    assert.equal(r.statusCode, 200); assert.equal(r.json.demo, false); assert.equal(activityPosts(f).length, 1);
+  }
+});
+
+test('activity: an error answer (bad input, upstream failure) is not recorded', async () => {
+  const f = authAnd(() => ({ status: 500, body: {} }));
+  const r = await run(createHandler('gap-explain', gap, { env: AUTH_ENV, fetch: f, now: NOW }), { body: inputs.gap, headers: signed });
+  assert.equal(r.statusCode, 502); assert.equal(activityPosts(f).length, 0);
 });

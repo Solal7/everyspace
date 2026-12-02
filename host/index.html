@@ -649,7 +649,7 @@ function dropPanels() {
   for (const k of ['yHandle', 'rHandle']) { try { PANELS[k]?.destroy(); } catch { /* already gone */ } PANELS[k] = null; }
   Object.assign(PANELS, { yRoot: null, rRoot: null, yKey: '', rKey: '' });
 }
-// What the admin page counts (gaps found, drafts, receipts, AI calls). Fire and forget: it never waits, never shows an error, and stops
+// What the admin page counts (gaps found, drafts, receipts). AI calls are recorded by the server (api/_lib/handler.js), not here. Fire and forget: it never waits, never shows an error, and stops
 // for good the first time the table turns out not to exist (production does not have it yet).
 const ACTIVITY = { off: false, seen: new Set() };
 function logActivity(kind, feature, propertyId, meta = {}) {
@@ -660,17 +660,6 @@ function logActivity(kind, feature, propertyId, meta = {}) {
 }
 const yieldProperty = () => S.properties.find((p) => p.id === S.yieldProp) ?? S.properties[0] ?? null;
 async function bearer() { try { const { data: { session } } = await sb.auth.getSession(); return session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}; } catch { return {}; } }
-// The calls to /api/* from the panels, so an answer is counted. A host without those routes (GitHub Pages) gets the same silent fallback as before.
-function countedFetch(propertyId) {
-  return async (url, init) => {
-    const res = await fetch(url, init);
-    if (res.ok) {
-      const feature = (String(url).split('?')[0].split('/').pop() || 'api').toLowerCase().replace(/[^a-z0-9_-]/g, '').replace(/^[^a-z]+/, '').slice(0, 59) || 'api';
-      res.clone().json().then((j) => logActivity('ai_call', feature, propertyId, { demo: j?.demo === true }), () => logActivity('ai_call', feature, propertyId, {}));
-    }
-    return res;
-  };
-}
 function yieldOpts() {
   const p = yieldProperty(); const tz = validTz(p.timezone);
   const spaces = S.spaces.filter((x) => x.property_id === p.id); const ids = new Set(spaces.map((x) => x.id));
@@ -697,7 +686,7 @@ function mountPanels() {
     const o = yieldOpts(); const key = JSON.stringify(o);
     PANELS.yRoot ??= document.createElement('div'); ym.append(PANELS.yRoot);
     const pid = o.property.id;
-    const live = { ...o, api: { fetch: countedFetch(pid), headers: bearer }, onActivity: (kind, meta) => { const k = `${kind}|${pid}|${JSON.stringify(meta)}|${o.today}`; if (ACTIVITY.seen.has(k)) return; ACTIVITY.seen.add(k); logActivity(kind, kind === 'gap_detected' ? 'open-nights' : 'draft', pid, meta); } };
+    const live = { ...o, api: { headers: bearer }, onActivity: (kind, meta) => { const k = `${kind}|${pid}|${JSON.stringify(meta)}|${o.today}`; if (ACTIVITY.seen.has(k)) return; ACTIVITY.seen.add(k); logActivity(kind, kind === 'gap_detected' ? 'open-nights' : 'draft', pid, meta); } };
     try {
       if (!PANELS.yHandle) { PANELS.yHandle = PANELS.yield.mountYield(PANELS.yRoot, live); PANELS.yKey = key; }
       else if (key !== PANELS.yKey) { PANELS.yHandle.update(live); PANELS.yKey = key; }
@@ -711,7 +700,7 @@ function mountPanels() {
       if (!PANELS.rHandle) {
         const local = PANELS.receipts.localStore();
         const store = { list: () => local.list(), remove: (id) => local.remove(id), save(r) { const fresh = !local.list().some((x) => x.id === r.id); local.save(r); if (fresh) logActivity('receipt_uploaded', 'receipts', r.propertyId ?? null, { source: r.source === 'extracted' ? 'extracted' : 'manual' }); } };
-        PANELS.rHandle = PANELS.receipts.mountReceipts(PANELS.rRoot, { properties: S.properties.map((x) => ({ id: x.id, name: x.title })), store, today: localDay(Date.now(), validTz(first.timezone)), api: { fetch: countedFetch(null), headers: bearer } });
+        PANELS.rHandle = PANELS.receipts.mountReceipts(PANELS.rRoot, { properties: S.properties.map((x) => ({ id: x.id, name: x.title })), store, today: localDay(Date.now(), validTz(first.timezone)), api: { headers: bearer } });
         PANELS.rKey = key;
       } else if (key !== PANELS.rKey) { PANELS.rHandle.destroy(); PANELS.rHandle = null; PANELS.rKey = ''; mountPanels(); }
     } catch { rm.remove(); }

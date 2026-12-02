@@ -36,8 +36,8 @@ Without `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` the function serves a det
 ## Running it on production (Miles's decision)
 - Same steps with production values. The service role key bypasses row-level security: set it only as a server environment variable in the production Vercel scope, never in the repo.
 - It would show real people's emails and activity: decide who is in `ADMIN_EMAILS`, tell users in the privacy text, and check the audit table now and then.
-- The app must write `activity_events` rows (gap detected, listing draft, receipt, AI call) for those columns to be non-zero. Nothing writes them yet except what a later step adds.
+- Who writes `activity_events`: the app, with the user's own session, for `gap_detected`, `listing_draft` and `receipt_uploaded` only (the database policy refuses any other kind and more than 200 a day per user); the AI functions, on the server with the service role, for `ai_call` (needs `SUPABASE_SERVICE_ROLE_KEY` there). Counts on this page come from `public.admin_activity_counts()` (service role only), so they are added up in the database.
 
 ## Limits
-- Reads up to 20,000 rows per table per request (20 pages of 1,000); the page says when numbers may be low.
+- Properties, spaces, listings and calendars are read up to 20,000 rows each per request (20 pages of 1,000); the page says when numbers may be low. Activity counts are aggregated in the database and are not paged. An account's recent activity shows its newest 50 events.
 - Verified from Supabase docs: `auth.admin.listUsers` takes `page` and `perPage` and returns `users`. The raw HTTP path `/auth/v1/admin/users?page=&per_page=` and its `{users, aud}` body come from the auth server source; not tested against a live project.

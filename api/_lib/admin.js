@@ -42,13 +42,15 @@ export const pickListing = (/** @type {any} */ r) => ({ id: str(r.id, 80), space
 // Calendar import URLs carry a secret and last_error can echo one: neither is copied.
 export const pickCalendar = (/** @type {any} */ r) => ({ id: str(r.id, 80), space_id: str(r.space_id, 80), channel: str(r.channel, 40), status: r.last_status === 'ok' || r.last_status === 'error' ? r.last_status : 'not_synced', last_synced_at: when(r.last_synced_at), event_count: num(r.event_count), created_at: when(r.created_at) });
 export const pickEvent = (/** @type {any} */ r) => ({ id: str(r.id, 80), user_id: str(r.user_id, 80), kind: KINDS.includes(r.kind) ? r.kind : null, feature: str(r.feature, 60), property_id: str(r.property_id, 80), created_at: when(r.created_at) });
+/** One aggregated row of public.admin_activity_counts(): how many events of one kind (and feature) one user has. */
+export const pickCount = (/** @type {any} */ r) => ({ user_id: str(r.user_id, 80), kind: KINDS.includes(r.kind) ? r.kind : null, feature: str(r.feature, 60), n: typeof r.n === 'number' && Number.isFinite(r.n) && r.n >= 0 ? Math.floor(r.n) : (typeof r.n === 'string' && /^\d{1,12}$/.test(r.n) ? Number(r.n) : null) });
 
 /** @param {any} raw rows as returned by a data source @returns the same data, reduced to the allow-lists */
 export function cleanData(raw) {
   const list = (/** @type {any} */ a, /** @type {(r: any) => any} */ f) => (Array.isArray(a) ? a.filter((r) => r && typeof r === 'object').map(f) : []);
   return {
     users: list(raw.users, pickUser).filter(Boolean), properties: list(raw.properties, pickProperty), spaces: list(raw.spaces, pickSpace),
-    listings: list(raw.listings, pickListing), calendars: list(raw.calendars, pickCalendar), events: list(raw.events, pickEvent).filter((e) => e.kind),
+    listings: list(raw.listings, pickListing), calendars: list(raw.calendars, pickCalendar), counts: list(raw.counts, pickCount).filter((c) => c.kind && c.user_id && c.n !== null), events: list(raw.events, pickEvent).filter((e) => e.kind),
     truncated: !!raw.truncated,
   };
 }
@@ -61,7 +63,7 @@ export function buildAccounts(d) {
   const spacesBy = new Map(); const calsBy = new Map(); const kinds = new Map();
   for (const s of d.spaces) { const o = propOwner.get(s.property_id); if (o) { spaceOwner.set(s.id, o); spacesBy.set(o, (spacesBy.get(o) ?? 0) + 1); } }
   for (const c of d.calendars) { const o = spaceOwner.get(c.space_id); if (o) calsBy.set(o, (calsBy.get(o) ?? 0) + 1); }
-  for (const e of d.events) { const k = `${e.user_id}|${e.kind}`; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
+  for (const c of d.counts) { const k = `${c.user_id}|${c.kind}`; kinds.set(k, (kinds.get(k) ?? 0) + (c.n ?? 0)); }
   return d.users.map((u) => ({ ...u, properties: propsBy.get(u.id) ?? 0, spaces: spacesBy.get(u.id) ?? 0, calendars: calsBy.get(u.id) ?? 0,
     gaps: kinds.get(`${u.id}|gap_detected`) ?? 0, drafts: kinds.get(`${u.id}|listing_draft`) ?? 0, receipts: kinds.get(`${u.id}|receipt_uploaded`) ?? 0, ai_calls: kinds.get(`${u.id}|ai_call`) ?? 0 }));
 }
@@ -134,9 +136,10 @@ export function accountDetail(d, id, recent = 50) {
   const properties = d.properties.filter((p) => p.host_id === id);
   const pids = new Set(properties.map((p) => p.id));
   const spaces = d.spaces.filter((s) => pids.has(s.property_id)); const sids = new Set(spaces.map((s) => s.id));
+  // d.events is the account's recent activity only (the source returns the newest 50); every number comes from the aggregated d.counts.
   const events = d.events.filter((e) => e.user_id === id).sort((a, b) => Date.parse(b.created_at ?? '') - Date.parse(a.created_at ?? ''));
   const aiByFeature = {};
-  for (const e of events) if (e.kind === 'ai_call') { const k = e.feature ?? 'unknown'; /** @type {any} */ (aiByFeature)[k] = (/** @type {any} */ (aiByFeature)[k] ?? 0) + 1; }
+  for (const c of d.counts) if (c.user_id === id && c.kind === 'ai_call') { const k = c.feature ?? 'unknown'; /** @type {any} */ (aiByFeature)[k] = (/** @type {any} */ (aiByFeature)[k] ?? 0) + (c.n ?? 0); }
   return { account, properties, spaces, listings: d.listings.filter((l) => sids.has(l.space_id)), calendars: d.calendars.filter((c) => sids.has(c.space_id)),
     recent_events: events.slice(0, recent).map(({ user_id, ...e }) => e), ai_by_feature: aiByFeature,
     counts: { properties: account.properties, spaces: account.spaces, calendars: account.calendars, gaps: account.gaps, drafts: account.drafts, receipts: account.receipts, ai_calls: account.ai_calls } };
@@ -154,7 +157,7 @@ export function accountsCsv(rows) {
 /** A hostile or broken upstream never gets its text into a thrown message: errors here carry a fixed code only. */
 export class SourceError extends Error { constructor(/** @type {string} */ code) { super(code); this.code = code; } }
 
-const PAGE = 1000; const MAX_PAGES = 20;
+const PAGE = 1000; const MAX_PAGES = 20; const RECENT_LIMIT = 50;
 
 /**
  * Real data, over fetch, with the service role key. Auth admin users: GET /auth/v1/admin/users?page=&per_page= answers
@@ -182,6 +185,13 @@ export function realSource(env, fetchImpl) {
     }
     truncated = true; return { rows: out, truncated };
   }
+  /** Per user, kind and feature counts, added up in the database (public.admin_activity_counts, service role only): one user's rows cannot push anyone else's out. */
+  async function counts() {
+    const r = await call(`${base}/rest/v1/rpc/admin_activity_counts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    let rows; try { rows = await r.json(); } catch { throw new SourceError('upstream_shape'); }
+    if (!Array.isArray(rows)) throw new SourceError('upstream_shape');
+    return { rows, truncated: false };
+  }
   async function users() {
     const out = [];
     for (let p = 1; p <= MAX_PAGES; p++) {
@@ -197,10 +207,17 @@ export function realSource(env, fetchImpl) {
   return {
     demo: false,
     async load() {
-      const [u, p, s, l, c, e] = await Promise.all([users(), rest('properties', 'id,host_id,title,address,city,created_at'), rest('spaces', 'id,property_id,category,title,created_at'),
+      const [u, p, s, l, c, k] = await Promise.all([users(), rest('properties', 'id,host_id,title,address,city,created_at'), rest('spaces', 'id,property_id,category,title,created_at'),
         rest('channel_listings', 'id,space_id,channel,status,created_at'), rest('calendar_imports', 'id,space_id,channel,last_status,last_synced_at,event_count,created_at'),
-        rest('activity_events', 'id,user_id,kind,feature,property_id,created_at')]);
-      return { users: u.rows, properties: p.rows, spaces: s.rows, listings: l.rows, calendars: c.rows, events: e.rows, truncated: [u, p, s, l, c, e].some((x) => x.truncated) };
+        counts()]);
+      return { users: u.rows, properties: p.rows, spaces: s.rows, listings: l.rows, calendars: c.rows, counts: k.rows, truncated: [u, p, s, l, c, k].some((x) => x.truncated) };
+    },
+    /** The newest events of ONE account, for its detail page. @param {string} userId */
+    async recent(userId) {
+      const r = await call(`${base}/rest/v1/activity_events?select=${encodeURIComponent('id,user_id,kind,feature,property_id,created_at')}&user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=${RECENT_LIMIT}`);
+      let rows; try { rows = await r.json(); } catch { throw new SourceError('upstream_shape'); }
+      if (!Array.isArray(rows)) throw new SourceError('upstream_shape');
+      return rows;
     },
     /** @param {{admin_user_id: string|null, admin_email: string, action: string, target_user_id: string|null}} row */
     async audit(row) {
@@ -248,7 +265,11 @@ export function demoSource(now) {
     }
   });
   /** @type {any[]} */ const audits = [];
-  return { demo: true, audits, async load() { return structuredClone({ ...d, truncated: false }); }, async audit(/** @type {any} */ row) { audits.push({ ...row, at: now.toISOString() }); } };
+  /** @type {Map<string, any>} */ const agg = new Map();
+  for (const e of d.events) { const k = `${e.user_id}|${e.kind}|${e.feature ?? ''}`; const c = agg.get(k) ?? { user_id: e.user_id, kind: e.kind, feature: e.feature, n: 0 }; c.n += 1; agg.set(k, c); }
+  const { events, ...rest } = d;
+  return { demo: true, audits, async load() { return structuredClone({ ...rest, counts: [...agg.values()], truncated: false }); },
+    async recent(/** @type {string} */ uid) { return structuredClone(events.filter((e) => e.user_id === uid).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, RECENT_LIMIT)); }, async audit(/** @type {any} */ row) { audits.push({ ...row, at: now.toISOString() }); } };
 }
 
 // ---------------------------------------------------------------- the handler
@@ -324,7 +345,7 @@ export function createAdminHandler(deps = {}) {
     catch { return bad('audit_unavailable', 'The view was not shown because it could not be written to the audit log. Try again in a minute.', 503); }
 
     let data;
-    try { data = cleanData(await source.load()); } catch { return bad('data_unavailable', 'The account data could not be read just now. Try again in a minute.', 502); }
+    try { data = cleanData({ ...(await source.load()), ...(view === 'account' ? { events: await source.recent(id) } : {}) }); } catch { return bad('data_unavailable', 'The account data could not be read just now. Try again in a minute.', 502); }
     const meta = { ok: true, view, ...(isDemo ? { demo: true } : {}) };
     if (view === 'summary') return send(res, 200, 'application/json; charset=utf-8', JSON.stringify({ ...meta, data: summary(data, now) }));
     if (view === 'accounts') return send(res, 200, 'application/json; charset=utf-8', JSON.stringify({ ...meta, data: listAccounts(buildAccounts(data), f) }));

@@ -30,6 +30,8 @@ const hostile = {
     { id: U(54), user_id: U(1), kind: 'bogus', feature: null, property_id: null, created_at: '2026-11-29T03:00:00Z' },
   ],
 };
+const countsOf = (events) => { const m = new Map(); for (const e of events) { const k = `${e.user_id}|${e.kind}|${e.feature}`; m.set(k, { user_id: e.user_id, kind: e.kind, feature: e.feature, n: (m.get(k)?.n ?? 0) + 1 }); } return [...m.values()]; };
+const hostileData = { ...hostile, counts: countsOf(hostile.events) };
 const user = (email, confirmed = true) => ({ id: ADMIN_ID, email, email_confirmed_at: confirmed ? '2026-01-01T00:00:00Z' : null, phone: '+1555', app_metadata: {} });
 
 /** A fake Supabase: auth, auth admin, REST, audit. `o.auditFail` makes the audit insert fail. */
@@ -44,7 +46,16 @@ function backend(o = {}) {
     assert.equal(auth, `Bearer ${SERVICE}`, `data call ${u.pathname} must use the service key`);
     if (u.pathname === '/auth/v1/admin/users') return { status: 200, body: { users: u.searchParams.get('page') === '1' ? (o.data ?? hostile).users : [], aud: 'authenticated' } };
     if (u.pathname === '/rest/v1/admin_audit') { if (o.auditFail) return { status: 500, body: { message: `boom ${SERVICE}` } }; audits.push(JSON.parse(init.body)); return { status: 201, body: {} }; }
-    const t = u.pathname.replace('/rest/v1/', ''); const key = { channel_listings: 'listings', calendar_imports: 'calendars', activity_events: 'events' }[t] ?? t;
+    if (u.pathname === '/rest/v1/rpc/admin_activity_counts') { // what the database function returns: counts per user, kind and feature
+      const m = new Map(); for (const e of (o.data ?? hostile).events) { const k = `${e.user_id}|${e.kind}|${e.feature}`; m.set(k, { user_id: e.user_id, kind: e.kind, feature: e.feature, n: (m.get(k)?.n ?? 0) + 1 }); }
+      return { status: 200, body: o.counts ?? [...m.values()] };
+    }
+    if (u.pathname === '/rest/v1/activity_events') { // only the account's recent rows, newest first, limited
+      const uid = /^eq\.(.+)$/.exec(u.searchParams.get('user_id') ?? '')?.[1];
+      assert.equal(u.searchParams.get('order'), 'created_at.desc'); assert.equal(u.searchParams.get('limit'), '50');
+      return { status: 200, body: (o.data ?? hostile).events.filter((e) => e.user_id === uid).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 50) };
+    }
+    const t = u.pathname.replace('/rest/v1/', ''); const key = { channel_listings: 'listings', calendar_imports: 'calendars' }[t] ?? t;
     return { status: 200, body: u.searchParams.get('offset') === '0' ? (o.data ?? hostile)[key] ?? [] : [] };
   });
   f.audits = audits; return f;
@@ -126,7 +137,7 @@ test('the service role key never appears in a response, a header or a thrown mes
 });
 
 test('accounts: search, filters, sort and pagination', () => {
-  const accounts = buildAccounts(cleanData(hostile));
+  const accounts = buildAccounts(cleanData(hostileData));
   const f = (s) => parseFilters(new URLSearchParams(s)).f;
   assert.deepEqual(filterAccounts(accounts, f('q=ZED')).map((a) => a.email), ['Zed@Example.com']);
   assert.deepEqual(filterAccounts(accounts, f('since=2026-11-01&until=2026-11-28&sort=email&dir=asc')).map((a) => a.email), ['ana@example.com', 'Zed@Example.com']);
@@ -146,14 +157,14 @@ test('accounts: search, filters, sort and pagination', () => {
 });
 
 test('summary counts and 90 sign-up days', () => {
-  const s = summary(cleanData(hostile), NOW());
+  const s = summary(cleanData(hostileData), NOW());
   assert.equal(s.total_accounts, 3); assert.equal(s.new_this_week, 1); assert.equal(s.active_this_week, 1); assert.equal(s.properties, 1); assert.equal(s.spaces, 1);
   assert.equal(s.signups_per_day.length, 90); assert.equal(s.signups_per_day.at(-1).date, '2026-12-01');
   assert.equal(s.signups_per_day.reduce((n, d) => n + d.count, 0), 3);
 });
 
 test('CSV: RFC 4180 with formula neutralisation, honouring filters', async () => {
-  const csv = accountsCsv(buildAccounts(cleanData(hostile)));
+  const csv = accountsCsv(buildAccounts(cleanData(hostileData)));
   assert.ok(csv.endsWith('\r\n')); assert.match(csv.split('\r\n')[0], /^"Email","Signed up"/);
   assert.ok(csv.includes(`"'=cmd|calc@example.com"`));
   assert.ok(!csv.includes(',=cmd') && !csv.includes('"=cmd'));
@@ -203,4 +214,29 @@ test('no ADMIN_EMAILS: nobody is an admin, even a signed-in confirmed user', asy
   const f = backend(); const unknown = await call(realHandler(f), { method: 'POST' });
   const r = await call(createAdminHandler({ env: noAdmin, fetch: f, now: NOW }), { token: TOKEN, query: 'view=summary' });
   assert.equal(r.statusCode, 404); assert.equal(snap(r), snap(unknown)); assert.equal(f.audits.length, 0);
+});
+
+test('counts come from the database aggregate, not from paging raw rows: a user with thousands of events cannot hide anyone else\'s', async () => {
+  const big = { ...hostile, counts: [{ user_id: U(2), kind: 'ai_call', feature: 'recommend', n: 123456 }, ...countsOf(hostile.events)] };
+  const f = backend({ counts: big.counts });
+  const res = await call(realHandler(f), { token: TOKEN, query: 'view=accounts&sort=ai_calls&dir=desc' });
+  assert.equal(res.json.data.accounts[0].ai_calls, 123456); assert.equal(res.json.data.accounts.find((a) => a.id === U(1)).gaps, 1);
+  assert.ok(f.calls.some((c) => c.url.endsWith('/rest/v1/rpc/admin_activity_counts') && c.init.method === 'POST'));
+  assert.equal(f.calls.some((c) => c.url.includes('/rest/v1/activity_events')), false, 'the list views never page raw events');
+});
+
+test('account detail: recent activity is the newest 50 of that account only; AI use by feature comes from the aggregate', async () => {
+  const many = Array.from({ length: 80 }, (_, i) => ({ id: U(1000 + i), user_id: U(1), kind: 'gap_detected', feature: null, property_id: null, created_at: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString() }));
+  const data = { ...hostile, events: [...hostile.events.filter((e) => e.kind !== 'bogus'), ...many] };
+  const res = await call(realHandler(backend({ data })), { token: TOKEN, query: `view=account&id=${U(1)}` });
+  const d = res.json.data;
+  assert.equal(d.recent_events.length, 50);
+  assert.ok(d.recent_events.every((e, i, a) => i === 0 || Date.parse(a[i - 1].created_at) >= Date.parse(e.created_at)), 'newest first');
+  assert.equal(d.counts.gaps, 81); assert.deepEqual(d.ai_by_feature, { recommend: 1 });
+});
+
+test('a bad counts answer is a plain data_unavailable', async () => {
+  const f = fakeFetch(async (url, init) => { if (url.includes('/auth/v1/user')) return { status: 200, body: user('admin@example.com') }; if (url.includes('/rpc/')) return { status: 200, body: { nope: 1 } }; if (url.includes('/admin_audit')) return { status: 201, body: {} }; return { status: 200, body: [] }; });
+  const res = await call(realHandler(f), { token: TOKEN });
+  assert.equal(res.statusCode, 502); assert.equal(res.json.error.code, 'data_unavailable');
 });

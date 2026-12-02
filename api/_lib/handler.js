@@ -1,7 +1,7 @@
 // One handler for every endpoint. The endpoint files in api/ are thin wrappers around createHandler(feature, module).
 import { originAllowed, header, readJson, rateLimit, clientKey, authenticate, errorBody } from './guard.js';
 import { getProvider } from './provider.js';
-import { reserveAiCall, LIMIT_NOTE } from './usage.js';
+import { reserveAiCall, recordAiCall, LIMIT_NOTE } from './usage.js';
 
 const SECURITY = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 
@@ -58,11 +58,12 @@ export function createHandler(feature, mod, deps = {}) {
     const provider = getProvider(env, { fetchImpl, mockOnly });
     const result = await provider.run({ feature, mod, input: norm.value });
     if (!result.ok) return send(res, result.status, errorBody(result.code, result.details), cors);
-    return send(res, 200, {
+    send(res, 200, {
       ok: true, feature, demo: result.demo, model: result.model,
       ...(capped ? { capped: true, limit: LIMIT_NOTE } : {}),
       ...(result.demo ? { label: 'Demo data', notice: 'Demo data: made from your request with no AI model. It is a sample, not advice.' } : {}),
       data: result.data,
     }, cors);
+    await recordAiCall(env, fetchImpl, auth.userId, feature, result.demo); // after the answer has been sent; never fails the request
   };
 }

@@ -53,13 +53,14 @@ try {
     check(await page.evaluate(() => location.hash) === '#listings', 'Connect a calendar goes to the Listings tab');
     await context.close();
   }
-  // Explain with the routes present: counted as an AI call; with the routes absent (404): silent
+  // Explain with the routes present: not recorded by the page (the server records AI calls); with the routes absent (404): silent
   {
     const b = new Backend(populated()); const { context, page } = await open(b, { install: withApi }); await page.goto(PAGE); await page.waitForSelector('[data-yp=explain]');
     await page.locator('[data-yp=explain]').first().click(); await page.waitForSelector('[data-yp=explanation]:not([hidden])'); await page.waitForTimeout(300);
     check(apiHits.includes('/api/gap-explain'), 'Explain calls /api/gap-explain');
     const kinds = b.log.filter((l) => l.path === '/rest/v1/activity_events').map((l) => JSON.parse(l.body));
-    check(kinds.some((k) => k.kind === 'ai_call' && k.feature === 'gap-explain' && k.meta.demo === true), `an AI answer is recorded (${JSON.stringify(kinds.map((k) => k.kind))})`);
+    check(!kinds.some((k) => k.kind === 'ai_call'), `the page does not record AI calls itself: the server does, with the service role (${JSON.stringify(kinds.map((k) => k.kind))})`);
+    check(kinds.every((k) => ['gap_detected', 'listing_draft', 'receipt_uploaded'].includes(k.kind)), 'every kind the page writes is one the database policy allows');
     await context.close();
     const b2 = new Backend(populated()); const c2 = await open(b2); await c2.page.goto(PAGE); await c2.page.waitForSelector('[data-yp=explain]');
     await c2.page.locator('[data-yp=explain]').first().click(); await c2.page.waitForSelector('[data-yp=explanation]:not([hidden])');
