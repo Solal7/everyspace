@@ -759,11 +759,26 @@ const ART = {
   reservations: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><rect class="f" x="26" y="16" width="60" height="50" rx="6"/><path d="M26 30h60M40 10v12M72 10v12"/><path class="m" d="M38 42h8M52 42h8M66 42h8M38 54h8M52 54h8"/><circle class="f" cx="84" cy="58" r="11"/><path d="m79 58 4 4 7-8"/></svg>',
   earnings: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><path class="m" d="M10 66h92"/><ellipse class="f" cx="38" cy="58" rx="16" ry="6"/><path d="M22 58v-8c0 3.3 7.2 6 16 6s16-2.7 16-6v8M22 50c0-3.3 7.2-6 16-6s16 2.7 16 6"/><path class="f" d="M70 66V36h18v30z"/><path d="M79 30v-12M73 24l6-6 6 6"/></svg>',
 };
+// The current tab lives in the address (#today, #calendar, #listings, #requests, #earnings): a reload keeps the place and Back/Forward move between tabs.
+// Other hashes (the estimator hand-over, sign-in links) are never read as a tab.
+const TAB_HASH = { today: 'today', calendar: 'calendar', places: 'listings', requests: 'requests', earnings: 'earnings' };
+const tabFromHash = () => Object.keys(TAB_HASH).find((k) => TAB_HASH[k] === location.hash.replace(/^#/, '')) ?? null;
+let hashSeen = false; // the first tab written replaces the entry the host arrived on; later ones are new history entries
+function syncHash() {
+  if (tabFromHash() === S.tab) { hashSeen = true; return; }
+  try { history[hashSeen ? 'pushState' : 'replaceState'](null, '', `${location.pathname}${location.search}#${TAB_HASH[S.tab]}`); hashSeen = true; } catch { /* the address is left alone */ }
+}
+window.addEventListener('hashchange', () => {
+  const k = tabFromHash();
+  if (!k || k === S.tab || !S.user || !S.ready || S.recovering) return;
+  S.tab = k; render(); window.scrollTo(0, 0);
+});
 function render() {
   const app = $('#app');
   if (S.recovering && S.user) { showAuth(); return; } // a reset link must never be replaced by the dashboard
   if (!S.user) { dropInline(); if (dlg().open) dlg().close(); showAuth(); return; }
   if (!S.ready) { app.innerHTML = statusView(); return; }
+  syncHash();
   const alertCount = S.alerts.length + S.conflicts.length;
   const waiting = S.holds.filter((h) => h.status === 'holding' && Date.parse(h.expires_at) > Date.now()).length;
   const header = `<div class="wrap">
@@ -2188,6 +2203,7 @@ document.addEventListener('submit', async (e) => {
 // ------------------------------------------------------------------ start
 function start() {
   S.pending = readPending();
+  S.tab = tabFromHash() ?? S.tab;
   // A link from an email can come back with an error in the address (expired or already used): say so instead of a bare sign-in form.
   const hp = new URLSearchParams(location.hash.slice(1));
   if (hp.get('error_code') || hp.get('error')) notify(/expired|invalid/i.test(`${hp.get('error_code')} ${hp.get('error_description')}`) ? 'That email link has expired or was already used. Request a new one below.' : "That email link couldn't be used. Try again.");

@@ -494,7 +494,7 @@ try {
   {
     const b = new Backend(onePlace()); const { context, page } = await open(b);
     await page.goto(PAGE + HANDOFF); await page.waitForSelector('dialog[open] [data-from-estimate]');
-    check(await page.evaluate(() => location.hash) === '', 'the address is taken out of the address bar');
+    check(!/address|add=/.test(await page.evaluate(() => location.hash)), 'the address is taken out of the address bar (only a tab name may stay there)');
     await found(page, 'dialog');
     check(JSON.stringify(await scans(page)) === JSON.stringify([{ address: COCHRAN, picked: null, unit: null }]) && (await page.locator('dialog [data-ap=where] .ap-where-text').innerText()) === COCHRAN, 'the address from the estimate is scanned straight away, once, without another press');
     check(JSON.stringify(await ticked(page)) === JSON.stringify(['Backyard', 'Private room', 'Garden bed space']) && await page.locator('dialog [data-ap=idea]').count() === 5 && await page.locator('dialog [data-ap=more]').evaluate((d) => d.open), `the ideas ticked in the estimate arrive ticked, and only those (${JSON.stringify(await ticked(page))})`);

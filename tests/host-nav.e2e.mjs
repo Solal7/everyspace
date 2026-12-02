@@ -318,11 +318,12 @@ try {
     await page.goto(PAGE); await page.waitForSelector('.tabs');
     const h0 = await page.evaluate(() => history.length);
     await goTab(page, 'calendar'); await goTab(page, 'places');
-    check(await page.evaluate(() => history.length) === h0, 'switching tabs adds no history entries (no routing)');
+    check(await page.evaluate(() => history.length) === h0 + 2, 'each tab change is one history entry (the tab is in the address; tests/host-url.e2e.mjs goes deeper)');
     await page.reload(); await page.waitForSelector('.tabs');
     const after = await page.locator('.tabs [aria-current=page]').innerText();
-    console.log(`FINDING reload returns to "${after}" (the current tab is not kept in the address); Back leaves the console instead of the previous tab. Not changed: no routing was invented.`);
-    check(after === 'Today' && await page.locator('h1', { hasText: 'Hi Test' }).count() === 1, 'reload keeps the session and opens Today');
+    check(after === 'Listings', 'reload keeps the session and the tab (Listings)');
+    await page.goto(PAGE); await page.waitForSelector('.tabs');
+    check(await page.locator('h1', { hasText: 'Hi Test' }).count() === 1, 'an address without a tab opens Today');
     // links: every anchor is in-page, or opens safely
     const links = []; for (const k of TABS) { await goTab(page, k); links.push(...await page.evaluate(() => [...document.querySelectorAll('a')].map((a) => ({ href: a.getAttribute('href'), target: a.target, rel: a.rel, text: a.textContent.trim() })))); }
     const external = links.filter((l) => /^(https?:)?\/\//i.test(l.href ?? ''));
@@ -333,7 +334,7 @@ try {
     check(await page.locator('[target=_blank]:not([rel~=noopener])').count() === 0, 'no target=_blank without noopener');
     // in-page links do not scroll away or change the address
     const url0 = page.url(); await goTab(page, 'today'); await page.click('main a[data-tab=requests]'); await page.waitForSelector('button[data-tab=requests][aria-current=page]');
-    check(page.url() === url0, 'in-page links do not change the address');
+    check(page.url().replace(/#.*$/, '') === url0.replace(/#.*$/, '') && page.url().endsWith('#requests'), 'in-page links change only the tab name after the # in the address');
     // copy button, and fallback when the clipboard is refused
     await goTab(page, 'places');
     const canGrantClipboard = browserName === 'chromium';
