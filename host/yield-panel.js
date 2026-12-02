@@ -16,6 +16,7 @@
 //   comparables   {spaceId: {listing, source: {label, kind}, comparables: [...]}}   for "Compare with similar listings" (never fetched here)
 //   connected     false shows the "connect a calendar" state (default: true when there are reservations)
 //   loading       true shows placeholders while the console is still fetching
+//   onActivity    (kind, meta) => void   told when a gap list is shown ('gap_detected') or a draft is prepared ('listing_draft'); counts only, never text
 // Returns { update(opts), destroy() }. Fires `yp:connect` (bubbles) from the empty state's button; the console handles it.
 // Everything on screen is inserted as text. The only network calls are the three POSTs named in `api`, each started by a button.
 import { mergeCalendars, addDays, startOfLocalDay, checkDate } from '../core/calendar-merge.js';
@@ -84,6 +85,7 @@ export function mountYield(root, first = {}) {
   root.classList.add('yp');
 
   // ------------------------------------------------------------------ calls to our own functions
+  const activity = (kind, meta) => { try { if (typeof o.onActivity === 'function') o.onActivity(kind, meta); } catch { /* never in the way */ } };
   const apiOf = () => (o.api === null ? null : { ...DEFAULT_API, ...(o.api ?? {}) });
   async function post(name, body) {
     const api = apiOf();
@@ -151,6 +153,7 @@ export function mountYield(root, first = {}) {
     if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
     dlg.querySelector('.yp-dh').focus();
     say(`Draft for ${routed.label} is open.`);
+    activity('listing_draft', { site: sug.site });
   }
 
   // ------------------------------------------------------------------ one idea, one gap
@@ -226,7 +229,8 @@ export function mountYield(root, first = {}) {
       setShown(true);
       say('Explanation shown.');
     });
-    li.append(list, extra, h('div', { class: 'yp-actions' }, eb), status);
+    li.append(list); if (extra) li.append(extra); // append(null) would write the word "null" on the page
+    li.append(h('div', { class: 'yp-actions' }, eb), status);
     return li;
   }
 
@@ -422,6 +426,7 @@ export function mountYield(root, first = {}) {
       tops.push(top);
     }
     root.append(summaryNode(rep, tops));
+    if (rep.totals.count) activity('gap_detected', { count: rep.totals.count, nights: rep.totals.nights });
 
     if (rep.gaps.length) {
       const sec = h('section', { class: 'yp-section', 'aria-labelledby': `${id}-gh` }, h('h3', { class: 'yp-h3', id: `${id}-gh` }, 'Open stretches, best first'));

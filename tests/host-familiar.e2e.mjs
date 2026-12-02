@@ -66,7 +66,7 @@ class Backend {
   static all = [];
   constructor(data = {}) {
     Backend.all.push(this);
-    this.db = structuredClone(data); this.log = []; this.unmocked = []; this.fail = {}; this.fn = {}; this.delay = 0; this.seq = 0;
+    this.db = structuredClone(data); this.db.activity_events ??= []; this.log = []; this.unmocked = []; this.fail = {}; this.fn = {}; this.delay = 0; this.seq = 0;
     this.users = { [EMAIL]: PASSWORD }; this.unconfirmed = new Set(); this.restDown = null; this.jwtExpired = false;
   }
   session(email = EMAIL) { return { access_token: 'mock-token', refresh_token: 'r', expires_in: 3600, user: { id: U, email } }; }
@@ -344,7 +344,7 @@ try {
     check(kept && await page.locator('#place-p1 [data-act=addspace], #place-p1 [data-act=editplace], #place-p1 [data-act=delplace], #place-p1 a[data-earn]').count() === 4 && await page.locator('[data-act=addplace]').count() === 1 && await page.locator('form[data-form=import]').count() === 7, 'every card keeps its buttons and its calendar connections; every place keeps its own');
     check(/inside “Whole home”/.test(await page.locator('#space-s2').innerText()) && /Instant: Airbnb/.test(await page.locator('#space-s1').innerText()), 'a card still says what a room is inside and which site books instantly');
     await shot(page, 'listings-1280');
-    await goTab(page, 'earnings'); check(await page.locator('main .blank svg.art').count() === 1 && /No finished stays with a known payout yet\./.test(await view(page)) && /How Everyspace gets paid/.test(await view(page)), 'Earnings with nothing in it shows a small drawing and its sentence; the fee box is untouched');
+    await goTab(page, 'earnings'); check(await page.locator('main .blank svg.art').count() === 1 && /No payouts yet\./.test(await view(page)) && /How Everyspace gets paid/.test(await view(page)), 'Earnings with nothing in it shows a small drawing and its sentence; the fee box is untouched');
     let words = ''; for (const k of TAB_KEYS) { await goTab(page, k); words += await view(page); }
     check(!/!|automatic/i.test(words) && !/undefined|NaN|\bnull\b/.test(words), 'no exclamation marks, no “automatically”, and no “undefined”, “NaN” or “null” on any tab');
     await context.close();

@@ -65,7 +65,7 @@ class Backend {
   static all = [];
   constructor(data = {}) {
     Backend.all.push(this);
-    this.db = structuredClone(data); this.log = []; this.unmocked = []; this.fail = {}; this.fn = {}; this.delay = 0; this.seq = 0;
+    this.db = structuredClone(data); this.db.activity_events ??= []; this.log = []; this.unmocked = []; this.fail = {}; this.fn = {}; this.delay = 0; this.seq = 0;
     this.users = { [EMAIL]: PASSWORD }; this.unconfirmed = new Set(); this.restDown = null; this.jwtExpired = false;
   }
   session(email = EMAIL) { return { access_token: 'mock-token', refresh_token: 'r', expires_in: 3600, user: { id: U, email } }; }
@@ -255,7 +255,7 @@ try {
     check(/add your first place to get started/i.test(await view(page)) && await page.locator('main .list [data-act=addlisting]', { hasText: 'Add listing' }).count() === 1, `[${label}] empty account: Today says to add a first place, and its button is “Add listing” (it was “Open”)`);
     await goTab(page, 'requests'); check(/No open requests/.test(await view(page)), `[${label}] empty account: Requests is empty but readable`);
     await goTab(page, 'calendar'); check(/Add a place and its spaces first/.test(await view(page)) && await page.locator('main [data-tab=places]').count() === 1, `[${label}] empty account: Calendar explains and links to Places`);
-    await goTab(page, 'earnings'); check(/No finished stays/.test(await view(page)), `[${label}] empty account: Earnings is empty but readable`);
+    await goTab(page, 'earnings'); check(/No payouts yet\./.test(await view(page)), `[${label}] empty account: Earnings is empty but readable`);
     // Adding a place is now the "Add a property" panel (host/add-property.js). Its lookup is replaced by a stand-in that finds nothing
     // (the page's test seam), so this walkthrough still asks no outside service; the panel has no name box, so the place is named by its street.
     await page.evaluate(() => { window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), scanProperty: async (address) => ({ ok: false, needsUnit: null, address, parts: {}, type: null, facts: [], ideas: [] }) }; });

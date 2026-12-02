@@ -7,6 +7,8 @@
 <meta name="description" content="Run every rental site from one place, with no double bookings.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <link rel="stylesheet" href="../ui.css">
+<link rel="stylesheet" href="yield-panel.css">
+<link rel="stylesheet" href="receipts-panel.css">
 <style>
 :root {
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -566,7 +568,7 @@ const must = ({ data, error }) => { if (error) throw fail(error); return data; }
 // ------------------------------------------------------------------ state
 const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] }, suggest: { on: true, busy: false, list: null, note: '' },
   resFilter: null, calSpace: null, calMonth: null, // which reservations Today lists, and the listing and month the calendar shows
-  justAdded: [], guide: null }; // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
+  justAdded: [], guide: null, yieldProp: null }; // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
 const RESERVATION_LIMIT = 1000;
 
 // ------------------------------------------------------------------ helper modules, loaded on first use (the page works without them)
@@ -619,6 +621,91 @@ function compareFor(placeId, spaceId = null) {
 const draftKey = (spaceId) => `everyspace.listing.${spaceId}`;
 function readDraft(spaceId) { try { const d = JSON.parse(localStorage.getItem(draftKey(spaceId)) ?? 'null'); return d && typeof d === 'object' ? d : {}; } catch { return {}; } }
 function saveDraft(spaceId, d) { try { localStorage.setItem(draftKey(spaceId), JSON.stringify(d)); } catch { /* not kept */ } }
+
+// ------------------------------------------------------------------ "Open nights" (Today) and "Receipts" (Earnings)
+// Two panels loaded on demand, like the other helper modules: if either fails to download, its section is simply not shown.
+// Each panel keeps its own element between redraws, so a draft or a receipt being edited survives the minute refresh.
+const PANELS = { yield: null, receipts: null, loading: null, yRoot: null, yHandle: null, yKey: '', rRoot: null, rHandle: null, rKey: '' };
+function loadPanels() {
+  PANELS.loading ??= Promise.all([import('./yield-panel.js').catch(() => null), import('./receipts-panel.js').catch(() => null)])
+    .then(([y, r]) => { PANELS.yield = typeof y?.mountYield === 'function' ? y : null; PANELS.receipts = typeof r?.mountReceipts === 'function' ? r : null; if (S.user && S.ready && !dlg().open && !panelBusy()) render(); });
+  return PANELS.loading;
+}
+const panelBusy = () => Boolean(document.querySelector('#app dialog[open]'));
+function dropPanels() {
+  for (const k of ['yHandle', 'rHandle']) { try { PANELS[k]?.destroy(); } catch { /* already gone */ } PANELS[k] = null; }
+  Object.assign(PANELS, { yRoot: null, rRoot: null, yKey: '', rKey: '' });
+}
+// What the admin page counts (gaps found, drafts, receipts, AI calls). Fire and forget: it never waits, never shows an error, and stops
+// for good the first time the table turns out not to exist (production does not have it yet).
+const ACTIVITY = { off: false, seen: new Set() };
+function logActivity(kind, feature, propertyId, meta = {}) {
+  if (ACTIVITY.off || !sb || !S.user) return;
+  const row = { kind, feature, property_id: propertyId ?? null, meta };
+  const missing = (e) => e && (e.code === '42P01' || e.code === 'PGRST205' || e.status === 404 || /does not exist|schema cache|not found/i.test(e.message ?? ''));
+  try { Promise.resolve(sb.from('activity_events').insert(row)).then((r) => { if (missing(r?.error)) ACTIVITY.off = true; }, () => {}); } catch { /* never blocks */ }
+}
+const yieldProperty = () => S.properties.find((p) => p.id === S.yieldProp) ?? S.properties[0] ?? null;
+async function bearer() { try { const { data: { session } } = await sb.auth.getSession(); return session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}; } catch { return {}; } }
+// The calls to /api/* from the panels, so an answer is counted. A host without those routes (GitHub Pages) gets the same silent fallback as before.
+function countedFetch(propertyId) {
+  return async (url, init) => {
+    const res = await fetch(url, init);
+    if (res.ok) {
+      const feature = (String(url).split('?')[0].split('/').pop() || 'api').toLowerCase().replace(/[^a-z0-9_-]/g, '').replace(/^[^a-z]+/, '').slice(0, 59) || 'api';
+      res.clone().json().then((j) => logActivity('ai_call', feature, propertyId, { demo: j?.demo === true }), () => logActivity('ai_call', feature, propertyId, {}));
+    }
+    return res;
+  };
+}
+function yieldOpts() {
+  const p = yieldProperty(); const tz = validTz(p.timezone);
+  const spaces = S.spaces.filter((x) => x.property_id === p.id); const ids = new Set(spaces.map((x) => x.id));
+  const prices = {}, already = {};
+  for (const sp of spaces) {
+    const d = readDraft(sp.id); const n = Number(d.price); const unit = d.unit ?? defaultUnit(sp.category);
+    if (String(d.price ?? '').trim() !== '' && Number.isFinite(n) && n > 0 && ['hour', 'day', 'night', 'month'].includes(unit)) prices[sp.id] = { [unit]: Math.round(n * 100) };
+    const on = S.listings.filter((l) => l.space_id === sp.id && liveListing(l)).map((l) => l.channel); if (on.length) already[sp.id] = on;
+  }
+  const reservations = S.reservations.filter((r) => ids.has(r.space_id)).map((r) => ({ id: r.id, spaceId: r.space_id, channel: r.channel, startsAt: r.starts_at, endsAt: r.ends_at, kind: r.kind, status: r.status, allDay: r.all_day }));
+  return { property: { id: p.id, name: p.title, city: p.city ?? null, state: p.state ?? null }, spaces: spaces.map((x) => ({ id: x.id, title: x.title, category: x.category, parentId: x.parent_space_id ?? null })),
+    relations: [], reservations, timeZone: tz, today: localDay(Date.now(), tz), prices, already, connected: reservations.length > 0 || S.imports.some((i) => ids.has(i.space_id)) };
+}
+function yieldSlot() {
+  if (!PANELS.yield || !yieldProperty()) return '';
+  const cur = yieldProperty();
+  const picker = S.properties.length > 1 ? `<label class="f" style="max-width:24rem;margin-bottom:10px">Property<select data-yield-property>${S.properties.map((x) => `<option value="${esc(x.id)}" ${x.id === cur.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select></label>` : '';
+  return `<div class="yield-wrap" data-yield style="margin-top:26px">${picker}<div data-yield-mount></div></div>`;
+}
+function receiptsSlot() { return PANELS.receipts && S.properties.length ? '<div data-receipts-mount style="margin-top:26px"></div>' : ''; }
+function mountPanels() {
+  const ym = $('#app [data-yield-mount]');
+  if (ym && PANELS.yield) {
+    const o = yieldOpts(); const key = JSON.stringify(o);
+    PANELS.yRoot ??= document.createElement('div'); ym.append(PANELS.yRoot);
+    const pid = o.property.id;
+    const live = { ...o, api: { fetch: countedFetch(pid), headers: bearer }, onActivity: (kind, meta) => { const k = `${kind}|${pid}|${JSON.stringify(meta)}|${o.today}`; if (ACTIVITY.seen.has(k)) return; ACTIVITY.seen.add(k); logActivity(kind, kind === 'gap_detected' ? 'open-nights' : 'draft', pid, meta); } };
+    try {
+      if (!PANELS.yHandle) { PANELS.yHandle = PANELS.yield.mountYield(PANELS.yRoot, live); PANELS.yKey = key; }
+      else if (key !== PANELS.yKey) { PANELS.yHandle.update(live); PANELS.yKey = key; }
+    } catch { ym.closest('[data-yield]')?.remove(); }
+  }
+  const rm = $('#app [data-receipts-mount]');
+  if (rm && PANELS.receipts) {
+    const first = S.properties[0]; const key = JSON.stringify(S.properties.map((x) => [x.id, x.title]));
+    PANELS.rRoot ??= document.createElement('div'); rm.append(PANELS.rRoot);
+    try {
+      if (!PANELS.rHandle) {
+        const local = PANELS.receipts.localStore();
+        const store = { list: () => local.list(), remove: (id) => local.remove(id), save(r) { const fresh = !local.list().some((x) => x.id === r.id); local.save(r); if (fresh) logActivity('receipt_uploaded', 'receipts', r.propertyId ?? null, { source: r.source === 'extracted' ? 'extracted' : 'manual' }); } };
+        PANELS.rHandle = PANELS.receipts.mountReceipts(PANELS.rRoot, { properties: S.properties.map((x) => ({ id: x.id, name: x.title })), store, today: localDay(Date.now(), validTz(first.timezone)), api: { fetch: countedFetch(null), headers: bearer } });
+        PANELS.rKey = key;
+      } else if (key !== PANELS.rKey) { PANELS.rHandle.destroy(); PANELS.rHandle = null; PANELS.rKey = ''; mountPanels(); }
+    } catch { rm.remove(); }
+  }
+}
+document.addEventListener('yp:connect', () => { S.tab = 'places'; render(); window.scrollTo(0, 0); });
+document.addEventListener('change', (e) => { const t = e.target; if (t?.matches?.('[data-yield-property]')) { S.yieldProp = t.value; render(); $('[data-yield-property]')?.focus(); } });
 
 // ------------------------------------------------------------------ a place handed over from the estimator
 // The estimator's "Add this property to my Host Console" button opens this page with #add=1&address=…&spaces=key:Label|key:Label.
@@ -690,7 +777,7 @@ const STATE_ZONE = { CA: 0, WA: 0, OR: 0, NV: 0, MT: 1, WY: 1, UT: 1, CO: 1, NM:
 const zoneForState = (st) => TIME_ZONES[STATE_ZONE[st] ?? (/^[A-Z]{2}$/.test(st ?? '') ? 4 : 0)][0];
 const notify = (text, ok = false) => { S.notice = text ? { text, ok } : null; };
 function showAuth() { $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
-const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null });
+const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null, yieldProp: null });
 const tzOf = (spaceId) => validTz(S.properties.find((p) => p.id === S.spaces.find((s) => s.id === spaceId)?.property_id)?.timezone ?? 'America/Los_Angeles');
 const spaceTitle = (id) => S.spaces.find((s) => s.id === id)?.title ?? 'Space';
 function descendants(spaceId) { const out = new Set(); let grew = true; while (grew) { grew = false; for (const s of S.spaces) if ((s.parent_space_id === spaceId || out.has(s.parent_space_id)) && !out.has(s.id)) { out.add(s.id); grew = true; } } return out; }
@@ -718,7 +805,7 @@ async function loadAll() {
     reservations: reservations.data, holds: holds.data, alerts: alerts.data, conflicts: conflicts.data, ledger: ledger.data });
 }
 async function refresh(quiet = true) {
-  try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); loadMods(); }
+  try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); loadMods(); loadPanels(); }
   catch (e) {
     console.warn('load failed', e);
     if (isAuthError(e)) return endSession();
@@ -776,7 +863,7 @@ window.addEventListener('hashchange', () => {
 function render() {
   const app = $('#app');
   if (S.recovering && S.user) { showAuth(); return; } // a reset link must never be replaced by the dashboard
-  if (!S.user) { dropInline(); if (dlg().open) dlg().close(); showAuth(); return; }
+  if (!S.user) { dropInline(); dropPanels(); if (dlg().open) dlg().close(); showAuth(); return; }
   if (!S.ready) { app.innerHTML = statusView(); return; }
   syncHash();
   const alertCount = S.alerts.length + S.conflicts.length;
@@ -799,6 +886,7 @@ function render() {
   enhanceAddress();
   inlinePanel();
   mountGuidePhotos();
+  mountPanels();
   refocus();
 }
 
@@ -923,6 +1011,8 @@ function todayView() {
     <div style="margin-top:12px">${cutNote('Today')}</div>
 
     ${reservationsHtml()}
+
+    ${yieldSlot()}
 
     ${assistantHtml()}
     ${gaps.length ? `<div class="section-title"><h2>Finish setting up</h2><span class="small muted" data-setup-progress>${done} of ${steps.length} done</span></div>
@@ -1284,7 +1374,7 @@ function earningsView() {
         <div class="card flat"><div class="small muted">Extra, brought in by Everyspace</div><div class="kpi">${money(m.attributed)}</div></div>
         <div class="card flat"><div class="small muted">You keep</div><div class="kpi">${money(m.gross - m.fee)}</div></div></div>
       <div class="list" style="margin-top:12px">${m.rows.map((r) => `<div class="item"><span class="site" style="${siteVar(r.reservation?.channel)}">${siteName(r.reservation?.channel)}</span><div class="grow small">${esc(spaceTitle(r.reservation?.space_id))} · ${esc(r.reservation ? when(r.reservation.starts_at, r.reservation.ends_at, true, tzOf(r.reservation.space_id)) : '')}</div><span class="small">${money(r.gross_cents)}</span>${r.attributed ? `<span class="chip accent">fee ${money(r.fee_cents)}</span>` : '<span class="chip">no fee</span>'}</div>`).join('')}</div>`).join('')
-      : `<div class="blank" style="margin-top:14px">${ART.earnings}<p>No finished stays with a known payout yet. Calendar links carry dates, not prices, so a stay only appears here once its payout is known.</p></div>`}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}`;
+      : `<div class="blank" style="margin-top:14px">${ART.earnings}<p>No payouts yet. Calendar links carry dates, not payout amounts, so a stay shows up here only once its payout is known. Meanwhile you can keep track of your receipts below.</p></div>`}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}${receiptsSlot()}`;
 }
 
 // ------------------------------------------------------------------ forms & dialogs
@@ -2221,7 +2311,7 @@ function start() {
     if (S.user.id !== was) { notify(null); S.ready = false; render(); refresh(false); }
   });
   setInterval(() => {
-    if (!S.user || S.recovering || document.hidden || dlg().open) return;
+    if (!S.user || S.recovering || document.hidden || dlg().open || panelBusy()) return;
     // Don't redraw under someone who is typing: it would wipe what they've entered.
     if ([...document.querySelectorAll('#app input:not([type=radio]):not([type=checkbox])')].some((i) => i === document.activeElement || (i.type !== 'hidden' && i.value !== i.defaultValue))) return;
     if (document.activeElement?.matches?.('#app textarea')) return; // the links box of the add panel
