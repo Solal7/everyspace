@@ -391,6 +391,13 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 .epart { min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
 .epart > h3 { margin-bottom: 4px; }
 .epart > h3 + p { margin: 0 0 12px; }
+.ferr { margin: 4px 0 0; font-size: 14px; font-weight: 600; color: var(--bad); }
+.fields > div { min-width: 0; }
+dialog .df.sticky { position: sticky; bottom: 0; background: var(--surface); padding-top: 12px; border-top: 1px solid var(--line); align-items: center; }
+dialog.ask { width: min(440px, calc(100% - 32px)); }
+.btn.destructive { background: var(--destructive); border-color: var(--destructive); color: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.destructive { color: #1b1d17; } }
+:root[data-theme="dark"] .btn.destructive { color: #1b1d17; }
 .savebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .saved { margin: 0; font-size: 14px; font-weight: 600; color: var(--ok); }
 .saved.bad { color: var(--bad); }
@@ -568,7 +575,7 @@ const must = ({ data, error }) => { if (error) throw fail(error); return data; }
 // ------------------------------------------------------------------ state
 const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] }, suggest: { on: true, busy: false, list: null, note: '' },
   resFilter: null, calSpace: null, calMonth: null, // which reservations Today lists, and the listing and month the calendar shows
-  justAdded: [], guide: null, yieldProp: null }; // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
+  justAdded: [], guide: null, yieldProp: null, bufferCols: null }; // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
 const RESERVATION_LIMIT = 1000;
 
 // ------------------------------------------------------------------ helper modules, loaded on first use (the page works without them)
@@ -787,7 +794,8 @@ const doorsFor = (spaceId) => S.listings.filter((l) => l.booking_mode === 'insta
 
 async function loadAll() {
   const since = new Date(Date.now() - 86400000).toISOString();
-  const [profile, properties, spaces, listings, imports, feeds, reservations, holds, alerts, conflicts, ledger] = await Promise.all([
+  const probeBuffers = S.bufferCols !== false; // asked once more only while the account is known to have the columns (or not yet known)
+  const [profile, properties, spaces, listings, imports, feeds, reservations, holds, alerts, conflicts, ledger, buffers] = await Promise.all([
     sb.from('profiles').select('id, full_name').eq('id', S.user.id).maybeSingle(),
     sb.from('properties').select('id, title, address, city, state, postal_code, timezone, created_at').order('created_at'),
     sb.from('spaces').select('id, property_id, parent_space_id, category, title, quantity, created_at').order('created_at'),
@@ -799,8 +807,14 @@ async function loadAll() {
     sb.from('booking_alerts').select('id, space_id, kind, channel, message, created_at, reservation:reservations(channel, starts_at, ends_at, all_day, guest_name)').is('resolved_at', null).order('created_at', { ascending: false }),
     sb.from('conflicts').select('id, space_id, detected_at, a:reservations!conflicts_a_reservation_id_fkey(channel, starts_at, ends_at, all_day), b:reservations!conflicts_b_reservation_id_fkey(channel, starts_at, ends_at, all_day)').is('resolved_at', null),
     sb.from('earnings_ledger').select('id, period, gross_cents, attributed, share_pct, fee_cents, reservation:reservations(channel, space_id, starts_at, ends_at)').order('period', { ascending: false }),
+    probeBuffers ? sb.from('spaces').select('id, setup_minutes, cleanup_minutes') : Promise.resolve(null),
   ]);
   for (const r of [properties, spaces, listings, imports, feeds, reservations, holds, alerts, conflicts, ledger]) if (r.error) throw fail(r.error);
+  // Setup and cleanup time are columns of a later migration. A failed read is not fatal: the times are then kept on this device.
+  if (buffers) {
+    if (!buffers.error) { S.bufferCols = true; for (const r of buffers.data ?? []) { const sp = (spaces.data ?? []).find((x) => x.id === r.id); if (sp) { sp.setup_minutes = r.setup_minutes; sp.cleanup_minutes = r.cleanup_minutes; } } }
+    else if (/setup_minutes|cleanup_minutes|column|PGRST204|42703/i.test(`${buffers.error.message} ${buffers.error.code}`)) S.bufferCols = false;
+  }
   Object.assign(S, { cut: { reservations: (reservations.data ?? []).length >= RESERVATION_LIMIT, ledger: (ledger.data ?? []).length >= RESERVATION_LIMIT }, profile: profile.data, properties: properties.data, spaces: spaces.data, listings: listings.data, imports: imports.data, feeds: feeds.data,
     reservations: reservations.data, holds: holds.data, alerts: alerts.data, conflicts: conflicts.data, ledger: ledger.data });
 }
@@ -1590,34 +1604,62 @@ function enhanceAddress() {
 }
 // ---- one editor for a listing. Three parts, each with its own Save: the basics (kept in the account), the details (kept in this
 // browser, the same draft the listing kit reads) and where it is listed (each site's web address, kept in the account).
+// ---- The listing editor: ONE form, ONE Save and ONE Cancel. Each part keeps its own "Saved" line; a mistake is named next to its field.
+// Where each field lives: name, kind, "inside", how many (and setup and cleanup time, when the account has those columns) and each site's web address
+// are saved to the account; the words, price, rules, features and availability are kept on this device for now (the account has no column for them).
+const DETAIL_NAMES = ['headline', 'description', 'price', 'unit', 'rules', 'features', 'availability'];
+const editorForm = () => editorOpen()?.querySelector('form[data-form="editor"]') ?? null;
+function formValues(f, skipDetails = false) { const o = {}; for (const [k, v] of new FormData(f)) if (!(skipDetails && DETAIL_NAMES.includes(k))) o[k] = String(v); return o; }
+const rebase = (f) => { f.dataset.base = JSON.stringify(formValues(f)); };
+function editorDirty(skipDetails = false) {
+  const f = editorForm(); if (!f?.dataset.base) return false;
+  const base = JSON.parse(f.dataset.base); const now = formValues(f, skipDetails);
+  return Object.keys(now).some((k) => k in base && base[k] !== now[k]);
+}
 function editSpaceDialog(spaceId) {
   const s = S.spaces.find((x) => x.id === spaceId); if (!s) return;
-  const d = readDraft(spaceId);
+  const d = readDraft(spaceId); const cols = S.bufferCols !== false;
+  const inside = descendants(s.id);
+  const homes = S.spaces.filter((x) => x.property_id === s.property_id && x.id !== s.id && !inside.has(x.id) && (['entire_home', 'adu'].includes(x.category) || x.id === s.parent_space_id));
+  const mins = (n) => (cols ? String(Number(s[n === 'setup' ? 'setup_minutes' : 'cleanup_minutes']) || 0) : String(d[n] ?? ''));
+  const err = (n) => `<p class="ferr" data-err="${n}" id="err-${n}" hidden></p>`;
   dlg().classList.add('wide');
   openDialog(`<div class="dh"><h2 data-editor-title>Edit “${esc(s.title)}”</h2></div>
     <div class="db editor" data-editor="${s.id}">
-      <form class="epart" method="dialog" data-form="editspace" data-id="${s.id}"><h3>Basics</h3><p class="small muted">The name, what kind of space it is and how many there are.</p>
+      <form id="editor-form" data-form="editor" data-space="${s.id}" novalidate>
+      <section class="epart" data-part="basics" aria-labelledby="editor-basics-h"><h3 id="editor-basics-h">Basics</h3><p class="small muted">The name, what kind of space it is, where it sits and how many there are.</p>
         <div class="stack"><div class="fields">
-          <label class="f">Name<input type="text" name="title" required maxlength="120" value="${esc(s.title)}"></label>
-          <label class="f">Kind<select name="category">${Object.entries(SPACE_TYPES).map(([k, v]) => `<option value="${k}" ${k === s.category ? 'selected' : ''}>${v}</option>`).join('')}${SPACE_TYPES[s.category] ? '' : `<option value="${esc(s.category)}" selected>${esc(s.category)}</option>`}</select></label>
-          <label class="f">How many are there?<input type="number" name="quantity" min="1" max="500" value="${Number(s.quantity) || 1}"></label></div>
-          <div class="savebar"><button class="btn primary" type="submit">Save basics</button><p class="saved" data-saved="basics" role="status"></p></div></div></form>
-      <form class="epart" data-form="details" data-space="${s.id}" novalidate><h3>Details</h3><p class="small muted">What a guest reads. Kept on this device for now.</p>
+          <div><label class="f">Name<input type="text" name="title" required maxlength="120" value="${esc(s.title)}"></label>${err('title')}</div>
+          <div><label class="f">Kind<select name="category">${Object.entries(SPACE_TYPES).map(([k, v]) => `<option value="${k}" ${k === s.category ? 'selected' : ''}>${v}</option>`).join('')}${SPACE_TYPES[s.category] ? '' : `<option value="${esc(s.category)}" selected>${esc(s.category)}</option>`}</select></label></div>
+          <div><label class="f">Is it inside another space?<select name="parent"><option value="">No, it is separate</option>${homes.map((h) => `<option value="${esc(h.id)}" ${h.id === s.parent_space_id ? 'selected' : ''}>Yes, inside “${esc(h.title)}”</option>`).join('')}</select></label>
+            <p class="tiny muted" style="margin:5px 0 0">If it is inside, a booking of the other space blocks it, and a booking of it blocks the other space.</p></div>
+          <div><label class="f">How many are there?<input type="number" name="quantity" min="1" max="500" value="${Number(s.quantity) || 1}"></label>${err('quantity')}</div>
+          <div><label class="f">Setup time before each booking (minutes)<input type="number" name="setup" min="0" max="1440" inputmode="numeric" value="${esc(mins('setup'))}"></label>${err('setup')}${cols ? '' : '<p class="tiny muted" style="margin:5px 0 0">Kept on this device for now.</p>'}</div>
+          <div><label class="f">Cleanup time after each booking (minutes)<input type="number" name="cleanup" min="0" max="1440" inputmode="numeric" value="${esc(mins('cleanup'))}"></label>${err('cleanup')}${cols ? '' : '<p class="tiny muted" style="margin:5px 0 0">Kept on this device for now.</p>'}</div></div>
+          <p class="saved" data-saved="basics" role="status"></p></div></section>
+      <section class="epart" data-part="details" aria-labelledby="editor-details-h"><h3 id="editor-details-h">Details</h3><p class="small muted">What a guest reads. Kept on this device for now.</p>
         <div class="stack">
           <div class="pastebox"><label class="f">Paste the text of a listing you already have<textarea data-paste maxlength="6000" style="min-height:4rem" placeholder="Paste the words here, not a link"></textarea></label>
             <p class="tiny muted" style="margin:6px 0 0">The first line becomes the headline and the rest the description. A price written like “$120 per night” is picked up. Only empty boxes are filled, and Everyspace does not open other sites.</p>
             <div class="savebar" style="margin-top:8px"><button class="btn sm" type="button" data-act="pastefill">Fill in the empty boxes</button><p class="saved" data-paste-msg role="status"></p></div></div>
           <label class="f">Headline<input type="text" name="headline" maxlength="120" value="${esc(d.headline ?? '')}" placeholder="Dry, lockable garage storage"></label>
           <label class="f">Description<textarea name="description" maxlength="4000" placeholder="What it is, how big, how to get in, what makes it good.">${esc(d.description ?? '')}</textarea></label>
-          <div class="fields"><label class="f">Price ($)<input type="number" name="price" min="0" step="0.01" inputmode="decimal" value="${esc(d.price ?? '')}"></label>
+          <div class="fields"><div><label class="f">Price ($)<input type="number" name="price" min="0" step="0.01" inputmode="decimal" value="${esc(d.price ?? '')}"></label>${err('price')}</div>
             <label class="f">Charged<select name="unit">${PRICE_UNITS.map(([k, v]) => `<option value="${k}" ${k === (d.unit ?? defaultUnit(s.category)) ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
+          <label class="f">Features and amenities <span class="muted" style="font-weight:400">(one per line)</span><textarea name="features" maxlength="1200" style="min-height:4rem" placeholder="Hot tub&#10;Fenced yard">${esc(d.features ?? '')}</textarea></label>
           <label class="f">Good to know <span class="muted" style="font-weight:400">(one per line)</span><textarea name="rules" maxlength="1200" style="min-height:4rem">${esc(d.rules ?? '')}</textarea></label>
           <label class="f">When it's available<input type="text" name="availability" maxlength="160" value="${esc(d.availability ?? '')}" placeholder="Any day, 8 am to 8 pm"></label>
-          <div class="savebar"><button class="btn primary" type="submit">Save details</button><p class="saved" data-saved="details" role="status"></p></div></div></form>
-      <section class="epart" aria-labelledby="editor-sites-h"><h3 id="editor-sites-h">Where it is listed</h3><p class="small muted">Each site this listing is on, and its web address there.</p>
+          <p class="saved" data-saved="details" role="status"></p></div></section>
+      <section class="epart" data-part="sites" aria-labelledby="editor-sites-h"><h3 id="editor-sites-h">Where it is listed</h3><p class="small muted">Each site this listing is on, and its web address there.</p>
         <div data-editor-sites>${editorSites(s)}</div></section>
+      </form>
+      <section class="epart" data-part="photos" aria-labelledby="editor-photos-h" style="margin-top:14px" ${MODS.photos && MODS.tags ? '' : 'hidden'}><h3 id="editor-photos-h">Photos</h3><p class="small muted">Added photos are kept as you add them, on this device for now. They do not need Save.</p>
+        <div id="kit-photos"></div>
+        <details class="more" style="margin-top:10px"><summary>Add or change photos</summary><div id="kit-photos-panel" style="margin-top:10px"></div></details></section>
     </div>
-    <div class="df"><button class="btn" type="button" data-act="close">Close</button></div>`);
+    <div class="df sticky"><p class="saved" data-saved="all" role="status" style="margin-right:auto"></p><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit" form="editor-form">Save</button></div>`);
+  const f = editorForm(); if (f) { f.querySelector('[name=title]').focus(); rebase(f); }
+  kitPhotos(s);
 }
 // The "Where it is listed" part of the editor. Redrawn by itself after a save or a removal, so what is typed in the other parts stays.
 const FIND_ON = {
@@ -1632,31 +1674,114 @@ function editorSites(s) {
   const safe = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : ''); // only a plain https address is ever made into a link
   return `${ls.length ? ls.map((l) => `<div class="esite" data-esite="${esc(l.id)}">
       <div class="row"><span class="site" style="${siteVar(l.channel)}">${esc(siteName(l.channel))}</span>${siteChips(s, l)}</div>
-      <form class="copy" data-form="siteurl" data-id="${esc(l.id)}" novalidate style="margin-top:8px;align-items:flex-end">
-        <label class="f" style="flex:1 1 14rem;min-width:0">Listing web address<input type="url" name="url" maxlength="500" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(l.url ?? '')}"></label>
-        <button class="btn sm primary" type="submit">Save address</button>${find(l.channel) ? `<span style="display:inline-flex;min-height:44px;align-items:center">${find(l.channel)}</span>` : ''}</form>
+      <div class="copy" data-part="site-${esc(l.id)}" style="margin-top:8px;align-items:flex-end">
+        <label class="f" style="flex:1 1 14rem;min-width:0">Listing web address<input type="url" name="url:${esc(l.id)}" maxlength="500" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(l.url ?? '')}"></label>${find(l.channel) ? `<span style="display:inline-flex;min-height:44px;align-items:center">${find(l.channel)}</span>` : ''}</div>
       <p class="saved" data-saved="site-${esc(l.id)}" role="status" style="margin-top:6px"></p>
       <div class="row" style="margin-top:6px">${safe(l.url) ? `<a class="btn sm" href="${esc(safe(l.url))}" target="_blank" rel="noopener noreferrer">Open it on ${esc(siteName(l.channel))}</a>` : ''}<button class="btn sm" type="button" data-act="opencal" data-id="${s.id}" data-channel="${esc(l.channel)}">Calendar connection</button><button class="btn sm ghost danger" type="button" data-act="delsite" data-id="${esc(l.id)}">Remove ${esc(siteName(l.channel))}</button></div>
     </div>`).join('') : '<p class="small muted" style="margin:0">Not on any site yet.</p>'}
     <div class="row" style="margin-top:14px"><button class="btn sm" type="button" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm" type="button" data-act="listspace" data-id="${s.id}">Prepare it for more sites</button></div>`;
 }
+const URL_MSG = 'That web address does not look right. It should start with https://';
+function editorErrors(f, errs) {
+  for (const [name, msg, note] of errs) {
+    const el = f.elements[name]; el?.setAttribute('aria-invalid', 'true');
+    const slot = note ? dlg().querySelector(`[data-saved="${note}"]`) : f.querySelector(`[data-err="${name}"]`);
+    if (note) savedNote(note, msg, 'bad'); else if (slot) { slot.textContent = msg; slot.hidden = false; el?.setAttribute('aria-describedby', slot.id); }
+  }
+  f.elements[errs[0][0]]?.focus();
+  savedNote('all', 'Not saved. Check the fields marked above.', 'bad');
+}
+async function saveEditor(f) {
+  const id = f.dataset.space; const s = S.spaces.find((x) => x.id === id); if (!s) return;
+  const fd = new FormData(f); const val = (n) => String(fd.get(n) ?? '');
+  f.querySelectorAll('[data-err]').forEach((e) => { e.hidden = true; e.textContent = ''; });
+  f.querySelectorAll('[aria-invalid]').forEach((i) => { i.removeAttribute('aria-invalid'); i.removeAttribute('aria-describedby'); });
+  dlg().querySelectorAll('[data-saved]').forEach((n) => { n.textContent = ''; n.className = 'saved'; });
+  const errs = [];
+  const title = clean(val('title'), 120); if (!title) errs.push(['title', 'Give it a name.']);
+  const qty = Number(val('quantity')); if (!(Number.isInteger(qty) && qty >= 1 && qty <= 500)) errs.push(['quantity', 'Enter a whole number from 1 to 500.']);
+  const minutes = (n) => { const raw = val(n).trim(); if (raw === '') return 0; const v = Number(raw); if (Number.isInteger(v) && v >= 0 && v <= 1440) return v; errs.push([n, 'Enter whole minutes, from 0 to 1,440.']); return null; };
+  const setup = minutes('setup'), cleanup = minutes('cleanup');
+  const price = val('price').trim(); if (price !== '' && !(Number(price) >= 0)) errs.push(['price', 'The price should be a number, like 120.']);
+  const sites = [];
+  for (const l of S.listings.filter((x) => x.space_id === id)) {
+    const el = f.elements[`url:${l.id}`]; if (!el) continue; const raw = el.value.trim(); if (raw === (l.url ?? '')) continue; // an address left alone is not checked again
+    let url = null;
+    if (raw) { try { const u = new URL(raw); if (u.protocol !== 'https:' || !u.hostname.includes('.')) throw new Error('x'); url = u.href; } catch { errs.push([`url:${l.id}`, URL_MSG, `site-${l.id}`]); continue; } }
+    sites.push({ l, url });
+  }
+  if (errs.length) { editorErrors(f, errs); return; }
+  // what changed, so that only that is sent
+  const patch = {}; const category = val('category'); const parent = val('parent') || null;
+  if (title !== s.title) patch.title = title;
+  if (category !== s.category) patch.category = category;
+  if (qty !== (Number(s.quantity) || 1)) patch.quantity = qty;
+  if (parent !== (s.parent_space_id ?? null)) patch.parent_space_id = parent;
+  if (S.bufferCols !== false) { if (setup !== (Number(s.setup_minutes) || 0)) patch.setup_minutes = setup; if (cleanup !== (Number(s.cleanup_minutes) || 0)) patch.cleanup_minutes = cleanup; }
+  const before = readDraft(id); const det = detailsOf(f);
+  const detailsChanged = Object.keys(det).some((k) => (before[k] ?? (k === 'unit' ? defaultUnit(s.category) : '')) !== det[k]);
+  if (!Object.keys(patch).length && !sites.length && !detailsChanged) { savedNote('all', 'Nothing has changed.', 'wait'); return; }
+  let wrote = false;
+  if (Object.keys(patch).length) {
+    let r = await sb.from('spaces').update(patch).eq('id', id);
+    if (r.error && ('setup_minutes' in patch || 'cleanup_minutes' in patch) && /setup_minutes|cleanup_minutes|column/i.test(r.error.message ?? '')) { // this account has no such columns yet: keep them on this device
+      S.bufferCols = false; delete patch.setup_minutes; delete patch.cleanup_minutes;
+      r = Object.keys(patch).length ? await sb.from('spaces').update(patch).eq('id', id) : { error: null };
+    }
+    must(r); wrote = true;
+  }
+  for (const x of sites) { must(await sb.from('channel_listings').update({ url: x.url }).eq('id', x.l.id)); wrote = true; }
+  let kept = true;
+  if (detailsChanged || (S.bufferCols === false && (setup || cleanup || before.setup || before.cleanup))) kept = keepDetails(f);
+  if (wrote) await loadAll();
+  render();
+  const head = dlg().querySelector('[data-editor-title]'); if (head) head.textContent = `Edit “${title}”`;
+  refreshEditorSites(); rebase(f);
+  if (Object.keys(patch).length) savedNote('basics', 'Saved.');
+  if (detailsChanged) savedNote('details', kept ? 'Saved on this device.' : 'This browser would not keep it, so it is not saved. A private window does that.', kept ? '' : 'bad');
+  for (const x of sites) savedNote(`site-${x.l.id}`, x.url ? 'Saved.' : 'Saved. No web address is kept for this site.');
+}
+// A question asked in the page itself (a <dialog>, so the keyboard stays inside it). Resolves true on the confirming button.
+// Cancel has the focus when it opens; Escape and a click outside also cancel. `destructive` colours the confirming button.
+function ask({ title, body, ok, cancel = 'Cancel', destructive = true }) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog'); d.className = 'ask'; d.setAttribute('role', 'alertdialog'); d.setAttribute('aria-labelledby', 'ask-h'); d.setAttribute('aria-describedby', 'ask-b');
+    d.innerHTML = `<div class="dh"><h2 id="ask-h">${esc(title)}</h2></div><div class="db"><p id="ask-b" class="small" style="margin:0">${esc(body)}</p></div>
+      <div class="df"><button class="btn" type="button" data-ask="cancel">${esc(cancel)}</button><button class="btn ${destructive ? 'destructive' : 'primary'}" type="button" data-ask="ok">${esc(ok)}</button></div>`;
+    document.body.append(d);
+    d.addEventListener('click', (e) => { const b = e.target.closest?.('[data-ask]'); if (b) d.close(b.dataset.ask); else if (e.target === d) d.close('cancel'); });
+    d.addEventListener('close', () => { const yes = d.returnValue === 'ok'; d.remove(); resolve(yes); });
+    d.showModal(); d.querySelector('[data-ask="cancel"]').focus();
+  });
+}
+const confirmLeave = () => ask({ title: 'Leave without saving?', body: 'You changed this listing and did not press Save. If you leave now, those changes are lost.', ok: 'Discard changes', cancel: 'Keep editing' });
+async function leaveEditorOk(skipDetails = false) { return !editorDirty(skipDetails) || confirmLeave(); }
+// Escape and reloading are covered too.
+$('#dlg').addEventListener('cancel', (e) => { if (!editorDirty()) return; e.preventDefault(); confirmLeave().then((yes) => { if (yes) closeDialog(); }); });
+window.addEventListener('beforeunload', (e) => { if (editorDirty()) { e.preventDefault(); e.returnValue = ''; } });
 const editorOpen = () => (dlg().open ? dlg().querySelector('[data-editor]') : null);
-function refreshEditorSites() {
+function refreshEditorSites(keepTyped = false) {
   const ed = editorOpen(); const s = ed && S.spaces.find((x) => x.id === ed.dataset.editor);
-  if (s) ed.querySelector('[data-editor-sites]').innerHTML = editorSites(s);
+  if (!s) return;
+  const box = ed.querySelector('[data-editor-sites]');
+  const typed = keepTyped ? [...box.querySelectorAll('input[name^="url:"]')].filter((i) => i.value !== i.defaultValue).map((i) => [i.name, i.value]) : [];
+  box.innerHTML = editorSites(s);
+  const f = editorForm(); for (const [n, v] of typed) if (f?.elements[n]) f.elements[n].value = v;
+  if (f && !keepTyped) rebase(f);
 }
 const savedNote = (name, text, tone = '') => { const m = dlg().querySelector(`[data-saved="${name}"]`); if (m) { m.className = `saved ${tone}`.trim(); m.textContent = text; } };
 // What the Details part holds right now, in the shape the draft is kept in.
 function detailsOf(f) {
   const fd = new FormData(f); const v = (n) => String(fd.get(n) ?? '');
-  return { headline: v('headline').trim(), description: v('description'), price: v('price').trim(), unit: v('unit'), rules: v('rules'), availability: v('availability').trim() };
+  return { headline: v('headline').trim(), description: v('description'), price: v('price').trim(), unit: v('unit'), rules: v('rules'), features: v('features'), availability: v('availability').trim(),
+    ...(S.bufferCols === false ? { setup: v('setup').trim(), cleanup: v('cleanup').trim() } : {}) };
 }
 // Details are kept in this browser. Returns false when the browser would not keep them (a private window, storage switched off).
 function keepDetails(f) {
   const id = f.dataset.space; const d = { ...readDraft(id), ...detailsOf(f) };
   saveDraft(id, d);
   const back = readDraft(id);
-  return ['headline', 'description', 'price', 'unit', 'rules', 'availability'].every((k) => (back[k] ?? '') === d[k]);
+  return Object.keys(detailsOf(f)).every((k) => (back[k] ?? '') === d[k]);
 }
 // ---- "Paste the text of a listing you already have". Three plain rules and nothing else; no link is ever opened.
 //   1. the first line that is not empty is the headline (cut to 120 characters at a word)
@@ -1674,7 +1799,7 @@ function readPastedListing(text) {
   return { headline, description, price: m ? m[1].replace(/,/g, '') + (m[2] ?? '') : '', unit: m ? m[3].toLowerCase() : '' };
 }
 function pasteFill() {
-  const f = dlg().querySelector('form[data-form="details"]'); const box = f?.querySelector('[data-paste]'); const msg = f?.querySelector('[data-paste-msg]'); if (!f || !box || !msg) return;
+  const f = editorForm(); const box = f?.querySelector('[data-paste]'); const msg = f?.querySelector('[data-paste-msg]'); if (!f || !box || !msg) return;
   const say = (text, tone = '') => { msg.className = `saved ${tone}`.trim(); msg.textContent = text; };
   const text = box.value;
   if (!text.trim()) return say('Paste the text first.', 'bad');
@@ -1755,7 +1880,7 @@ function kitChanged() {
   const p = S.properties.find((x) => x.id === s.property_id) ?? {};
   const fd = new FormData(f); const channels = fd.getAll('channel').map(String);
   const draft = { headline: String(fd.get('headline') ?? ''), description: String(fd.get('description') ?? ''), price: String(fd.get('price') ?? ''), unit: String(fd.get('unit') ?? ''), rules: String(fd.get('rules') ?? ''), availability: String(fd.get('availability') ?? ''), channels };
-  saveDraft(s.id, draft);
+  saveDraft(s.id, { ...readDraft(s.id), ...draft });
   const dollars = Number(draft.price);
   const kit = MODS.kit.buildListingKit({ space: { title: s.title, category: s.category, quantity: s.quantity }, place: { city: p.city ?? null, state: p.state ?? null },
     details: { headline: draft.headline, description: draft.description, priceCents: draft.price !== '' && Number.isFinite(dollars) && dollars > 0 ? Math.round(dollars * 100) : null, priceUnit: draft.unit, rules: draft.rules.split('\n').map((x) => x.trim()).filter(Boolean), availability: draft.availability },
@@ -1822,9 +1947,11 @@ $('#dlg').addEventListener('close', () => {
 $('#dlg').addEventListener('paste', (e) => { if (e.target.matches?.('[data-paste]')) setTimeout(pasteFill, 0); }); // after the pasted text has landed in the box
 $('#dlg').addEventListener('input', (e) => {
   if (e.target.closest('form[data-form="listing"]')) kitChanged.soon();
-  if (e.target.closest('form[data-form="details"]') && !e.target.matches('[data-paste]')) savedNote('details', 'Not saved yet.', 'wait');
-  if (e.target.closest('form[data-form="editspace"]')) savedNote('basics', '');
-  const row = e.target.closest('form[data-form="siteurl"]'); if (row) savedNote(`site-${row.dataset.id}`, '');
+  if (e.target.closest('form[data-form="editor"]') && !e.target.matches('[data-paste]')) {
+    const part = e.target.closest('[data-part]')?.dataset.part;
+    if (part) savedNote(part, 'Not saved yet.', 'wait'); savedNote('all', '');
+    if (e.target.getAttribute('aria-invalid')) { e.target.removeAttribute('aria-invalid'); const err = e.target.closest('div')?.querySelector('[data-err]'); if (err) { err.hidden = true; err.textContent = ''; } }
+  }
   if (e.target.matches('form[data-form="space"] input[name="title"]')) delete e.target.dataset.auto; // the host named it: a change of kind leaves the name alone
 });
 kitChanged.soon = () => { clearTimeout(kitChanged.t); kitChanged.t = setTimeout(kitChanged, 120); };
@@ -2020,7 +2147,7 @@ document.addEventListener('click', async (e) => {
     S.calMonth = a === 'caltoday' || !shown ? null : shiftMonth(shown, a === 'calnext' ? 1 : -1);
     render(); const again = $(`[data-act="${a}"]`); (again && !again.disabled ? again : $('[data-act="calnext"]'))?.focus();
   }
-  else if (a === 'close') { const wasKit = Boolean(dlg().querySelector('form[data-form="listing"]')); if (dlg().open) closeDialog(); else if (S.pending) { clearPending(); render(); } if (wasKit) render(); }
+  else if (a === 'close') { if (!await leaveEditorOk()) return; const wasKit = Boolean(dlg().querySelector('form[data-form="listing"]')); if (dlg().open) closeDialog(); else if (S.pending) { clearPending(); render(); } if (wasKit) render(); }
   else if (a === 'addlisting') { addListing(); }
   else if (a === 'addlisting-property') { addDialog(); }
   else if (a === 'addlisting-space') { addSpaceDialog(t.dataset.id); }
@@ -2043,6 +2170,7 @@ document.addEventListener('click', async (e) => {
   }
   else if (a === 'pastefill') { pasteFill(); }
   else if (a === 'opencal') { // from the editor to that site's calendar connection on the card
+    if (!await leaveEditorOk()) return;
     const id = t.dataset.id, channel = t.dataset.channel;
     closeDialog(); S.tab = 'places'; S.openSpace = id; render();
     const box = $(`#space-${CSS.escape(id)} details[data-key="${CSS.escape(`${id}:${channel}`)}"]`);
@@ -2063,7 +2191,8 @@ document.addEventListener('click', async (e) => {
   }
   else if (a === 'addplace') { addDialog(); }
   else if (a === 'listspace') {
-    const f = editorOpen()?.querySelector('form[data-form="details"]'); // from the editor: what is typed there goes along, as the kit reads the same draft
+    const f = editorForm(); // from the editor: what is typed in Details goes along, as the kit reads the same draft
+    if (!await leaveEditorOk(true)) return;
     if (f && keepDetails(f)) render();
     listingDialog(t.dataset.id);
   }
@@ -2106,7 +2235,7 @@ document.addEventListener('click', async (e) => {
     });
   }
   else if (a === 'addspace') { addSpaceDialog(t.dataset.id); }
-  else if (a === 'addsite') { addSiteDialog(t.dataset.id); }
+  else if (a === 'addsite') { if (editorOpen() && !await leaveEditorOk()) return; addSiteDialog(t.dataset.id); }
   else if (a === 'mode') {
     await busy(t, async () => { must(await sb.from('channel_listings').update({ booking_mode: t.dataset.mode }).eq('id', t.dataset.id)); await loadAll(); render();
       toast(t.dataset.mode === 'instant' ? 'Saved. Make sure Instant Book is on for this site, and off on the others.' : 'Saved. Make sure Instant Book is off on this site.'); });
@@ -2127,7 +2256,7 @@ document.addEventListener('click', async (e) => {
       must(await sb.from(table).delete().eq('id', t.dataset.id));
       if (a === 'delplace') saveIdeas(t.dataset.id, null);
       if (a === 'delspace') { try { localStorage.removeItem(draftKey(t.dataset.id)); } catch { /* nothing kept */ } }
-      await loadAll(); render(); refreshEditorSites(); toast('Removed.');
+      await loadAll(); render(); refreshEditorSites(true); toast('Removed.');
     });
   }
 });
@@ -2236,24 +2365,8 @@ document.addEventListener('submit', async (e) => {
       S.tab = 'places'; await loadAll(); render(); $(`#place-${place.id}`)?.scrollIntoView({ block: 'start' });
       if (missed.length) toast(`Place added, but ${missed.join(', ')} couldn't be added. Use “Add a space”.`, true);
       else toast(added ? `Place added with ${added} space${added > 1 ? 's' : ''}. Now add the sites each one is listed on.` : 'Place added. Now add what you rent there.', false, true);
-    } else if (kind === 'editspace') {
-      const title = clean(fd.get('title'), 120); if (!title) return;
-      must(await sb.from('spaces').update({ title, category: fd.get('category'), quantity: Math.min(500, Math.max(1, Number(fd.get('quantity')) || 1)) }).eq('id', f.dataset.id));
-      await loadAll(); render(); // the editor stays open: the other two parts may hold something not saved yet
-      const head = dlg().querySelector('[data-editor-title]'); if (head) head.textContent = `Edit “${title}”`;
-      savedNote('basics', 'Saved.');
-    } else if (kind === 'details') {
-      const dollars = f.elements.price.value.trim();
-      if (dollars !== '' && !(Number(dollars) >= 0)) { savedNote('details', 'The price should be a number, like 120.', 'bad'); f.elements.price.focus(); return; }
-      const kept = keepDetails(f); render();
-      savedNote('details', kept ? 'Saved on this device.' : 'This browser would not keep it, so it is not saved. A private window does that.', kept ? '' : 'bad');
-    } else if (kind === 'siteurl') {
-      const id = f.dataset.id; const raw = String(fd.get('url') ?? '').trim(); let url = null;
-      if (raw) { try { const u = new URL(raw); if (u.protocol !== 'https:' || !u.hostname.includes('.')) throw new Error('x'); url = u.href; } catch { savedNote(`site-${id}`, 'That web address does not look right. It should start with https://', 'bad'); f.elements.url.focus(); return; } }
-      must(await sb.from('channel_listings').update({ url }).eq('id', id));
-      await loadAll(); render(); refreshEditorSites();
-      savedNote(`site-${id}`, url ? 'Saved.' : 'Saved. No web address is kept for this site.');
-      dlg().querySelector(`form[data-form="siteurl"][data-id="${CSS.escape(id)}"] input`)?.focus();
+    } else if (kind === 'editor') {
+      await saveEditor(f);
     } else if (kind === 'space') {
       const title = clean(fd.get('title'), 120); if (!title) { f.elements.title.focus(); return; }
       const category = Object.hasOwn(SPACE_TYPES, fd.get('category')) ? fd.get('category') : 'other';

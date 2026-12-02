@@ -470,12 +470,12 @@ try {
     check(pp.query.includes('id=eq.p1') && pp.body.title === 'Maple bungalow' && pp.body.city === 'Tarzana' && pp.body.address === '1 Maple St' && pp.body.timezone === 'America/Denver', `the edit is saved to that place only (${JSON.stringify(pp)})`);
     check(/Maple bungalow/.test(await page.locator('#place-p1 h2').innerText()) && (await page.locator('#place-p1 [data-place-address]').innerText()) === '1 Maple St, Tarzana, CA 90001', 'the card shows the edited place');
     await page.click('#space-s1 [data-act=editspace]'); await page.waitForSelector('dialog[open] [name=title]');
-    // "Edit" on a card is now "Edit listing": one editor whose Basics part saves by its own button and stays open for the other parts
+    // "Edit" on a card is now "Edit listing": one editor with one Save, which stays open after saving
     await page.fill('dialog [name=title]', 'Back bedroom'); await page.fill('dialog [name=quantity]', '2'); await page.click('dialog [type=submit]');
     await page.waitForFunction(() => document.querySelector('dialog [data-saved=basics]')?.textContent === 'Saved.');
     await page.click('dialog [data-act=close]'); await closed(page);
     const sp = patches(b, 'spaces')[0];
-    check(sp.query.includes('id=eq.s1') && sp.body.title === 'Back bedroom' && sp.body.quantity === 2 && sp.body.category === 'private_room', `a space can be renamed (${JSON.stringify(sp)})`);
+    check(sp.query.includes('id=eq.s1') && sp.body.title === 'Back bedroom' && sp.body.quantity === 2 && !('category' in sp.body), `a space can be renamed (only what changed is sent: the kind was left alone) (${JSON.stringify(sp)})`);
     check(/Back bedroom/.test(await page.locator('#space-s1 h3').innerText()), 'the space shows its new name');
     await context.close();
   }

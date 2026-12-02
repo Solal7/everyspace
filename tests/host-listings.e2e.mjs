@@ -431,12 +431,12 @@ try {
     const card = await page.evaluate(() => [...document.querySelectorAll('.lcard')].map((c) => [...c.querySelectorAll('.lacts button')].map((x) => [x.dataset.act, x.innerText.trim()])));
     check(card.every((x) => same(x, [['editspace', 'Edit listing'], ['addsite', 'Add a site'], ['delspace', 'Remove']])) && await page.locator('main [data-act=listspace]').count() === 0, `each card has one “Edit listing” button, and no separate “Edit” or “Write a listing” (${JSON.stringify(card[0])})`);
     await openEditor(page, 's1');
-    const parts = await page.evaluate(() => ({ title: document.querySelector('dialog [data-editor-title]').textContent, heads: [...document.querySelectorAll('dialog .epart > h3')].map((h) => h.textContent), saves: [...document.querySelectorAll('dialog .epart button[type=submit]')].map((x) => x.innerText.trim()), note: document.querySelector('dialog form[data-form=details] > p').textContent, focus: document.activeElement?.name }));
-    check(parts.title === 'Edit “Whole home”' && same(parts.heads, ['Basics', 'Details', 'Where it is listed']) && same(parts.saves, ['Save basics', 'Save details', 'Save address', 'Save address', 'Save address']) && parts.focus === 'title', `“Edit listing” opens one editor with three parts, each with its own Save (${JSON.stringify(parts.saves)})`);
+    const parts = await page.evaluate(() => ({ title: document.querySelector('dialog [data-editor-title]').textContent, heads: [...document.querySelectorAll('dialog .epart > h3')].map((h) => h.textContent), saves: [...document.querySelectorAll('dialog button[type=submit]')].map((x) => x.innerText.trim()), note: document.querySelector('dialog [data-part=details] > p').textContent, focus: document.activeElement?.name }));
+    check(parts.title === 'Edit “Whole home”' && same(parts.heads, ['Basics', 'Details', 'Where it is listed', 'Photos']) && same(parts.saves, ['Save']) && await page.locator('dialog .df button').evaluateAll((bs) => bs.map((b) => b.innerText.trim()).join()) === 'Cancel,Save' && parts.focus === 'title', `“Edit listing” opens one editor with its parts, ONE Save and one Cancel (${JSON.stringify(parts.saves)})`);
     check(/Kept on this device for now\./.test(parts.note), `Details says where it is kept (${parts.note})`);
     // a. basics -> the account
-    await page.fill('dialog form[data-form=editspace] [name=title]', 'Maple bungalow'); await page.selectOption('dialog form[data-form=editspace] [name=category]', 'adu'); await page.fill('dialog form[data-form=editspace] [name=quantity]', '2');
-    await page.click('dialog form[data-form=editspace] button[type=submit]'); await saved(page, 'basics', 'Saved.');
+    await page.fill('dialog [name=title]', 'Maple bungalow'); await page.selectOption('dialog [name=category]', 'adu'); await page.fill('dialog [name=quantity]', '2');
+    await page.click('dialog button[type=submit][form=editor-form]'); await saved(page, 'basics', 'Saved.');
     const bp = patches(b, 'spaces');
     check(bp.length === 1 && bp[0].query === '?id=eq.s1' && same(bp[0].body, { title: 'Maple bungalow', category: 'adu', quantity: 2 }), `Basics are saved to the account, for that space only (${JSON.stringify(bp)})`);
     check(await page.locator('dialog[open]').count() === 1 && (await page.locator('dialog [data-editor-title]').innerText()) === 'Edit “Maple bungalow”' && (await page.locator('#space-s1 h3').textContent()) === 'Maple bungalow', 'the editor stays open with its new name, and the card behind it is already renamed');
@@ -445,28 +445,28 @@ try {
     await page.fill('dialog [name=headline]', 'Bright bungalow near the park'); await page.fill('dialog [name=description]', 'Two bedrooms and a shaded yard.\nStreet parking is easy.');
     check((await page.locator('dialog [data-saved=details]').innerText()) === 'Not saved yet.', 'typing in Details says it is not saved yet');
     await page.fill('dialog [name=price]', '180'); await page.selectOption('dialog [name=unit]', 'night'); await page.fill('dialog [name=rules]', 'No parties\nQuiet after 10 pm'); await page.fill('dialog [name=availability]', 'Most weekends');
-    await page.click('dialog form[data-form=details] button[type=submit]'); await saved(page, 'details', 'Saved on this device.');
+    await page.click('dialog button[type=submit][form=editor-form]'); await saved(page, 'details', 'Saved on this device.');
     const kept = await draft(page, 's1');
     check(same([kept.headline, kept.description, kept.price, kept.unit, kept.rules, kept.availability], ['Bright bungalow near the park', 'Two bedrooms and a shaded yard.\nStreet parking is easy.', '180', 'night', 'No parties\nQuiet after 10 pm', 'Most weekends']) && b.log.length === before, 'Details are kept in this browser under the listing kit\'s own key, and nothing is sent to the account');
     check((await page.locator('#space-s1 [data-card-headline]').textContent()) === 'Bright bungalow near the park' && (await page.locator('#space-s1 [data-card-price]').textContent()) === '$180 per night' && await page.locator('#space-s2 [data-card-headline], #space-s2 [data-card-price]').count() === 0, 'the card shows the headline under the title and the price line; a listing without them shows neither');
-    await page.evaluate(() => { document.querySelector('dialog').scrollTop = document.querySelector('dialog form[data-form=details]').offsetTop - 12; }); await shot(page, 'editor-details');
+    await page.evaluate(() => { document.querySelector('dialog').scrollTop = document.querySelector('dialog [data-part=details]').offsetTop - 12; }); await shot(page, 'editor-details');
     // c. where it is listed
-    const rows = await page.evaluate(() => [...document.querySelectorAll('dialog .esite')].map((r) => ({ id: r.dataset.esite, site: r.querySelector('.site').textContent, chips: [...r.querySelectorAll('.chip')].map((c) => c.textContent.replace(/\d+ min ago/, 'N min ago')), label: r.querySelector('label').firstChild.textContent, url: r.querySelector('input[name=url]').value,
+    const rows = await page.evaluate(() => [...document.querySelectorAll('dialog .esite')].map((r) => ({ id: r.dataset.esite, site: r.querySelector('.site').textContent, chips: [...r.querySelectorAll('.chip')].map((c) => c.textContent.replace(/\d+ min ago/, 'N min ago')), label: r.querySelector('label').firstChild.textContent, url: r.querySelector('input[name^="url:"]').value,
       links: [...r.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href'), a.target, a.rel]), acts: [...r.querySelectorAll('button[data-act]')].map((x) => [x.dataset.act, x.innerText.trim()]) })));
     check(same(rows.map((r) => [r.id, r.site, r.chips, r.label, r.url]), [['l1', 'Airbnb', ['Synced N min ago', 'Airbnb reads Everyspace'], 'Listing web address', 'https://www.airbnb.com/rooms/1'], ['l2', 'Vrbo', ['Link needed', 'Paste Everyspace link'], 'Listing web address', ''], ['l3', 'Booking.com', ['Link needed', 'Paste Everyspace link'], 'Listing web address', 'javascript:alert(1)']]), `one row per site, with the same status chips as the card and its “Listing web address” (${JSON.stringify(rows.map((r) => [r.site, r.chips]))})`);
     check(rows.every((r) => same(r.acts, [['opencal', 'Calendar connection'], ['delsite', `Remove ${r.site}`]])) && await page.locator('dialog [data-editor-sites] [data-act=addsite]').count() === 1 && (await page.locator('dialog [data-act=listspace]').innerText()) === 'Prepare it for more sites', 'each row reaches its calendar connection and its Remove; “Add a site” and “Prepare it for more sites” are below');
     const enc = encodeURIComponent(MAPLE);
     check(same(rows.map((r) => r.links.find((l) => /^Find it on/.test(l[0]))), [['Find it on Airbnb', `https://www.airbnb.com/s/${enc}/homes`, '_blank', 'noopener noreferrer'], ['Find it on Vrbo', `https://www.vrbo.com/search?destination=${enc}`, '_blank', 'noopener noreferrer'], ['Find it on Booking.com', `https://www.booking.com/searchresults.html?ss=${enc}`, '_blank', 'noopener noreferrer']]), `Airbnb, Vrbo and Booking.com each get “Find it on …”: that site's own search at the place's address, in a new tab (${rows[1].links[0]?.[1]})`);
     check(same(rows.map((r) => r.links.filter((l) => /^Open it on/.test(l[0])).map((l) => l[1])), [['https://www.airbnb.com/rooms/1'], [], []]) && seen.other.length === 0, 'a saved https address can be opened; one that is not https is never made into a link; and the page itself asked none of these sites anything');
-    const url = (id) => page.locator(`dialog form[data-form=siteurl][data-id=${id}] input[name=url]`); const saveUrl = (id) => page.click(`dialog form[data-form=siteurl][data-id=${id}] button[type=submit]`);
+    const url = (id) => page.locator(`dialog input[name="url:${id}"]`); const saveUrl = () => page.click('dialog button[type=submit][form=editor-form]');
     for (const bad of ['http://www.vrbo.com/555', 'vrbo.com/555', 'javascript:alert(1)', 'https://localhost/x']) {
-      await url('l2').fill(bad); await saveUrl('l2'); await saved(page, 'site-l2', 'That web address does not look right. It should start with https://');
+      await url('l2').fill(bad); await saveUrl(); await saved(page, 'site-l2', 'That web address does not look right. It should start with https://');
     }
     check(patches(b, 'channel_listings').length === 0 && b.db.channel_listings.find((l) => l.id === 'l2').url === null && await page.locator('dialog [data-saved=site-l2].bad').count() === 1, 'an address that is not https is refused in plain words, and nothing is sent');
-    await url('l2').fill('https://www.vrbo.com/555'); await saveUrl('l2'); await saved(page, 'site-l2', 'Saved.');
+    await url('l2').fill('https://www.vrbo.com/555'); await saveUrl(); await saved(page, 'site-l2', 'Saved.');
     let lp = patches(b, 'channel_listings');
     check(lp.length === 1 && lp[0].query === '?id=eq.l2' && same(lp[0].body, { url: 'https://www.vrbo.com/555' }) && await url('l2').inputValue() === 'https://www.vrbo.com/555' && await page.locator('dialog .esite[data-esite=l2] a', { hasText: 'Open it on Vrbo' }).count() === 1, `a good address is saved to that site's row by its id, and nothing else is changed (${JSON.stringify(lp)})`);
-    await url('l3').fill(''); await saveUrl('l3'); await saved(page, 'site-l3', 'Saved. No web address is kept for this site.'); lp = patches(b, 'channel_listings');
+    await url('l3').fill(''); await saveUrl(); await saved(page, 'site-l3', 'Saved. No web address is kept for this site.'); lp = patches(b, 'channel_listings');
     check(lp.length === 2 && lp[1].query === '?id=eq.l3' && same(lp[1].body, { url: null }), 'an empty box clears the address');
     check((await page.locator('dialog [name=headline]').inputValue()) === 'Bright bungalow near the park' && await page.locator('dialog[open] [data-editor=s1]').count() === 1, 'saving an address leaves the rest of the editor as it was');
     // remove a site from the editor
@@ -512,8 +512,8 @@ try {
     const b = new Backend(places()); const { context, page } = await open(b); await goTab(page, 'places'); await openEditor(page, 's3');
     const asked = []; page.on('request', (r) => asked.push(r.url()));
     check((await page.locator('dialog .pastebox label').innerText()).startsWith('Paste the text of a listing you already have') && /The first line becomes the headline and the rest the description\. A price written like “\$120 per night” is picked up\. Only empty boxes are filled, and Everyspace does not open other sites\./.test(await page.locator('dialog .pastebox').innerText()), 'the helper is in Details and states its rules');
-    const fields = () => page.evaluate(() => { const f = document.querySelector('dialog form[data-form=details]').elements; return [f.headline.value, f.description.value, f.price.value, f.unit.value]; });
-    const clear = () => page.evaluate(() => { const f = document.querySelector('dialog form[data-form=details]').elements; f.headline.value = ''; f.description.value = ''; f.price.value = ''; f.unit.value = 'hour'; document.querySelector('dialog [data-paste-msg]').textContent = ''; });
+    const fields = () => page.evaluate(() => { const f = document.querySelector('dialog form[data-form=editor]').elements; return [f.headline.value, f.description.value, f.price.value, f.unit.value]; });
+    const clear = () => page.evaluate(() => { const f = document.querySelector('dialog form[data-form=editor]').elements; f.headline.value = ''; f.description.value = ''; f.price.value = ''; f.unit.value = 'hour'; document.querySelector('dialog [data-paste-msg]').textContent = ''; });
     const fill = async (text) => { await page.fill('dialog [data-paste]', text); await page.click('dialog [data-act=pastefill]'); return page.locator('dialog [data-paste-msg]').innerText(); };
     // fills only what is empty
     await page.fill('dialog [name=headline]', 'My own headline');
@@ -521,7 +521,7 @@ try {
     check(msg === 'Filled in from your text. Check it.' && same(await fields(), ['My own headline', 'Quiet room with a queen bed.\nShared bathroom.\n\n$120 per night, two night minimum.', '120', 'night']), `what the host typed is never overwritten; the empty boxes are filled, and it says “Filled in from your text. Check it.” (${JSON.stringify(await fields())})`);
     msg = await fill('Another headline\nAnother description. $9 per hour');
     check(msg === 'Nothing was filled in: those boxes already have something in them.' && (await fields())[0] === 'My own headline' && (await fields())[2] === '120', 'with nothing empty, nothing is changed, and it says so');
-    check(await draft(page, 's3') === null && (await page.locator('dialog [data-saved=details]').innerText()) === 'Not saved yet.', 'filling in saves nothing by itself: “Save details” does');
+    check(await draft(page, 's3') === null && (await page.locator('dialog [data-saved=details]').innerText()) === 'Not saved yet.', 'filling in saves nothing by itself: “Save” does');
     // the price rule, on sample texts
     const SAMPLES = [
       ['Pool by the hour\nHeated saltwater pool. $45/hour for up to 5 guests.', 'Pool by the hour', '45', 'hour'],
@@ -544,7 +544,7 @@ try {
     // markup is text
     await clear(); await fill('<img src=x onerror="window.__x=1"><b>Bold</b> pool\n<script>window.__x=2</script> $60 per hour');
     check(same((await fields()).slice(0, 1), ['<img src=x onerror="window.__x=1"><b>Bold</b> pool']) && (await fields())[2] === '60', 'markup in the pasted text goes into the boxes as text');
-    await page.click('dialog form[data-form=details] button[type=submit]'); await saved(page, 'details', 'Saved on this device.');
+    await page.click('dialog button[type=submit][form=editor-form]'); await saved(page, 'details', 'Saved on this device.');
     check(await page.evaluate(() => window.__x) === undefined && await page.locator('main img, main h3 b, main .lhead b, main script').count() === 0 && (await page.locator('#space-s3 [data-card-headline]').textContent()) === '<img src=x onerror="window.__x=1"><b>Bold</b> pool' && (await page.locator('#space-s3 [data-card-price]').textContent()) === '$60 per hour', 'and it is shown as text on the card once saved');
     // a real paste event fills in by itself
     await clear(); await page.evaluate(() => { const t = document.querySelector('dialog [data-paste]'); t.value = 'Lap pool\nTwenty metres, heated. $55 an hour'; t.dispatchEvent(new Event('paste', { bubbles: true })); });
@@ -560,7 +560,7 @@ try {
     await page.click('header [data-act=addlisting]'); await page.click('dialog [data-act=addlisting-space][data-id=p1]'); await page.waitForSelector('dialog[open] form[data-form=space]');
     await page.locator('dialog .kind', { hasText: 'Backyard' }).click(); await page.click('dialog button[type=submit]'); await closed(page); await page.waitForSelector('.toast');
     check(posts(b, 'spaces').length === 1 && posts(b, 'spaces')[0].category === 'backyard' && await page.locator('.lcard').count() === 5 && await page.locator('#wherelist').count() === 0, 'if the helper modules did not load, a listing is still added and no “Where to list it” card is shown');
-    await openEditor(page, 's1'); check(await page.locator('dialog .epart').count() === 3, 'and the editor still opens');
+    await openEditor(page, 's1'); check(await page.locator('dialog .epart:not([hidden])').count() === 4, 'and the editor still opens with its four parts (the photo part needs other modules, which loaded)');
     check(downloads.allFailed() && own.every((e) => !e.startsWith('pageerror:') && /Failed to load resource|ERR_FAILED|core\//.test(e)),
       'only the intended helper downloads failed: ' + JSON.stringify({ failed: downloads.failed, errors: own }));
     await context.close();
