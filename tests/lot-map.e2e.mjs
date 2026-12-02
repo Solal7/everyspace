@@ -187,7 +187,8 @@ async function open(page, address = SFR) {
   await page.goto(URL_PAGE);
   await page.fill('#address', address);
   await page.click('#address-submit');
-  await page.waitForSelector('#facts .fact', { state: 'visible' });
+  await page.waitForSelector('#facts .fact', { state: 'attached' });
+  if (!(await page.locator('#found').evaluate((d) => d.open))) await page.click('#found > summary'); // the list is closed on a phone: a real tap opens it
 }
 const mapReady = async (page) => { await page.waitForFunction(() => !document.querySelector('#lot-map').hidden && document.querySelector('#lot-map .lm-frame')?.dataset.model); };
 const settled = (page) => page.waitForFunction(() => document.getElementById('progress').hidden && !document.querySelector('.fact[data-state="loading"]'), null, { timeout: 15000 });

@@ -138,3 +138,8 @@
 .lm-phone .lm-movecap { flex-basis: 100%; }
 /* the stuck look shows on the corner being dragged, which is also the selected one */
 .lm-h.is-snap.is-sel .lm-ring, .lm-h.is-snap:focus .lm-ring { stroke: #fff; stroke-width: 4; }
+
+/* clearer controls (CSS only): the arrow buttons say which way they look, and edit mode says what to do */
+.lm .lm-move .lm-movebtn::after { content: attr(data-dir); margin-left: 4px; font-size: 14px; font-weight: 600; text-transform: capitalize; }
+.lm .lm-move .lm-movebtn { font-size: 16px; }
+.lm-editbar .lm-edithead::after { content: "Drag a corner to move it. Press Done when the outline fits."; flex-basis: 100%; font-size: 14px; color: var(--ink-2); }
