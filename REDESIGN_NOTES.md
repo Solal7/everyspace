@@ -3,7 +3,7 @@
 For Miles, and for any Claude opened on this repo. This file is updated after every item of the redesign.
 Everything here lives on a copy. Nothing in this work touches `milessilverman/everyspace`, the live site, or the production Supabase project.
 
-Last updated: 2026-12-01 (PROMPT 1, in progress).
+Last updated: 2026-12-01, evening (PROMPT 1, in progress).
 
 ## Links
 
@@ -96,7 +96,7 @@ In `docs/redesign/before/`, taken from the live site on 2026-12-01, desktop (128
 - `05-estimate-earnings-empty-*`: earnings page with no estimate
 - `06-host-signin-*`: Host Console sign-in
 
-Not captured yet: the signed-in Host Console screens (Today, Calendar, Listings, Requests, Earnings, dialogs). They need an account, and no test account is created on Miles's production. They will be captured from the local copy with the test suite's mocked backend.
+Signed-in Host Console screens (`10-` to `23-`, 37 files): Today, Calendar, Listings, Requests, Earnings, the add-listing chooser, add a place, listing editor, listing kit, new request, both verdicts, the set-up guide, and an empty new account. These were taken from the original code (commit `f8b9bad`) with the test suite's mocked backend and a fixed clock, by `~/everyspace-redesign/tools/host-shots.mjs`. No request left the machine, and no account was created on Miles's production. The same script will take the "after" set.
 
 ### Accessibility baseline (before)
 
@@ -110,7 +110,17 @@ Measured with axe-core 4.12.1 (WCAG 2.0, 2.1 and 2.2 A/AA rules) plus direct mea
 | Estimator, earnings | 0 | 71 of 73 | 71 of 73 | 98% | 15px |
 | Host Console sign-in | 0 | 2 of 5 | 2 of 5 | 96% | 15px |
 
-Dark mode gives the same counts. Reading: colour contrast, labels and roles already pass the automated rules, which matches Miles's own audit. The gaps against the brief are size: almost every control is under 44px, and almost all text is under 16px (body 15px, help text 12 to 13px).
+Signed-in Host Console, desktop, mocked backend (`docs/redesign/before/a11y-host-before.json`):
+
+| Screen | axe violations | Controls under 44px | Text under 16px |
+|---|---|---|---|
+| Today | 0 | 24 of 26 | 92% |
+| Calendar | 1 rule, 140 nodes | 13 of 14 | 95% |
+| Listings | 1 rule, 6 nodes | 85 of 86 | 99% |
+| Requests | 0 | 12 of 13 | 98% |
+| Earnings | 0 | 8 of 9 | 89% |
+
+Dark mode gives the same counts on the public pages. Reading: colour contrast, labels and roles already pass the automated rules, which matches Miles's own audit. The gaps against the brief are size: almost every control is under 44px, and almost all text is under 16px (body 15px, help text 12 to 13px).
 
 ### Audit: what a first-time visitor meets
 
@@ -181,7 +191,19 @@ The browser tests pin exact values that this redesign changes on purpose. They w
 
 ### 3e. Satellite imagery
 
-Not started. The current photo is USDA NAIP at about 60 cm per pixel, public domain. Candidates to verify (licence terms and free tier must be read from the providers' current pages before any is wired): Mapbox Satellite, MapTiler Satellite, Google Map Tiles. Open question for the licence check: the estimator lets the owner trace outlines on the photo and measures them, and some providers restrict deriving data from their imagery. The fallback when no key is set stays NAIP.
+Licence check done on 2026-12-01 from the providers' own pages; no layer added yet.
+
+| Provider | Finding | Decision |
+|---|---|---|
+| Google Map Tiles | Terms forbid tracing or digitising features from its satellite imagery and creating content based on it. The lot editor does exactly that. | Ruled out |
+| MapTiler | The free plan is for testing, personal or non-commercial use | Ruled out on the free plan |
+| Mapbox Satellite | 750,000 raster tile requests a month free, but the terms ask for a paid commercial licence for production real-estate use. The tracing terms (Product Terms PDF) could not be read. | Unclear: needs a written answer from Mapbox before use |
+| Esri World Imagery | Pricing and terms pages did not load | Not verified |
+| USDA NAIP (current photo) and LA County's own imagery | Pages did not load | Not verified here; NAIP is what the site uses today, credited as US Government imagery |
+
+So the public aerial photo stays the default. Any commercial layer will be opt-in, behind a key, and only for a provider whose terms allow owners to trace and measure. Note that `tests/lot-map.e2e.mjs` fails if the map code mentions Mapbox, Google or Esri, so Miles ruled these out on purpose.
+
+Original status: not started. The current photo is USDA NAIP at about 60 cm per pixel, public domain. Candidates to verify (licence terms and free tier must be read from the providers' current pages before any is wired): Mapbox Satellite, MapTiler Satellite, Google Map Tiles. Open question for the licence check: the estimator lets the owner trace outlines on the photo and measures them, and some providers restrict deriving data from their imagery. The fallback when no key is set stays NAIP.
 
 ## STEP 4: yield and calendar engine
 
@@ -204,6 +226,8 @@ Nothing yet.
 | Staging Supabase project | permission to create it, and the admin email list |
 | Heading font file, axe/Lighthouse via Node | permission to download |
 | API keys (Anthropic, imagery, rental data, Apollo) | Solal |
+
+Update, evening of 2026-12-01: Solal approved the whole access list, but the Chrome extension was refused by the session's safety check (it matches the standing instruction below), so no account has been reached yet. The app's own browser pane is open on GitHub's sign-in page; once Solal signs in there as `Solal7`, the fork, the Vercel project and the staging Supabase project can be created from that pane. Alternative: Solal forks the repo himself and adds `contactagental` as a collaborator on the fork, so this machine can push with its existing login.
 
 Browser access note: Solal's standing instruction for this machine is to use the gstack browser and never the Chrome extension. The gstack browser has no signed-in sessions, so acting on the `Solal7` GitHub account or a Vercel account needs one of: permission to use the Chrome extension for this, importing those sites' cookies into the gstack browser, or a GitHub token.
 

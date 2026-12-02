@@ -1,0 +1,165 @@
+{
+ "repo": "/Users/solalchasques/everyspace-redesign/wt-before",
+ "measuredAt": "2026-12-02T07:43:21.807Z",
+ "clock": "2026-06-11T03:30:00.000Z",
+ "axe": "4.12.1",
+ "results": [
+  {
+   "screen": "host-today",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 24,
+   "interactive": 26,
+   "under44": 24,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Everyspace Host\" 177x30",
+    "button \"Today\" 61x36",
+    "button \"Calendar\" 82x36",
+    "button \"Listings\" 74x36",
+    "button \"Requests\" 84x36",
+    "button \"Earnings\" 80x36"
+   ],
+   "textChars": 1749,
+   "textUnder16Pct": 92,
+   "smallSizes": {
+    "12": 409,
+    "13": 863,
+    "14": 142,
+    "15": 192
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "host-calendar",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [
+    {
+     "id": "aria-prohibited-attr",
+     "impact": "serious",
+     "nodes": 140,
+     "help": "Elements must only use permitted ARIA attributes",
+     "sample": ".days:nth-child(4) > .t[title=\"2026-06-10: Airbnb\"][aria-label=\"2026-06-10: Airb"
+    }
+   ],
+   "violationNodes": 140,
+   "passes": 24,
+   "interactive": 14,
+   "under44": 13,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Everyspace Host\" 177x30",
+    "button \"Today\" 61x36",
+    "button \"Calendar\" 82x36",
+    "button \"Listings\" 74x36",
+    "button \"Requests\" 84x36",
+    "button \"Earnings\" 80x36"
+   ],
+   "textChars": 1341,
+   "textUnder16Pct": 95,
+   "smallSizes": {
+    "11": 205,
+    "12": 367,
+    "13": 428,
+    "14": 60,
+    "15": 209
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "host-places",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 6,
+     "help": "Elements must meet minimum color contrast ratio thresholds",
+     "sample": "#space-s1 > .lsites > .list > .item:nth-child(1) > .between.row > .row > .ok.chi"
+    }
+   ],
+   "violationNodes": 6,
+   "passes": 26,
+   "interactive": 86,
+   "under44": 85,
+   "under24": 7,
+   "under44Examples": [
+    "a \"Everyspace Host\" 177x30",
+    "button \"Today\" 61x36",
+    "button \"Calendar\" 82x36",
+    "button \"Listings\" 74x36",
+    "button \"Requests\" 84x36",
+    "button \"Earnings\" 80x36"
+   ],
+   "textChars": 6694,
+   "textUnder16Pct": 99,
+   "smallSizes": {
+    "12": 1522,
+    "13": 4696,
+    "14": 348,
+    "15": 46
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "host-requests",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 19,
+   "interactive": 13,
+   "under44": 12,
+   "under24": 1,
+   "under44Examples": [
+    "a \"Everyspace Host\" 177x30",
+    "button \"Today\" 61x36",
+    "button \"Calendar\" 82x36",
+    "button \"Listings\" 74x36",
+    "button \"Requests\" 84x36",
+    "button \"Earnings\" 80x36"
+   ],
+   "textChars": 888,
+   "textUnder16Pct": 98,
+   "smallSizes": {
+    "12": 10,
+    "13": 662,
+    "14": 175,
+    "15": 19
+   },
+   "bodyFontPx": 15
+  },
+  {
+   "screen": "host-earnings",
+   "view": "desktop",
+   "scheme": "light",
+   "violations": [],
+   "violationNodes": 0,
+   "passes": 18,
+   "interactive": 9,
+   "under44": 8,
+   "under24": 0,
+   "under44Examples": [
+    "a \"Everyspace Host\" 177x30",
+    "button \"Today\" 61x36",
+    "button \"Calendar\" 82x36",
+    "button \"Listings\" 74x36",
+    "button \"Requests\" 84x36",
+    "button \"Earnings\" 80x36"
+   ],
+   "textChars": 842,
+   "textUnder16Pct": 89,
+   "smallSizes": {
+    "12": 27,
+    "13": 651,
+    "14": 52,
+    "15": 23
+   },
+   "bodyFontPx": 15
+  }
+ ]
+}
