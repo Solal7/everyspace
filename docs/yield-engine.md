@@ -25,3 +25,17 @@ What it does: `normalizeReceipt(raw)` (ISO date, vendor, whole-cent amount, curr
 - Category notes say "May qualify: ask your accountant." and never say something is deductible or qualifies. `NOT_TAX_ADVICE` goes into every summary.
 - Model output is untrusted: `parseExtraction` rejects non-finite, negative or zero totals, totals above $1,000,000, future or pre-2000 dates (needs `today`), bad currency, malformed lists; it cleans text, drops unknown keys, and flags line items that sum above the total. An extraction with confidence under 0.6, or none, needs review.
 - Mocked: nothing. The model call that reads the image is not part of this module (it needs an AI provider key and is built later). Mixed currencies are not converted: totals count one currency at a time.
+
+## Open nights panel (`host/yield-panel.js`, `host/yield-panel.css`)
+How to mount: `import { mountYield } from './yield-panel.js'` and link `yield-panel.css` after `ui.css`. `mountYield(el, { property, spaces, relations, reservations, timeZone, today, prices, already, api, features, listings, comparables, owners, connected, loading })` returns `{ update(opts), destroy() }`. `today` is `YYYY-MM-DD` (no clock is read); the window is the next 60 days. The signature and each option are documented at the top of the file. A test page with fake data is `tests/support/yield-panel.html`; the e2e is `tests/host-yield.e2e.mjs`.
+
+What calls what:
+- `mergeCalendars` then `gapReport` (core/gaps.js) give the ranked gaps, their reasons (`scoreGap`) and ideas (`suggestForGap`). The one-sentence range is the report's total (top idea of each gap, each space-day once), with the price source and the confidence label under it.
+- "Prepare a draft for <site>" calls `routeSuggestion` (core/routing.js) and shows the draft in a native `<dialog>`. Nothing is sent. The link to the site opens in a new tab and the host publishes it themselves. A planning-default price is never put in a draft.
+- "Explain this" POSTs to `api.gapExplain` (default `/api/gap-explain`). Any failure, or `api: null`, silently shows the built-in explanation from `suggestForGap`.
+- "Improve this listing" POSTs `listings[spaceId]` to `api.listingOptimizer`; "Compare with similar listings" POSTs `comparables[spaceId]` (`{listing, source, comparables}`, prepared with `core/comparables.js`) to `api.competitors`. The panel never fetches a listing site.
+- The insurance card (`insuranceCard`) appears once, under the list, when any idea is hourly or day use. Information only.
+- The feature block uses `pickProvider(features.area, {keys, allowMock})`. Inside Airbnb (CC BY 4.0) is credited on screen whenever its rows are shown.
+- `api.fetch` and `api.headers` can be passed to send the Supabase bearer token the functions ask for.
+
+What is demo: every `/api/*` answer with `demo: true` (no key, or no sign-in) gets a visible "Demo data" badge, and so does the mock feature provider (`features.allowMock`). Calls happen only on a button press. The e2e mounts the real handlers in demo mode; no model was called. Not done: no page of the console mounts the panel yet (the console file was not touched), and the empty state only raises a `yp:connect` event for the console to handle.

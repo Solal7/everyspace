@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open nights panel: test page</title>
+<link rel="icon" href="data:,">
+<!-- For tests/host-yield.e2e.mjs only. Mounts host/yield-panel.js with fake data; the calls go to /api/*, which the test answers.
+     ?state=normal|empty|loading   what the panel is given
+     &api=on|none                  none: no api option at all (the built-in text is used)
+     &features=la|demo|none        Inside Airbnb Los Angeles, the made-up provider, or no feature block
+     &prices=own|default           the pool has the host's own price, or planning defaults are used
+     &theme=dark|light             forces the colour theme -->
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--background); color: var(--foreground); font: 1rem/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+.wrap { width: calc(100% - 32px); max-width: 52rem; margin: 24px auto 64px; display: grid; gap: 1.25rem; }
+.wrap h1 { margin: 0; font-size: 1rem; color: var(--muted-foreground); font-weight: 600; }
+</style>
+<link rel="stylesheet" href="../../ui.css">
+<link rel="stylesheet" href="../../host/yield-panel.css">
+</head>
+<body>
+<main class="wrap">
+<h1>Host Console: Maple Street</h1>
+<div id="mount"></div>
+</main>
+<script type="module">
+import { mountYield } from '../../host/yield-panel.js';
+const q = new URLSearchParams(location.search);
+if (q.get('theme')) document.documentElement.setAttribute('data-theme', q.get('theme'));
+const state = q.get('state') ?? 'normal';
+const day = (d) => d; // all-day reservations carry plain calendar dates
+const res = (id, spaceId, channel, a, b) => ({ id, spaceId, channel, startsAt: day(a), endsAt: day(b), allDay: true, kind: 'booking' });
+const reservations = [
+  res('r1', 'h', 'airbnb', '2026-12-02', '2026-12-05'),
+  res('r2', 'h', 'vrbo', '2026-12-05', '2026-12-07'),
+  res('r3', 'h', 'airbnb', '2026-12-10', '2026-12-13'),
+  res('r4', 'h', 'vrbo', '2026-12-14', '2026-12-18'),
+  res('r5', 'h', 'airbnb', '2026-12-22', '2026-12-27'),
+  res('r6', 'h', 'vrbo', '2027-01-04', '2027-01-08'),
+];
+const spaces = [
+  { id: 'h', title: 'Main house', category: 'entire_home' },
+  { id: 'p', title: 'Pool', category: 'pool' },
+  { id: 'd', title: 'Driveway', category: 'lot_parking' },
+];
+const prices = q.get('prices') === 'default' ? {} : { p: { hour: 6000 } };
+const features = { la: { area: { lat: 34.05, lng: -118.24, name: 'Los Angeles' }, propertyType: 'house', bedrooms: 2, nightlyRate: 18000 },
+  demo: { area: { lat: 40.71, lng: -74.0, name: 'New York' }, propertyType: 'house', bedrooms: 2, nightlyRate: 18000, allowMock: true }, none: null }[q.get('features') ?? 'la'];
+const row = (i) => ({ id: `r${i}`, price: 120 + i * 15, bedrooms: 2, minNights: 2 + (i % 2), photoCount: 12 + i, responseTime: 'within an hour', amenities: ['Wifi', 'Hot tub'], distanceKm: 0.5 + i / 10 });
+const opts = {
+  property: { id: 'prop-1', name: 'Maple Street', city: 'Los Angeles', state: 'CA' },
+  spaces, relations: [], reservations: state === 'empty' ? [] : reservations, timeZone: 'America/Los_Angeles', today: '2026-12-02',
+  prices, already: { h: ['airbnb', 'vrbo'] },
+  features,
+  listings: { h: { channels: ['airbnb', 'peerspace'], category: 'entire_home', title: 'Sunny guest house', description: 'A quiet guest house with a garden. Sleeps 4 and has a hot tub.', city: 'Los Angeles',
+    features: ['hot tub', 'garden'], photos: [{ label: 'kitchen', issues: ['dark'] }, { label: 'bedroom', issues: [] }, { label: 'living_room', issues: ['blurry'] }] } },
+  comparables: { h: { listing: { roomType: 'Entire home/apt', bedrooms: 2, price: 180, minNights: 3, photoCount: 8, features: ['Wifi'], responseHours: 24 },
+    source: { label: 'Inside Airbnb, Los Angeles, 2026-09', kind: 'inside_airbnb' }, comparables: [0, 1, 2, 3, 4].map(row) } },
+  loading: state === 'loading',
+};
+if (q.get('api') === 'none') opts.api = null;
+window.__events = [];
+document.getElementById('mount').addEventListener('yp:connect', (e) => window.__events.push(e.detail));
+window.__panel = mountYield(document.getElementById('mount'), opts);
+window.__opts = opts;
+window.__ready = true;
+</script>
+</body>
+</html>

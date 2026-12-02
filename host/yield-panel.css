@@ -1,0 +1,131 @@
+/* "Open nights" (host/yield-panel.js). Colours come from the ui.css tokens only, so it follows light and dark with the page.
+   Every class is prefixed yp-. Body text is 16px, nothing is under 14px, every control is at least 44px.
+   The list of open stretches is the main thing: it is a ruled list with big dates, not a wall of boxes. */
+
+.yp { display: grid; gap: 1.75rem; min-width: 0; color: var(--foreground); font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.yp *, .yp *::before, .yp *::after { box-sizing: border-box; }
+.yp > * { min-width: 0; }
+.yp p, .yp h2, .yp h3, .yp h4, .yp h5, .yp ul, .yp ol, .yp dl, .yp dd { margin: 0; }
+.yp ul, .yp ol { padding: 0; list-style: none; }
+.yp :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.yp-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.yp-muted { color: var(--muted-foreground); font-size: .9375rem; }
+.yp-strong { font-weight: 650; }
+.yp-num { font-weight: 650; }
+
+/* headings */
+.yp-head { display: grid; gap: .25rem; }
+.yp-h2 { font-size: clamp(1.5rem, 3vw, 1.875rem); line-height: 1.12; letter-spacing: -.035em; text-wrap: balance; }
+.yp-h3 { font-size: 1.25rem; line-height: 1.2; letter-spacing: -.025em; }
+.yp-h4 { font-size: 1.0625rem; line-height: 1.25; }
+.yp-h5 { font-size: 1rem; line-height: 1.3; color: var(--primary); }
+.yp-dh { font-size: 1.375rem; line-height: 1.2; letter-spacing: -.03em; }
+.yp-dh:focus { outline: none; }
+.yp-section { display: grid; gap: 1rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+
+/* buttons: outline by default; the one amber button is .yp-primary */
+.yp-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: .375rem; min-height: 44px; min-width: 44px; padding: .5rem 1rem;
+  border: 1px solid var(--input); border-radius: 6px; background: var(--card); color: var(--foreground);
+  font: inherit; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer;
+}
+.yp-btn:hover { background: var(--secondary); }
+.yp-btn[disabled] { opacity: .65; cursor: progress; }
+.yp-btn.yp-primary { background: var(--action); border-color: var(--action-line); color: var(--action-foreground); font-weight: 700; }
+.yp-btn.yp-primary:hover { filter: brightness(1.06); }
+.yp-btn.yp-quiet { background: transparent; border-color: transparent; color: var(--primary); padding-inline: .75rem; text-decoration: underline; text-underline-offset: 3px; }
+.yp-btn.yp-quiet:hover { background: var(--primary-soft); }
+.yp-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+
+/* summary */
+.yp-summary { display: grid; gap: .5rem; padding: 1rem 1.125rem; background: var(--primary-soft); border: 1px solid var(--primary-line); border-radius: 12px; }
+.yp-lead { font-size: 1.1875rem; line-height: 1.4; font-weight: 500; text-wrap: pretty; }
+.yp-range { font-weight: 750; white-space: nowrap; }
+.yp-empty { display: grid; gap: .75rem; max-width: 40rem; padding: 1.25rem; border: 1px dashed var(--input); border-radius: 12px; background: var(--card); }
+
+/* the gap list */
+.yp-gaps { display: grid; }
+.yp-gap { display: grid; gap: .75rem; padding: 1.5rem 0; border-top: 1px solid var(--border); }
+.yp-gap:first-child { border-top: 0; padding-top: .25rem; }
+.yp-gap[hidden] { display: none; }
+.yp-gap-head { display: grid; gap: .125rem; }
+.yp-dates { font-size: clamp(1.25rem, 2.6vw, 1.5rem); line-height: 1.2; letter-spacing: -.03em; font-weight: 700; }
+.yp-meta { color: var(--foreground-2); }
+.yp-nights { font-weight: 650; }
+.yp-score { color: var(--muted-foreground); font-size: .9375rem; }
+.yp-why summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--primary); font-weight: 600; }
+.yp-why[open] summary { margin-bottom: .125rem; }
+.yp-more > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--primary); font-weight: 600; }
+.yp-more[open] > summary { margin-bottom: .5rem; }
+.yp-list { display: grid; gap: .375rem; padding-left: 1.125rem !important; list-style: disc !important; }
+ol.yp-list { list-style: decimal !important; }
+.yp-ideas { display: grid; gap: .75rem; margin-top: .25rem; }
+.yp-idea { display: grid; gap: .625rem; padding: 1rem 1.125rem; background: var(--secondary); border-radius: 12px; }
+.yp-idea-t { font-size: 1.0625rem; font-weight: 700; line-height: 1.3; }
+.yp-facts { display: grid; gap: .375rem; }
+.yp-facts > div { display: grid; grid-template-columns: minmax(7.5rem, 11rem) 1fr; gap: .125rem .75rem; }
+.yp-facts dt { color: var(--muted-foreground); }
+.yp-facts dd { font-weight: 550; }
+@media (max-width: 30rem) { .yp-facts > div { grid-template-columns: 1fr; } }
+.yp-tag { display: inline-block; margin-left: .25rem; padding: 0 .5rem; border: 1px solid var(--input); border-radius: 99px; font-size: .875rem; font-weight: 600; color: var(--foreground-2); white-space: nowrap; }
+.yp-tag.yp-own { border-color: var(--ok); color: var(--ok); }
+.yp-lbl { font-size: .875rem; font-weight: 650; color: var(--foreground-2); }
+.yp-explain { padding: .75rem 1rem; background: var(--card); border-left: 3px solid var(--primary); border-radius: 6px; }
+.yp-explain[hidden] { display: none; }
+.yp-explain-head:empty { display: none; }
+.yp-badge { display: inline-block; padding: .125rem .625rem; border: 1px solid var(--warn); background: var(--warn-soft); color: var(--warn); border-radius: 99px; font-size: .875rem; font-weight: 700; }
+
+/* notes, insurance, links */
+.yp-note-box { padding: .75rem 1rem; background: var(--secondary); border-radius: 6px; color: var(--foreground-2); }
+.yp-note { min-height: 0; color: var(--foreground-2); font-size: .9375rem; font-weight: 600; }
+.yp-note:empty { display: none; }
+.yp-links { display: grid; gap: .125rem; }
+.yp-links a, .yp-credit a { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); text-underline-offset: 3px; }
+.yp-credit { font-size: .9375rem; color: var(--foreground-2); }
+
+/* feature values */
+.yp-values { display: grid; }
+.yp-value { display: grid; gap: .125rem; padding: .75rem 0; border-top: 1px solid var(--border); }
+.yp-value:first-child { border-top: 0; }
+.yp-vname { font-weight: 700; }
+.yp-vfig { font-weight: 550; }
+.yp-vfig.yp-none { color: var(--muted-foreground); font-weight: 400; }
+.yp-vbasis { color: var(--muted-foreground); font-size: .9375rem; }
+
+/* listing tools */
+.yp-space { display: grid; gap: .75rem; padding-top: .5rem; }
+.yp-tool { display: grid; gap: .75rem; justify-items: start; }
+.yp-result { display: grid; gap: .875rem; width: 100%; min-width: 0; }
+.yp-result:empty { display: none; }
+.yp-platform { display: grid; gap: .75rem; padding: 1rem 1.125rem; background: var(--secondary); border-radius: 12px; }
+.yp-scoreline { display: grid; gap: .375rem; }
+.yp-bar { display: block; height: .5rem; width: 100%; max-width: 20rem; background: var(--card); border: 1px solid var(--input); border-radius: 99px; overflow: hidden; }
+.yp-bar > span { display: block; height: 100%; background: var(--primary); }
+.yp-advice { display: grid; gap: .875rem; padding-left: 1.5rem !important; list-style: decimal !important; }
+.yp-advice li { padding-left: .25rem; display: grid; gap: .125rem; }
+
+/* a field with a Copy button (the draft and the rewritten text) */
+.yp-field { display: grid; grid-template-columns: 1fr auto; gap: .125rem .75rem; align-items: start; padding: .5rem 0; border-top: 1px solid var(--border); }
+.yp-field .yp-lbl { grid-column: 1 / -1; }
+.yp-val { white-space: pre-wrap; min-width: 0; }
+
+/* the draft dialog */
+.yp-dialog { width: min(42rem, calc(100% - 1.5rem)); max-height: calc(100% - 1.5rem); overflow: auto; margin: auto; padding: 1.25rem; border: 1px solid var(--input); border-radius: 12px; background: var(--card); color: var(--foreground); box-shadow: var(--shadow); font: inherit; line-height: 1.5; }
+.yp-dialog[open] { display: grid; gap: .75rem; }
+.yp-dialog::backdrop { background: color-mix(in srgb, var(--foreground) 45%, transparent); }
+.yp-dialog *, .yp-dialog *::before, .yp-dialog *::after { box-sizing: border-box; }
+.yp-dialog p, .yp-dialog h2, .yp-dialog h3, .yp-dialog ul { margin: 0; }
+.yp-dialog :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.yp-dialog .yp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+@media (max-width: 30rem) { .yp-dialog { width: calc(100% - .75rem); padding: 1rem; } }
+
+/* placeholders while loading */
+.yp-skel { display: grid; gap: .625rem; margin-bottom: 1rem; }
+.yp-skel-line { display: block; height: 1rem; border-radius: 6px; background: var(--secondary); animation: yp-pulse 1.4s ease-in-out infinite; }
+.yp-skel-line.yp-short { width: 60%; }
+@keyframes yp-pulse { 50% { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .yp-skel-line { animation: none; } }
+
+/* the open/closed sign of a <details>: shown as text, not colour alone */
+.yp-why > summary::before, .yp-more > summary::before { content: "+"; display: inline-block; width: 1.25rem; font-weight: 700; }
+.yp-why[open] > summary::before, .yp-more[open] > summary::before { content: "\2212"; }
