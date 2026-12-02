@@ -9,7 +9,7 @@ const ANON = 'anon-key-public-123456';
 const U = (n) => `a${String(n).padStart(7, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const ADMIN_ID = U(900);
 const TOKEN = 'good-token-1234567890';
-const REAL_ENV = { SUPABASE_URL: 'https://stg.supabase.co', SUPABASE_ANON_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SERVICE };
+const REAL_ENV = { ADMIN_EMAILS: 'admin@example.com', SUPABASE_URL: 'https://stg.supabase.co', SUPABASE_ANON_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SERVICE };
 
 const hostile = {
   users: [
@@ -38,7 +38,7 @@ function backend(o = {}) {
   const f = fakeFetch(async (url, init) => {
     const u = new URL(url); const auth = init?.headers?.Authorization;
     if (u.pathname === '/auth/v1/user') {
-      if (auth === `Bearer ${TOKEN}`) return { status: 200, body: o.user ?? user('chasques@gmail.com') };
+      if (auth === `Bearer ${TOKEN}`) return { status: 200, body: o.user ?? user('admin@example.com') };
       return { status: 401, body: {} };
     }
     assert.equal(auth, `Bearer ${SERVICE}`, `data call ${u.pathname} must use the service key`);
@@ -60,7 +60,7 @@ test('access: no token, bad token, non-admin and unconfirmed email all get the s
   const f = backend(); const h = realHandler(f);
   const unknown = await call(h, { method: 'POST' });
   const cases = [await call(h), await call(h, { token: 'bad-token-1234567890' }), await call(realHandler(backend({ user: user('someone@example.com') })), { token: TOKEN }),
-    await call(realHandler(backend({ user: user('chasques@gmail.com', false) })), { token: TOKEN }), await call(h, { token: 'short' })];
+    await call(realHandler(backend({ user: user('admin@example.com', false) })), { token: TOKEN }), await call(h, { token: 'short' })];
   for (const r of cases) { assert.equal(r.statusCode, 404); assert.equal(snap(r), snap(unknown)); }
   assert.equal(f.audits.length, 0);
   assert.doesNotMatch(cases[0].body, /admin/i);
@@ -69,11 +69,12 @@ test('access: no token, bad token, non-admin and unconfirmed email all get the s
 test('access: the admin is allowed and the audit row names who and what', async () => {
   const f = backend(); const res = await call(realHandler(f), { token: TOKEN, query: 'view=summary' });
   assert.equal(res.statusCode, 200); assert.equal(res.json.ok, true); assert.equal(res.json.demo, undefined);
-  assert.deepEqual(f.audits, [{ admin_user_id: ADMIN_ID, admin_email: 'chasques@gmail.com', action: 'view:summary', target_user_id: null }]);
+  assert.deepEqual(f.audits, [{ admin_user_id: ADMIN_ID, admin_email: 'admin@example.com', action: 'view:summary', target_user_id: null }]);
 });
 
 test('ADMIN_EMAILS parsing: case and spaces, default, unconfirmed', () => {
-  assert.deepEqual(adminEmails({}), ['chasques@gmail.com']);
+  assert.deepEqual(adminEmails({}), []);
+  assert.equal(isAdminUser({ email: 'admin@example.com', email_confirmed_at: 't' }, {}), false);
   assert.deepEqual(adminEmails({ ADMIN_EMAILS: ' A@x.com , ,b@Y.com ' }), ['a@x.com', 'b@y.com']);
   assert.equal(isAdminUser({ email: 'B@y.COM', email_confirmed_at: 't' }, { ADMIN_EMAILS: 'a@x.com, b@y.com' }), true);
   assert.equal(isAdminUser({ email: 'b@y.com' }, { ADMIN_EMAILS: 'b@y.com' }), false);
@@ -114,7 +115,7 @@ test('audit: one row per view, with the target; a failing audit fails the reques
 });
 
 test('the service role key never appears in a response, a header or a thrown message', async () => {
-  const failing = fakeFetch(async (url) => { if (url.includes('/auth/v1/user')) return { status: 200, body: user('chasques@gmail.com') }; throw new Error(`connect failed with key ${SERVICE}`); });
+  const failing = fakeFetch(async (url) => { if (url.includes('/auth/v1/user')) return { status: 200, body: user('admin@example.com') }; throw new Error(`connect failed with key ${SERVICE}`); });
   const res = await call(realHandler(failing), { token: TOKEN });
   assert.equal(res.statusCode, 503); assert.ok(!JSON.stringify([res.body, res.headers]).includes(SERVICE));
   await assert.rejects(realSource(REAL_ENV, failing).load(), (e) => !String(e.message + e.stack).includes(SERVICE) && e.code === 'upstream_unreachable');
@@ -180,9 +181,10 @@ test('mock mode: demo data on localhost only (or ADMIN_DEMO with a verified admi
   assert.equal(s.signups_per_day.length, 90); assert.ok(s.signups_per_day.some((d) => d.count > 0));
   const unknown = await call(h, { host: 'x.vercel.app', method: 'POST' });
   for (const r of [await call(h, { host: 'everyspace-redesign.vercel.app' }), await call(h, { host: 'localhost.evil.com' }), await call(h, { host: 'localhost', headers: { origin: 'https://evil.example' } }),
-    await call(createAdminHandler({ env: { VERCEL_ENV: 'production' }, now: NOW }), { host: 'localhost' })]) assert.equal(snap(r), snap(unknown));
+    await call(createAdminHandler({ env: { VERCEL_ENV: 'production' }, now: NOW }), { host: 'localhost' }),
+    await call(createAdminHandler({ env: { VERCEL: '1', VERCEL_ENV: 'preview' }, now: NOW }), { host: 'localhost' })]) assert.equal(snap(r), snap(unknown));
   // ADMIN_DEMO on a shared host: needs a verified admin
-  const shared = createAdminHandler({ env: { ADMIN_DEMO: 'on', SUPABASE_URL: REAL_ENV.SUPABASE_URL, SUPABASE_ANON_KEY: ANON }, fetch: backend(), now: NOW });
+  const shared = createAdminHandler({ env: { ADMIN_EMAILS: 'admin@example.com', ADMIN_DEMO: 'on', SUPABASE_URL: REAL_ENV.SUPABASE_URL, SUPABASE_ANON_KEY: ANON }, fetch: backend(), now: NOW });
   assert.equal(snap(await call(shared)), snap(unknown));
   const ok = await call(shared, { token: TOKEN }); assert.equal(ok.statusCode, 200); assert.equal(ok.json.demo, true);
   assert.equal(snap(await call(createAdminHandler({ env: { ADMIN_DEMO: 'on' }, now: NOW }))), snap(unknown));
@@ -194,4 +196,11 @@ test('mock mode records audit rows in memory', async () => {
   assert.deepEqual(src.audits.map((a) => a.action), ['view:summary', 'view:account']); assert.equal(src.audits[0].admin_email, 'demo@localhost');
   const a = (await call(h, { host: 'localhost', query: 'view=accounts&page_size=1' })).json.data.accounts[0]; assert.ok(a.id);
   const again = demoSource(NOW()); assert.deepEqual(await again.load(), await src.load()); // deterministic
+});
+
+test('no ADMIN_EMAILS: nobody is an admin, even a signed-in confirmed user', async () => {
+  const { ADMIN_EMAILS, ...noAdmin } = REAL_ENV;
+  const f = backend(); const unknown = await call(realHandler(f), { method: 'POST' });
+  const r = await call(createAdminHandler({ env: noAdmin, fetch: f, now: NOW }), { token: TOKEN, query: 'view=summary' });
+  assert.equal(r.statusCode, 404); assert.equal(snap(r), snap(unknown)); assert.equal(f.audits.length, 0);
 });

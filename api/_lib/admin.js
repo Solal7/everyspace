@@ -2,7 +2,6 @@
 // explicit allow-list, and the summary / account list / detail / CSV views. Nothing here logs, and no message carries a key or a token.
 import { csvField } from '../../core/receipts.js';
 
-export const DEFAULT_ADMIN_EMAILS = 'chasques@gmail.com';
 export const DAY = 86_400_000;
 export const KINDS = Object.freeze(['gap_detected', 'listing_draft', 'receipt_uploaded', 'ai_call']);
 export const SORTS = Object.freeze(['email', 'created_at', 'last_sign_in_at', 'source', 'properties', 'spaces', 'calendars', 'gaps', 'drafts', 'receipts', 'ai_calls']);
@@ -12,9 +11,9 @@ export const EXPORT_LIMIT = 10_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (/** @type {unknown} */ v) => typeof v === 'string' && UUID.test(v);
 
-/** Lower-cased, trimmed, comma-separated. @param {Record<string, string|undefined>} env */
+/** Lower-cased, trimmed, comma-separated. Empty when ADMIN_EMAILS is unset. @param {Record<string, string|undefined>} env */
 export function adminEmails(env) {
-  const raw = (env.ADMIN_EMAILS ?? '').trim() || DEFAULT_ADMIN_EMAILS;
+  const raw = (env.ADMIN_EMAILS ?? '').trim(); // no default in code: unset means nobody is an admin
   return raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
 
@@ -254,7 +253,7 @@ export function demoSource(now) {
 
 // ---------------------------------------------------------------- the handler
 const NOT_FOUND = 'Not found';
-/** The one answer for every refusal. Same status, headers and body whatever the reason, so the page cannot be probed. @param {any} res */
+/** The one answer for every refusal of this function: same status, headers and body whatever the reason. It is not byte-identical to the site's own 404 page, so the page's existence is not secret; its data is protected. @param {any} res */
 function notFound(res) {
   res.statusCode = 404;
   res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -269,9 +268,9 @@ function send(res, status, type, body, extra = {}) {
 const hdr = (/** @type {any} */ req, /** @type {string} */ n) => { const v = req?.headers?.[n]; return Array.isArray(v) ? v[0] : v; };
 const LOCAL_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 const LOCAL_ORIGIN = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
-/** Local development only: the Host header and, when there is one, the Origin are both local, and this is not a production deployment. */
+/** Local development only: never on Vercel (the Host header is client-controlled there), the Host header and, when there is one, the Origin are both local. */
 export function isLocalRequest(/** @type {any} */ req, /** @type {Record<string, string|undefined>} */ env) {
-  if (env.VERCEL_ENV === 'production') return false;
+  if (env.VERCEL || env.VERCEL_ENV) return false;
   const host = String(hdr(req, 'host') ?? ''); const origin = hdr(req, 'origin');
   return LOCAL_HOST.test(host) && (!origin || LOCAL_ORIGIN.test(origin));
 }

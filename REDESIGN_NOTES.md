@@ -32,7 +32,7 @@ Last updated: 2026-12-02 (PROMPT 1, version one committed locally, tag `p1-v1`).
 | Vercel | not chosen yet | the preview | waiting for permission |
 | Supabase (staging, separate project) | not chosen yet | preview sign-in and `/admin` | waiting for permission |
 | Supabase production `hnzcwfvxpfsyjpbebevp` | Miles's | nothing | never touched |
-| Git author on this branch | `Solal Chasques <Solal7@users.noreply.github.com>` | commits | placeholder address so no private email lands in a public repo; change before the first push if you prefer another |
+| Git author on this branch | the repo owner's GitHub noreply address (`Solal7@users.noreply.github.com`) | commits | placeholder address so no private email lands in a public repo; change before the first push if you prefer another |
 
 ## Running the tests on this machine
 
@@ -244,7 +244,7 @@ Known weak points to fix: the default booking volume makes a $60-an-hour pool sh
 
 ## STEP 5: admin page
 
-Built in `6cd554e`: `/admin` with headline numbers, a sign-ups chart, a searchable and sortable accounts table, account detail, CSV export, and an audit row per view. Access is checked on the server against `ADMIN_EMAILS` (default `chasques@gmail.com`); everyone else gets the same 404 as an unknown page. Details and what Miles would need to do for production are in `docs/admin.md`.
+Built in `6cd554e`: `/admin` with headline numbers, a sign-ups chart, a searchable and sortable accounts table, account detail, CSV export, and an audit row per view. Access is checked on the server against `ADMIN_EMAILS`. The preview sets `ADMIN_EMAILS` in Vercel; there is no default in code, so a merge can never grant admin to anyone by accident. Everyone else gets a plain 404 (the page's existence is not secret, its data is protected). Details and what Miles would need to do for production are in `docs/admin.md`.
 
 It runs on a built-in demo dataset (25 `@example.com` accounts) because no staging Supabase project exists yet. The new migration `20261201010000_activity_and_admin_audit.sql` has not been run on any database. Until the app writes `activity_events` on a real project, gaps, drafts, receipts and AI calls read 0 there.
 

@@ -12,14 +12,14 @@ Gives the owner a read-only view of the accounts and activity of the preview's b
 ## Access model
 - The page is public HTML with no secret in it. All access is decided by `api/admin.js`.
 - The browser sends its Supabase access token. The server checks it at `${SUPABASE_URL}/auth/v1/user`, then requires a confirmed email that is in `ADMIN_EMAILS`.
-- Anyone else (no token, bad token, other user, unconfirmed email, wrong method) gets the same plain 404. The page then shows the site's 404 content.
+- Anyone else (no token, bad token, other user, unconfirmed email, wrong method) gets the same plain 404 from the function. It is close to, not identical with, the site's own 404 page: the page's existence is not secret, only its data is protected.
 - Every successful view writes a row to `public.admin_audit` (who, when, view, target account) BEFORE data is returned. If the write fails the request fails.
 - Data is read with the service role key, only on the server.
 
 ## Environment variables (server, Vercel project settings)
 | Name | Use |
 |---|---|
-| `ADMIN_EMAILS` | Comma-separated admin emails. Default `chasques@gmail.com`. |
+| `ADMIN_EMAILS` | Comma-separated admin emails. No default: unset means nobody is an admin. Set `ADMIN_EMAILS` in the deployment's environment. |
 | `SUPABASE_URL` | Project URL. |
 | `SUPABASE_ANON_KEY` | Public key, used to verify the caller's token. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Reads accounts and writes the audit log. Server only; never in a file, log or commit. |
