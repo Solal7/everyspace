@@ -3,7 +3,7 @@
 For Miles, and for any Claude opened on this repo. This file is updated after every item of the redesign.
 Everything here lives on a copy. Nothing in this work touches `milessilverman/everyspace`, the live site, or the production Supabase project.
 
-Last updated: 2026-12-02, early morning (PROMPT 1, in progress).
+Last updated: 2026-12-02 (PROMPT 1, version one committed locally, tag `p1-v1`).
 
 ## Links
 
@@ -216,8 +216,8 @@ Original status: not started. The current photo is USDA NAIP at about 60 cm per 
 |---|---|---|---|
 | 3c palette | `b329c18` | One `ui.css` with the colour tokens for every page; primary buttons are amber, everything else green and stone; light and dark | 17 of 17 browser files, 746 core |
 | 3b sizes | `33273b0` | Body text 16px, help text 14px minimum, every button, field, toggle and standalone link at least 44px tall | 17 of 17 browser files, 848 core |
-| 3a clarity (home, estimator) | in progress | | |
-| 3a/3f Host Console (tabs in the address, one name per thing, every field editable, in-page confirmations) | in progress | | |
+| 3a clarity (home, estimator) | `c9cc15e`, `af126f9`, `ac78053` | Home page says what you type and what you get, with a labelled example result computed by the estimator's own logic; four sections became two; the estimator starts with one field and one button; the guided questions come before the list of facts; facts are grouped (Home, Yard, Parking and roof); "≈" became the word "estimated"; the earnings headline has one line saying what it is, where prices come from and how sure; the privacy text is one sentence plus a "Where your address goes" disclosure with the full list | all 25 browser files, 854 core |
+| 3a/3f Host Console | `80dcc58`, `31d5f2d`, `3690970`, `1dcb0da` | Tabs live in the address (reload keeps the tab, Back works); Open nights on Today and Receipts under Earnings; one editor with one Save and one Cancel, every space field editable including "inside another space"; property / space / listing / site used consistently; long help text behind "How this works"; in-page confirmations with Undo for site removal; the Calendar and Listings accessibility faults fixed; one amber button per view | all 25 browser files |
 | 3d components (skeletons, toasts, empty states as shared patterns) | partly: the new panels and the admin page have them; the older screens are next | | |
 | 3e imagery | licence check only, see above | | |
 
@@ -237,6 +237,8 @@ Logic lives in `core/` (pure functions, no network, tested), server calls in `ap
 | 4.6 Competitor agent | `5c784e0`, screen `c9098aa` | Works only from comparable listings handed to it (Inside Airbnb rows or ones the host pastes). It never fetches a listing site. Demo data until a key exists. |
 | 4.7 Insurance referral | `b99a31e`, shown in `c9098aa` | Information-only card. Every link is marked unverified and points to a root or help-centre page; a person must check them before launch. No partner, no recommendation. |
 | 4.8 Receipts and tax | `58b4c14`, `5c784e0`, screen `d9079be` | Upload, extraction (demo until a key exists), editable rows, totals, yearly CSV, print to PDF, a visible "not tax advice" note. Receipts are kept in the browser only for now. |
+
+Final check of version one (2026-12-02, quiet machine): core tests 854 pass, server-function tests 78 pass, all 25 browser test files pass. Accessibility after: 0 axe violations on the 12 public screens (6 screens, desktop and phone) and on the five signed-in Host Console tabs (was 2 rules, 146 nodes); one control under 44px remains on Earnings.
 
 Known weak points to fix: the default booking volume makes a $60-an-hour pool show only about $16 to $45 for a day; the scoring counts Sunday as a weekday night while the label says Monday to Thursday; the new panels are not yet mounted in the Host Console (in progress).
 
@@ -283,12 +285,12 @@ Browser access note: Solal's standing instruction for this machine is to use the
 | 7 | Proactive outreach to owners missing profits | PROMPT 2 | planned for PROMPT 2 | |
 | 8 | Outreach to businesses (EV, solar, fleet, city, redevelopment) | PROMPT 2 | planned for PROMPT 2 | |
 | 9 | Personal vehicles and ad space on vehicles | PROMPT 2 | planned for PROMPT 2, switched off | |
-| 10 | Yield and calendar optimizer: gaps, routing, pricing, photo tips, insurance | STEP 4.2 to 4.5, 4.7 | done as logic and a panel; mounting in the Host Console in progress | `730c560`, `72fdc9d`, `3796d0e`, `b99a31e`, `c9098aa` |
+| 10 | Yield and calendar optimizer: gaps, routing, pricing, photo tips, insurance | STEP 4.2 to 4.5, 4.7 | done, on Today in the Host Console; AI parts on demo data | `730c560`, `72fdc9d`, `3796d0e`, `b99a31e`, `c9098aa` |
 | 11 | Better satellite imagery everywhere | STEP 3e | blocked: no provider's terms verified to allow owners to trace and measure | see 3e |
-| 12 | Everything editable | STEP 3f | not started | |
+| 12 | Everything editable | STEP 3f | done for spaces and their site listings; fields with no database column stay on the device | `3690970` |
 | 13 | Terms-of-service issues logged and routed around | all steps | ongoing | see the log below |
 | 14 | Apollo.io | PROMPT 2 | planned for PROMPT 2 | |
-| 15 | Design, clarity, accessibility, colours, shadcn buttons | STEP 3 | palette and sizes done; clarity and Host Console pass in progress | `b329c18`, `33273b0` |
+| 15 | Design, clarity, accessibility, colours, shadcn buttons | STEP 3 | done as version one, with shadcn tokens and patterns in plain CSS (no React rewrite); heading font and commercial imagery not added | `b329c18`, `33273b0`, `c9cc15e`, `af126f9`, `1dcb0da` |
 | 16 | Admin page | STEP 5 | done on demo data; waits for a staging project | `6cd554e` |
 
 ## Terms-of-service log
