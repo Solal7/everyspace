@@ -12,7 +12,7 @@ Last updated: 2026-12-02 (PROMPT 1, version one committed locally, tag `p1-v1`).
 | Live site (Miles's, never touched) | https://milessilverman.github.io/everyspace/ | unchanged |
 | Upstream repo (Miles's, never pushed to) | https://github.com/milessilverman/everyspace | `main` at `7fca891` when checked on 2026-12-01 |
 | Local working copy | `~/everyspace-redesign/everyspace-repo` | branch `redesign/p1` |
-| Fork | `Solal7/everyspace` (planned) | **not created yet**: waiting for Solal's go-ahead |
+| Fork | https://github.com/Solal7/everyspace | created by Solal on 2026-12-02; `redesign/p1` and tags `p1-v1`, `p1-v1.1` pushed |
 | Vercel preview | `everyspace-redesign.vercel.app` (planned) | **not created yet**: needs the fork first |
 | Admin page | `/admin` on the preview (planned, STEP 5) | not built yet |
 
@@ -28,7 +28,7 @@ Last updated: 2026-12-02 (PROMPT 1, version one committed locally, tag `p1-v1`).
 
 | Service | Account | Used for | Status |
 |---|---|---|---|
-| GitHub | `Solal7` (planned) | the fork | waiting for permission |
+| GitHub | `Solal7` (owner of the fork), `contactagental` (collaborator, the login this machine pushes with) | the fork | in use |
 | Vercel | not chosen yet | the preview | waiting for permission |
 | Supabase (staging, separate project) | not chosen yet | preview sign-in and `/admin` | waiting for permission |
 | Supabase production `hnzcwfvxpfsyjpbebevp` | Miles's | nothing | never touched |
